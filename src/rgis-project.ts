@@ -269,6 +269,14 @@ export interface RgisLayer {
   dsh_style?: LayerVisualStyle
   /** DuckMap 扩展叠加图表符号（饼形/条形）。 */
   dsh_chart?: ChartSymbolSpec
+  /** DuckMap 扩展：是否在出图图例中显示（RustGIS 桌面端自动忽略）。 */
+  dsh_show_legend?: boolean
+  /** DuckMap 扩展：可见范围 min/max zoom（RustGIS 桌面端自动忽略）。 */
+  dsh_zoom_range?: { min?: number; max?: number }
+  /** DuckMap 扩展：定义查询 SQL WHERE 表达式（RustGIS 桌面端自动忽略）。 */
+  dsh_where?: string
+  /** DuckMap 扩展：矢量层整体不透明度 0.05~1（RustGIS 桌面端自动忽略）。 */
+  dsh_opacity?: number
 }
 
 export interface RgisMap {
@@ -993,6 +1001,11 @@ export interface ParsedRgisLayer {
   thematic?: ThematicSpec
   visualStyle?: LayerVisualStyle
   chartSymbol?: ChartSymbolSpec
+  selectable?: boolean
+  showLegend?: boolean
+  zoomRange?: { min?: number; max?: number }
+  where?: string
+  opacity?: number
 }
 
 export interface ParsedRgisProject {
@@ -1301,6 +1314,13 @@ export async function parseRgisProject(
       ...style,
       ...(visualStyle ? { visualStyle } : {}),
       ...(chartSymbol ? { chartSymbol } : {}),
+      ...(rl.selectable === false ? { selectable: false } : {}),
+      ...(rl.dsh_show_legend === false ? { showLegend: false } : {}),
+      ...(rl.dsh_zoom_range && typeof rl.dsh_zoom_range === 'object' ? { zoomRange: rl.dsh_zoom_range } : {}),
+      ...(typeof rl.dsh_where === 'string' && rl.dsh_where.trim() ? { where: rl.dsh_where } : {}),
+      ...(typeof rl.dsh_opacity === 'number' && Number.isFinite(rl.dsh_opacity)
+        ? { opacity: Math.max(0.05, Math.min(1, rl.dsh_opacity)) }
+        : {}),
     })
   }
 
@@ -1796,11 +1816,15 @@ export async function serializeRgisProject(
           renderer: layerToRgisRenderer(layer, familyHint, layer.geojson.features),
           ...buildRgisLayerVisualExtras(layer),
           expanded: true,
-          selectable: true,
+          selectable: layer.selectable !== false,
           graphics: false,
           blend: 'Normal',
           priority: 0,
           geometry_rev: 0,
+          ...(layer.showLegend === false ? { dsh_show_legend: false } : {}),
+          ...(layer.zoomRange ? { dsh_zoom_range: layer.zoomRange } : {}),
+          ...(layer.where ? { dsh_where: layer.where } : {}),
+          ...(layer.opacity != null && layer.opacity < 1 ? { dsh_opacity: layer.opacity } : {}),
         })
         notices.push(`大图层「${layer.name}」（${totalRows} 行）已完整打包至 ${relPath}`)
         continue
@@ -1861,11 +1885,15 @@ export async function serializeRgisProject(
         renderer: layerToRgisRenderer(layer, fam, subFeatures),
         ...buildRgisLayerVisualExtras(layer),
         expanded: true,
-        selectable: true,
+        selectable: layer.selectable !== false,
         graphics: false,
         blend: 'Normal',
         priority: 0,
         geometry_rev: 0,
+        ...(layer.showLegend === false ? { dsh_show_legend: false } : {}),
+        ...(layer.zoomRange ? { dsh_zoom_range: layer.zoomRange } : {}),
+        ...(layer.where ? { dsh_where: layer.where } : {}),
+        ...(layer.opacity != null && layer.opacity < 1 ? { dsh_opacity: layer.opacity } : {}),
       })
     }
 
@@ -2157,6 +2185,11 @@ export async function materializeImportedRgisLayers(
     if (item.thematic) layer.thematic = item.thematic
     if (item.visualStyle) layer.visualStyle = item.visualStyle
     if (item.chartSymbol) layer.chartSymbol = item.chartSymbol
+    if (item.selectable === false) layer.selectable = false
+    if (item.showLegend === false) layer.showLegend = false
+    if (item.zoomRange) layer.zoomRange = item.zoomRange
+    if (item.where) layer.where = item.where
+    if (item.opacity != null) layer.opacity = item.opacity
     out.push(layer)
   }
   return out

@@ -79,7 +79,53 @@ test('全局图层剪贴板：深拷贝数据与样式，支持跨会话与多�
   const t3 = { ...sampleLayer('t3', '3D模型'), mode: 'tile3d' }
   assert.throws(() => copyLayerToClipboard(t3), /不支持复制/)
 
+  // selectable / showLegend 随剪贴板复制并粘贴到新图层
+  const selLayer = sampleLayer('sel1', '可选层')
+  selLayer.selectable = false
+  selLayer.showLegend = false
+  const selClip = copyLayerToClipboard(selLayer)
+  assert.equal(selClip.hasItem, true)
+  const stSel = emptyWebgisState()
+  const pastedSel = pasteLayerFromClipboard(stSel)
+  assert.ok(pastedSel)
+  assert.equal(pastedSel.selectable, false)
+  assert.equal(pastedSel.showLegend, false)
+
+  // zoomRange 随剪贴板复制并粘贴到新图层
+  const zrLayer = sampleLayer('zr1', '范围层')
+  zrLayer.zoomRange = { min: 4, max: 12 }
+  copyLayerToClipboard(zrLayer)
+  const stZr = emptyWebgisState()
+  const pastedZr = pasteLayerFromClipboard(stZr)
+  assert.ok(pastedZr)
+  assert.deepEqual(pastedZr.zoomRange, { min: 4, max: 12 })
+
+  // where 随剪贴板复制并粘贴到新图层
+  const whereLayer = sampleLayer('wh1', '查询层')
+  whereLayer.where = "pop > 500"
+  copyLayerToClipboard(whereLayer)
+  const stWh = emptyWebgisState()
+  const pastedWh = pasteLayerFromClipboard(stWh)
+  assert.ok(pastedWh)
+  assert.equal(pastedWh.where, "pop > 500")
+
+  // opacity 随剪贴板复制并粘贴到新图层
+  const opLayer = sampleLayer('op1', '半透明层')
+  opLayer.opacity = 0.4
+  copyLayerToClipboard(opLayer)
+  const stOp = emptyWebgisState()
+  const pastedOp = pasteLayerFromClipboard(stOp)
+  assert.ok(pastedOp)
+  assert.equal(pastedOp.opacity, 0.4)
+
   clearLayerClipboard()
+})
+
+test('inspectLayerMetadata：矢量层 opacity 缺省 1，并反映图层设置', () => {
+  assert.equal(inspectLayerMetadata(sampleLayer('o1', '缺省层')).opacity, 1)
+  const faded = sampleLayer('o2', '半透明层')
+  faded.opacity = 0.3
+  assert.equal(inspectLayerMetadata(faded).opacity, 0.3)
 })
 
 test('inspectLayerMetadata：返回字段类型推导、样例值、BBox 与坐标系', () => {
@@ -94,6 +140,141 @@ test('inspectLayerMetadata：返回字段类型推导、样例值、BBox 与坐�
   assert.equal(byName.get('city')?.sample, '北京')
   assert.equal(byName.get('pop')?.type, 'Number')
   assert.equal(byName.get('capital')?.type, 'Boolean')
+  // P0 重构：symbologySummary 与 origin 字段
+  assert.equal(typeof meta.symbologySummary, 'string')
+  assert.ok(meta.symbologySummary.length > 0)
+  assert.equal(typeof meta.origin, 'string')
+  assert.ok(meta.origin.length > 0)
+  // P1 重构：selectable / showLegend 字段（缺省 true）
+  assert.equal(meta.selectable, true)
+  assert.equal(meta.showLegend, true)
+})
+
+test('inspectLayerMetadata：selectable / showLegend 反映图层设置', () => {
+  const layer = sampleLayer('p1', '属性层')
+  layer.selectable = false
+  layer.showLegend = false
+  const meta = inspectLayerMetadata(layer)
+  assert.equal(meta.selectable, false)
+  assert.equal(meta.showLegend, false)
+
+  // 显式 true 也正确反映
+  const layer2 = sampleLayer('p2', '属性层2')
+  layer2.selectable = true
+  layer2.showLegend = true
+  const meta2 = inspectLayerMetadata(layer2)
+  assert.equal(meta2.selectable, true)
+  assert.equal(meta2.showLegend, true)
+})
+
+test('inspectLayerMetadata：zoomRange 反映图层设置', () => {
+  // 缺省无 zoomRange
+  const plain = sampleLayer('z1', '无范围层')
+  assert.equal(inspectLayerMetadata(plain).zoomRange, undefined)
+
+  // 设置可见范围
+  const ranged = sampleLayer('z2', '范围层')
+  ranged.zoomRange = { min: 5, max: 15 }
+  const meta = inspectLayerMetadata(ranged)
+  assert.deepEqual(meta.zoomRange, { min: 5, max: 15 })
+
+  // 仅设置 min
+  const minOnly = sampleLayer('z3', '仅最小')
+  minOnly.zoomRange = { min: 3 }
+  assert.deepEqual(inspectLayerMetadata(minOnly).zoomRange, { min: 3 })
+
+  // 仅设置 max
+  const maxOnly = sampleLayer('z4', '仅最大')
+  maxOnly.zoomRange = { max: 18 }
+  assert.deepEqual(inspectLayerMetadata(maxOnly).zoomRange, { max: 18 })
+})
+
+test('inspectLayerMetadata：where 字段反映定义查询设置', () => {
+  // 缺省无 where
+  const plain = sampleLayer('w1', '无查询层')
+  assert.equal(inspectLayerMetadata(plain).where, undefined)
+
+  // 设置定义查询
+  const queried = sampleLayer('w2', '查询层')
+  queried.where = "pop > 1000 AND city LIKE '%北京%'"
+  assert.equal(inspectLayerMetadata(queried).where, "pop > 1000 AND city LIKE '%北京%'")
+})
+
+test('inspectLayerMetadata：symbologySummary 按 thematic / chartSymbol / visualStyle / 单符号 归纳', () => {
+  // 单符号（无任何样式配置）
+  const plain = sampleLayer('s1', '单符号层')
+  assert.equal(inspectLayerMetadata(plain).symbologySummary, '单符号')
+
+  // 预设样式
+  const styled = sampleLayer('s2', '预设层')
+  styled.visualStyle = {
+    presetId: 'cyber-neon', showBorder: true, showLabels: false, labelSize: 'sm',
+    fillOpacity: 0.26, strokeWidth: 1.75, strokeColor: '#ec4899', fillColor: '#f472b6', labelColor: '#f8fafc',
+  }
+  assert.equal(inspectLayerMetadata(styled).symbologySummary, '预设样式: 赛博霓虹')
+
+  // 自定义预设
+  const custom = sampleLayer('s3', '自定义层')
+  custom.visualStyle = {
+    presetId: 'custom', showBorder: true, showLabels: false, labelSize: 'sm',
+    fillOpacity: 0.3, strokeWidth: 1, strokeColor: '#333', fillColor: '#999', labelColor: '#000',
+  }
+  assert.equal(inspectLayerMetadata(custom).symbologySummary, '预设样式: custom')
+
+  // 分级色彩（Jenks）
+  const graded = sampleLayer('s4', '分级层')
+  graded.thematic = {
+    field: 'pop', method: 'jenks', colors: ['#a', '#b', '#c'], breaks: [2000, 2300],
+    missing: 0, ramp: 'blues', min: 2189, max: 2487,
+  }
+  assert.equal(inspectLayerMetadata(graded).symbologySummary, '分级色彩: pop (自然断点, 3 级)')
+
+  // 分类色彩
+  const cat = sampleLayer('s5', '分类层')
+  cat.thematic = {
+    field: 'city', method: 'category', colors: ['#a', '#b'], breaks: [],
+    categories: ['北京', '上海'], missing: 0, ramp: 'set2',
+  }
+  assert.equal(inspectLayerMetadata(cat).symbologySummary, '分类色彩: city (2 类)')
+
+  // 图表符号
+  const chart = sampleLayer('s6', '图表层')
+  chart.chartSymbol = {
+    enabled: true, type: 'pie', fields: [{ field: 'pop', color: '#5b84d7' }],
+    sizeMode: 'sum', minSize: 18, maxSize: 48, fixedSize: 32,
+    labelMode: 'none', showBackground: true, backgroundColor: '#fff', outlineColor: '#475569', outlineWidth: 0.75,
+  }
+  assert.equal(inspectLayerMetadata(chart).symbologySummary, '图表符号: 饼形 (1 个字段)')
+
+  // thematic 优先级高于 chartSymbol 与 visualStyle
+  assert.equal(inspectLayerMetadata(graded).symbologySummary.startsWith('分级色彩'), true)
+})
+
+test('inspectLayerMetadata：origin 按 source / duckTable / raster / tile3d 归纳', () => {
+  // 本地文件导入
+  assert.equal(inspectLayerMetadata(sampleLayer('o1', '导入层')).origin, '本地文件导入')
+
+  // DuckDB 内存表
+  const duck = sampleLayer('o2', '大表层')
+  duck.source = 'csv'
+  duck.duckTable = 'csv_data_1'
+  assert.equal(inspectLayerMetadata(duck).origin, 'DuckDB 内存表: csv_data_1')
+
+  // PostGIS
+  const pg = sampleLayer('o3', '查询层')
+  pg.source = 'postgis'
+  assert.equal(inspectLayerMetadata(pg).origin, 'PostGIS 查询结果')
+
+  // 空间分析结果
+  const result = sampleLayer('o4', '缓冲层')
+  result.source = 'gis-result'
+  assert.equal(inspectLayerMetadata(result).origin, '空间分析结果')
+
+  // 3D Tiles
+  const t3 = sampleLayer('o5', '3D层')
+  t3.mode = 'tile3d'
+  t3.tile3d = { provider: 'cesium-ion', url: 'https://example.com/tileset.json', ionAssetId: 75343 }
+  assert.equal(inspectLayerMetadata(t3).origin, '3D Tiles (Cesium Ion)')
 })
 
 test('.rgis 工程分组持久化：metadata.dsh.layerGroups 导出与导入往返无损', async () => {

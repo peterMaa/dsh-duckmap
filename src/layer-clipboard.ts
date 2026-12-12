@@ -4,6 +4,7 @@
 import type { FeatureCollection } from 'geojson'
 import { makeResultLayer, type DisplayMode, type GisLayer, type RasterLayerSpec } from './geo-processing.js'
 import type { WebgisState } from './session-state.js'
+import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
 
 export interface LayerClipboardEntry {
   name: string
@@ -19,6 +20,11 @@ export interface LayerClipboardEntry {
   thematic?: GisLayer['thematic']
   chartSymbol?: GisLayer['chartSymbol']
   raster?: RasterLayerSpec
+  selectable?: boolean
+  showLegend?: boolean
+  zoomRange?: { min?: number; max?: number }
+  where?: string
+  opacity?: number
   geojson: FeatureCollection
   copiedAt: number
 }
@@ -49,6 +55,22 @@ export interface LayerMetadataResponse {
   groupId?: string
   raster?: RasterLayerSpec
   tile3d?: GisLayer['tile3d']
+  /** 符号系统摘要：后端按 thematic / chartSymbol / visualStyle / 单符号 归纳成一句话。 */
+  symbologySummary: string
+  /** 保存位置：内存 / DuckDB 表 / 本地文件 / PostGIS / 在线服务 等。 */
+  origin: string
+  /** 是否可选（参与点击查询/框选）；缺省 true。 */
+  selectable: boolean
+  /** 是否在出图图例中显示；缺省 true。 */
+  showLegend: boolean
+  /** 可见范围（maplibre minzoom/maxzoom）；缺省无限制。 */
+  zoomRange?: { min?: number; max?: number }
+  /** 定义查询（SQL WHERE 表达式）；缺省无。 */
+  where?: string
+  /** 定义查询过滤后的要素数（仅 where 非空时计算；缺省 = featureCount）。 */
+  filteredCount?: number
+  /** 矢量层整体不透明度（0.05~1，缺省 1）。 */
+  opacity?: number
   fields: LayerFieldMeta[]
 }
 
@@ -78,6 +100,11 @@ export function copyLayerToClipboard(layer: GisLayer): LayerClipboardSummary {
     ...(layer.thematic ? { thematic: deepClone(layer.thematic) } : {}),
     ...(layer.chartSymbol ? { chartSymbol: deepClone(layer.chartSymbol) } : {}),
     ...(layer.raster ? { raster: deepClone(layer.raster) } : {}),
+    ...(layer.selectable === false ? { selectable: false } : {}),
+    ...(layer.showLegend === false ? { showLegend: false } : {}),
+    ...(layer.zoomRange ? { zoomRange: deepClone(layer.zoomRange) } : {}),
+    ...(layer.where ? { where: layer.where } : {}),
+    ...(layer.opacity != null ? { opacity: layer.opacity } : {}),
     geojson: deepClone(layer.geojson),
     copiedAt: Date.now(),
   }
@@ -151,6 +178,11 @@ export function pasteLayerFromClipboard(
     if (clip.visualStyle) newLayer.visualStyle = deepClone(clip.visualStyle)
     if (clip.thematic) newLayer.thematic = deepClone(clip.thematic)
     if (clip.chartSymbol) newLayer.chartSymbol = deepClone(clip.chartSymbol)
+    if (clip.selectable === false) newLayer.selectable = false
+    if (clip.showLegend === false) newLayer.showLegend = false
+    if (clip.zoomRange) newLayer.zoomRange = deepClone(clip.zoomRange)
+    if (clip.where) newLayer.where = clip.where
+    if (clip.opacity != null) newLayer.opacity = clip.opacity
     if (inheritedGroupId) newLayer.groupId = inheritedGroupId
   }
 
@@ -193,6 +225,97 @@ function formatSample(v: unknown): string {
     return s.length > 60 ? `${s.slice(0, 60)}…` : s
   } catch {
     return String(v)
+  }
+}
+
+/** 符号系统分类方法可读名称。 */
+const CLASSIFY_METHOD_LABELS: Record<string, string> = {
+  jenks: '自然断点',
+  quantile: '分位数',
+  equal: '等间距',
+  category: '分类',
+  manual: '自定义区间',
+}
+
+/** 图表符号类型可读名称。 */
+const CHART_TYPE_LABELS: Record<string, string> = {
+  pie: '饼形',
+  bar: '条形',
+}
+
+/** 样式预设 id → 中文名（与 map-style-presets.ts 的 MAP_STYLE_PRESETS 对齐）。 */
+const PRESET_NAME_ZH: Record<string, string> = {
+  'simple-line': '简单线条',
+  'colorful-border': '缤纷边界',
+  'cyber-neon': '赛博霓虹',
+  'aurora-ice': '极光冰蓝',
+  'forest-earth': '森林大地',
+  'warm-sunset': '暖阳热土',
+  'high-contrast': '高对比度',
+  'royal-prism': '优雅紫韵',
+}
+
+/** 归纳图层的符号系统配置为一句可读摘要。 */
+function summarizeSymbology(layer: GisLayer): string {
+  if (layer.thematic) {
+    const t = layer.thematic
+    const methodLabel = CLASSIFY_METHOD_LABELS[t.method] ?? t.method
+    if (t.method === 'category') {
+      return `分类色彩: ${t.field} (${(t.categories ?? []).length} 类)`
+    }
+    return `分级色彩: ${t.field} (${methodLabel}, ${t.colors.length} 级)`
+  }
+  if (layer.chartSymbol?.enabled) {
+    const typeLabel = CHART_TYPE_LABELS[layer.chartSymbol.type] ?? layer.chartSymbol.type
+    const fieldCount = layer.chartSymbol.fields.length
+    return `图表符号: ${typeLabel} (${fieldCount} 个字段)`
+  }
+  if (layer.visualStyle) {
+    const presetName = PRESET_NAME_ZH[layer.visualStyle.presetId] ?? layer.visualStyle.presetId
+    return `预设样式: ${presetName}`
+  }
+  return '单符号'
+}
+
+/** 归纳图层的保存位置/数据来源为一句可读描述。 */
+function summarizeOrigin(layer: GisLayer): string {
+  if (layer.mode === 'raster' && layer.raster) {
+    return layer.source === 'online-raster' ? '在线栅格服务' : '栅格瓦片服务'
+  }
+  if (layer.mode === 'tile3d' && layer.tile3d) {
+    const prov = layer.tile3d.provider
+    if (layer.tile3d.sourcePath) return `3D Tiles (本地: ${layer.tile3d.sourcePath})`
+    if (prov === 'cesium-ion') return '3D Tiles (Cesium Ion)'
+    if (prov === 'google') return '3D Tiles (Google 实景)'
+    return '3D Tiles 服务'
+  }
+  if (layer.duckTable) {
+    return `DuckDB 内存表: ${layer.duckTable}`
+  }
+  switch (layer.source) {
+    case 'postgis': return 'PostGIS 查询结果'
+    case 'dataset': return '基础数据集'
+    case 'gis-result': return '空间分析结果'
+    case 'import': return '本地文件导入'
+    case 'csv': return '本地 CSV 导入'
+    case 'geojson': return 'GeoJSON 导入'
+    case 'shp': return 'Shapefile 导入'
+    case 'draw': return '绘制要素'
+    case 'rgis': case 'project': return 'RustGIS 工程导入'
+    case 'copy': return '剪贴板粘贴'
+    case 'online-url': case 'online-raster': case 's3': return '在线服务导入'
+    default: return layer.source || '内存'
+  }
+}
+
+/** 计算定义查询过滤后的要素数（基于 GeoJSON 抽样数据；DuckDB 大图层仅为抽样集的过滤计数）。 */
+function computeFilteredCount(layer: GisLayer): number {
+  try {
+    const ast = parseWhereExpr(layer.where!)
+    const feats = layer.geojson?.features ?? []
+    return feats.filter((f) => evaluateWhereExpr(ast, f.properties as Record<string, unknown> | null | undefined)).length
+  } catch {
+    return layer.featureCount
   }
 }
 
@@ -239,6 +362,14 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     ...(layer.groupId ? { groupId: layer.groupId } : {}),
     ...(layer.raster ? { raster: layer.raster } : {}),
     ...(layer.tile3d ? { tile3d: layer.tile3d } : {}),
+    symbologySummary: summarizeSymbology(layer),
+    origin: summarizeOrigin(layer),
+    selectable: layer.selectable !== false,
+    showLegend: layer.showLegend !== false,
+    ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
+    ...(layer.where ? { where: layer.where } : {}),
+    ...(layer.where && layer.where.trim() ? { filteredCount: computeFilteredCount(layer) } : {}),
+    ...(layer.mode !== 'raster' && layer.mode !== 'tile3d' ? { opacity: layer.opacity ?? 1 } : {}),
     fields,
   }
 }

@@ -101,7 +101,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
       setLayerId(defaultLayerId)
       return
     }
-    const topVisible = [...layers].reverse().find((l) => l.visible)
+    const topVisible = [...layers].reverse().find((l) => l.visible && l.selectable !== false)
     const fallback = topVisible ?? layers[layers.length - 1]
     setLayerId(fallback?.id ?? '')
   }, [open, defaultLayerId, layers])
@@ -111,7 +111,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     if (!open) return
     setLayerId((prev) => {
       if (prev && layers.some((l) => l.id === prev)) return prev
-      const topVisible = [...layers].reverse().find((l) => l.visible)
+      const topVisible = [...layers].reverse().find((l) => l.visible && l.selectable !== false)
       const fallback = topVisible ?? layers[layers.length - 1]
       return fallback?.id ?? ''
     })

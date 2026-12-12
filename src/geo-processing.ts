@@ -160,6 +160,16 @@ export interface GisLayer extends GeoInput {
   raster?: RasterLayerSpec
   /** 所属图层分组 id（可选；单层分组文件夹，随 .rgis 持久化在 metadata.dsh.layerGroups）。 */
   groupId?: string
+  /** 是否可选（参与点击查询/框选）；缺省 true。关闭后该图层不响应点击拾取与框选。 */
+  selectable?: boolean
+  /** 是否在出图图例中显示；缺省 true。关闭后该图层不出现在图例列表。 */
+  showLegend?: boolean
+  /** 可见范围（maplibre minzoom/maxzoom）；缺省无限制。 */
+  zoomRange?: { min?: number; max?: number }
+  /** 定义查询（SQL WHERE 表达式）；设置后仅匹配要素参与渲染、属性表与统计。 */
+  where?: string
+  /** 矢量层整体不透明度（0.05~1，缺省 1）；与 visualStyle.fillOpacity 相乘后生效。 */
+  opacity?: number
 }
 
 /** 下发给客户端的轻量摘要（不含 geojson，避免 1s 轮询传全量数据）。 */
@@ -191,6 +201,11 @@ export interface LayerSummary {
   tile3d?: Tile3DSpec
   raster?: RasterLayerSpec
   groupId?: string
+  selectable?: boolean
+  showLegend?: boolean
+  zoomRange?: { min?: number; max?: number }
+  where?: string
+  opacity?: number
 }
 
 const EMPTY_FC: FeatureCollection = fc([])

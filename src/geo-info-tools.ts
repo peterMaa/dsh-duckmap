@@ -7,6 +7,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { requireField } from './geo-processing.js'
 import { minMax } from './geo-stats.js'
+import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
 
 export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
@@ -14,7 +15,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_layer_info',
-    description: '返回图层的完整元信息：id、名称、要素数、bbox、几何类型、可见性、来源、属性字段列表。',
+    description: '返回图层的完整元信息：id、名称、要素数、bbox、几何类型、可见性、来源、属性字段列表、定义查询、可选性、图例与可见范围。',
     parameters: { layer: LAYER_PARAM },
     output: {
       schema: {
@@ -49,11 +50,17 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           source: layer.source,
           mode: layer.mode,
           fields,
+          ...(layer.where ? { where: layer.where } : {}),
+          ...(layer.selectable === false ? { selectable: false } : {}),
+          ...(layer.showLegend === false ? { showLegend: false } : {}),
+          ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
+          ...(layer.opacity != null ? { opacity: layer.opacity } : {}),
         } as unknown as JsonValue,
         message: `${layer.id}：${layer.featureCount} 个要素，展示方式「${MODE_LABEL[layer.mode]}」，字段 ${fields.join(', ') || '无'}`
           + (layer.materialized === false
             ? `\n⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示其中 ${layer.featureCount} 行的抽样；筛选和字段统计工具会自动使用完整数据，返回的显示数可能仍是抽样。`
-            : ''),
+            : '')
+          + (layer.where ? `\n🔒 定义查询已启用：${layer.where}（渲染、属性表、导出与统计均仅含匹配要素）` : ''),
       })
     },
   }))
@@ -103,7 +110,19 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
       }
       const fieldErr = requireField(layer, args.field)
       if (fieldErr) return Promise.resolve({ ok: false, message: fieldErr })
-      const values = layer.geojson.features.map((f) => f?.properties?.[args.field])
+      // 定义查询过滤：仅统计匹配 where 表达式的要素
+      let features = layer.geojson.features
+      let scopeLabel = 'materialized'
+      if (layer.where && layer.where.trim()) {
+        try {
+          const whereAst = parseWhereExpr(layer.where)
+          features = features.filter((f) => evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined))
+          scopeLabel = 'materialized (定义查询已过滤)'
+        } catch {
+          // WHERE 解析失败：统计全集（与渲染路径一致的降级策略）
+        }
+      }
+      const values = features.map((f) => f?.properties?.[args.field])
       const present = values.filter((v) => v != null && v !== '')
       let value: unknown
       switch (args.stat) {
@@ -145,8 +164,8 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
         field: args.field,
         stat: args.stat,
         value: value as unknown as JsonValue,
-        scope: 'full_table',
-        message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}（完整图层统计）`,
+        scope: scopeLabel,
+        message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}（${scopeLabel === 'materialized' ? '完整图层统计' : '定义查询过滤后统计'}）`,
       })
     },
   }))

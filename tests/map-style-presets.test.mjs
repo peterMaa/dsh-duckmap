@@ -24,6 +24,13 @@ import {
   makeRenderLayer,
   makeOutlineLayer,
   makeLabelLayer,
+  makeHeatLayer,
+  makeHexLayer,
+  makeClusterLayer,
+  makeClusterCountLayer,
+  layerOpacityOf,
+  inZoomRange,
+  zoomRangeZoomProps,
   ALL_RENDER_SUFFIXES,
 } from '../lib/client/map-render-spec.js'
 import {
@@ -279,4 +286,57 @@ test('detectNumericFieldsFromProps 与图表符号校验/锚点/缩放/标注计
   })
   assert.equal(fixedItems[0].size, 34)
   assert.equal(fixedItems[1].size, 34)
+})
+
+test('map-render-spec：图层整体不透明度与样式透明度相乘；可见范围判定与 maplibre 范围属性', () => {
+  const near = (a, b) => Math.abs(a - b) < 1e-9
+  const neon = applyPresetToStyle('cyber-neon', { showBorder: true })
+
+  // 有样式：样式填充透明度 × 图层透明度；无样式：缺省值 × 图层透明度
+  const styledFill = makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899', visualStyle: neon, opacity: 0.5 })
+  assert.ok(near(styledFill.paint['fill-opacity'], neon.fillOpacity * 0.5))
+  const plainFill = makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899', opacity: 0.5 })
+  assert.ok(near(plainFill.paint['fill-opacity'], 0.45 * 0.5))
+  const line = makeRenderLayer('gis-a-line', 'gis-a', 'line', { color: '#ec4899', opacity: 0.5 })
+  assert.equal(line.paint['line-opacity'], 0.5)
+  const circle = makeRenderLayer('gis-a-circle', 'gis-a', 'circle', { color: '#ec4899', opacity: 0.5 })
+  assert.equal(circle.paint['circle-opacity'], 0.5)
+  assert.equal(makeOutlineLayer('gis-a-outline', 'gis-a', { color: '#ec4899', opacity: 0.5 }, true).paint['line-opacity'], 0.5)
+  assert.equal(makeLabelLayer('gis-a-label', 'gis-a', { color: '#ec4899', visualStyle: neon, opacity: 0.5 }, '名称', true).paint['text-opacity'], 0.5)
+
+  // 热力 / 蜂窝 / 聚合圈：在各自原有不透明度上乘图层透明度
+  assert.ok(near(makeHeatLayer('gis-a-heat', 'gis-a', 0, 0.5).paint['heatmap-opacity'], 0.85 * 0.5))
+  assert.ok(near(makeHexLayer('gis-a-hex', 'gis-a', 10, 100, 0.5).paint['fill-extrusion-opacity'], 0.82 * 0.5))
+  assert.equal(makeClusterLayer('gis-a-cluster', 'gis-a', '#3b82f6', 0.5).paint['circle-opacity'], 0.5)
+  assert.equal(makeClusterCountLayer('gis-a-cluster-count', 'gis-a', 0.5).paint['text-opacity'], 0.5)
+
+  // 缺省不改变原有表现
+  assert.equal(makeHeatLayer('gis-a-heat', 'gis-a', 0).paint['heatmap-opacity'], 0.85)
+  assert.equal(makeHexLayer('gis-a-hex', 'gis-a', 10, 100).paint['fill-extrusion-opacity'], 0.82)
+  assert.equal(makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899' }).paint['fill-opacity'], 0.45)
+
+  // layerOpacityOf：缺省与非法值按 1，越界值钳制
+  assert.equal(layerOpacityOf({}), 1)
+  assert.equal(layerOpacityOf({ opacity: 'x' }), 1)
+  assert.equal(layerOpacityOf({ opacity: Number.NaN }), 1)
+  assert.equal(layerOpacityOf({ opacity: 2 }), 1)
+  assert.equal(layerOpacityOf({ opacity: -1 }), 0)
+
+  // inZoomRange：min ≤ zoom < max；缺省边界 0 / 24；未设置范围恒为 true
+  const zr = { min: 5, max: 12 }
+  assert.equal(inZoomRange(zr, 4.99), false)
+  assert.equal(inZoomRange(zr, 5), true)
+  assert.equal(inZoomRange(zr, 11.99), true)
+  assert.equal(inZoomRange(zr, 12), false)
+  assert.equal(inZoomRange(undefined, 3), true)
+  assert.equal(inZoomRange({ min: 3 }, 2), false)
+  assert.equal(inZoomRange({ min: 3 }, 3), true)
+  assert.equal(inZoomRange({ min: 3 }, 23.5), true)
+  // 只设 min：max 取缺省 24，超过 24 不可见
+  assert.equal(inZoomRange({ min: 3 }, 30), false)
+  assert.equal(inZoomRange({ max: 18 }, 18.5), false)
+
+  // zoomRangeZoomProps：未设置时显式给出 0 / 24（供清除范围后复位）
+  assert.deepEqual(zoomRangeZoomProps(undefined), { minzoom: 0, maxzoom: 24 })
+  assert.deepEqual(zoomRangeZoomProps(zr), { minzoom: 5, maxzoom: 12 })
 })

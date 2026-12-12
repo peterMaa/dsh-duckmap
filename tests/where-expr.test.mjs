@@ -528,3 +528,56 @@ test('http-utils & handleSelectAttr: BigInt 属性与 headersSent 防护绝不�
   assert.equal(attrBody.previewFeatures[0].properties.trip_id, 1234567890123)
   assert.equal(attrBody.previewFeatures[0].properties.ts_obj.micros, 1735732800000000)
 })
+
+test('可选属性：框选跳过 selectable === false 的图层，按属性选择对不可选图层返回 400', async () => {
+  const state = emptyWebgisState()
+  const mk = (id, name, lng) => makeResultLayer({
+    id,
+    name,
+    geojson: {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, 39] }, properties: { name: id } }],
+    },
+    source: 'import',
+  })
+  const locked = mk('locked', '不可选层', 110)
+  locked.selectable = false
+  state.layers = [mk('open', '可选层', 116), locked]
+  const api = {
+    ctx: { get: () => undefined, logger: { info: () => {}, warn: () => {} } },
+    seqs: { pickSeq: 0, importSeq: 0, exportSeq: 0, navigateSeq: 0, basemapSeq: 0, referenceSeq: 0 },
+    bumpActivateGis: () => {},
+  }
+  const cover = { type: 'Polygon', coordinates: [[[100, 20], [130, 20], [130, 50], [100, 50], [100, 20]]] }
+  const call = async (handler, body, path) => {
+    const res = mockRes()
+    await handler(
+      mockReq(body),
+      res,
+      new URL(`http://localhost${path}`),
+      path,
+      'sess-sel',
+      state,
+      api,
+    )
+    return { status: res.status, body: await res.json() }
+  }
+
+  // 显式指定图层：不可选层被跳过，结果里只有可选层
+  const explicit = await call(handleSelectSpatial, { layerIds: ['open', 'locked'], geometry: cover, mode: 'new' }, '/webgis/select-spatial')
+  assert.equal(explicit.status, 200)
+  assert.deepEqual(explicit.body.results.map((r) => r.layerId), ['open'])
+
+  // 缺省（全部可见图层）：同样跳过不可选层
+  const implicit = await call(handleSelectSpatial, { geometry: cover, mode: 'new' }, '/webgis/select-spatial')
+  assert.equal(implicit.status, 200)
+  assert.deepEqual(implicit.body.results.map((r) => r.layerId), ['open'])
+
+  // 按属性选择：可选层正常，不可选层返回 400
+  const ok = await call(handleSelectAttr, { layerId: 'open', where: "name = 'open'", selectionType: 'new' }, '/webgis/select-attr')
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.body.rowIndices, [0])
+  const rejected = await call(handleSelectAttr, { layerId: 'locked', where: "name = 'locked'", selectionType: 'new' }, '/webgis/select-attr')
+  assert.equal(rejected.status, 400)
+  assert.equal(rejected.body.ok, false)
+})

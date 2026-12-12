@@ -110,6 +110,16 @@ export interface LayerSummary {
   raster?: RasterLayerSpec
   /** 所属分组文件夹 id（可选）。 */
   groupId?: string
+  /** 是否可选（参与点击查询/框选）；缺省 true。 */
+  selectable?: boolean
+  /** 是否在出图图例中显示；缺省 true。 */
+  showLegend?: boolean
+  /** 可见范围（maplibre minzoom/maxzoom）；缺省无限制。 */
+  zoomRange?: { min?: number; max?: number }
+  /** 定义查询（SQL WHERE 表达式）；设置后仅匹配要素参与渲染、属性表与统计。 */
+  where?: string
+  /** 矢量层整体不透明度（0.05~1，缺省 1）；与样式里的填充透明度相乘后生效。 */
+  opacity?: number
 }
 
 export interface LayerGroup {

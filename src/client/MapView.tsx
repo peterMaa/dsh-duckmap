@@ -296,6 +296,7 @@ export function MapView({
       visible: target.visible,
       thematic: nextLayer.thematic,
       labelField,
+      opacity: target.opacity,
     })
     if (target.renderer === 'deck' && deckRef.current?.hasRaw(layerId)) {
       deckRef.current.rebuildRaw(nextLayer)
@@ -578,6 +579,8 @@ export function MapView({
 
     // zoom 分级密度：缩放结束 → 大图层 arrow 原始点跨档位时拉新分档（低缩放稀疏、放大逐渐加密、高缩放全量）。
     map.on('zoomend', () => { deckRef.current?.syncRawTiers(lastLayersRef.current) })
+    // 可见范围：deck 特效 / raw 大图层没有原生 minzoom / maxzoom，缩放过程中按当前级别开关带可见范围的层（无此类图层时空操作）。
+    map.on('zoom', () => { deckRef.current?.applyZoomRange() })
     // 视口裁剪：平移/缩放结束（moveend 都触发）→ ~350ms 尾随防抖后按新视野刷新 arrow 大层（只拉视野内）。
     // zoomend 已驱动的 syncRawTiers 保留；两者都汇聚到 lastViewKey（档位|bbox）去重，同键不再重复拉。
     const viewRefreshTimer = { id: 0 }
@@ -637,6 +640,11 @@ export function MapView({
       const deckRawId = deckRawMatch?.[1] ?? null
       const deckRawKind = (deckRawMatch?.[2]?.slice(1) as 'point' | 'line' | 'polygon' | undefined) ?? null
       if (deckRawId && deckHit) {
+        // 可选性检查：selectable === false 的图层跳过 deck 拾取，继续走 maplibre 路径
+        const deckLayerSummary = lastLayersRef.current.find((l) => l.id === deckRawId)
+        if (deckLayerSummary?.selectable === false) {
+          // 不处理 deck 命中，落入下方 maplibre queryRenderedFeatures 路径（该路径也有 selectable 检查）
+        } else {
         const arrowTable = deckRef.current?.arrowTableFor(deckRawId)
         if (arrowTable) {
           // Arrow 几何列图层（点/线/面，duckGeom）带稳定行号列 __rid：命中行 → host 按 rowid 回查整行属性。
@@ -775,6 +783,7 @@ export function MapView({
           }
           return
         }
+        } // else（selectable !== false）
       }
       // 排除聚合圈自身（聚合层已在上面单独处理，这里兜底过滤掉混入的 cluster 要素）。
       // 点中要素：取最上层非聚合要素（连同原始 geometry，供点击高亮）与其 payload 列表。
@@ -1256,6 +1265,8 @@ export function MapView({
           : null)
       const layerId = propLayer ?? srcLayer
       if (!layerId || !layerMap.has(layerId)) return null
+      // 可选性检查：selectable === false 的图层不响应点击拾取
+      if (layerMap.get(layerId)?.selectable === false) return null
       const propRow = f.properties?.[RENDER_ROW_KEY]
       const rowIndex = typeof propRow === 'number'
         ? propRow
@@ -1377,6 +1388,8 @@ export function MapView({
       !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3])
 
     for (const l of visibleLayers) {
+      // 可选性检查：selectable === false 的图层不参与框选/套索选
+      if (l.selectable === false) continue
       const cachedFc = dataCache.current[l.id]
       // 未物化 DuckDB 大图层或仅在 renderCache（无客户端属性）的轻量图层：交给后端 /webgis/select-spatial 查全量并带完整属性
       if (l.materialized === false || !cachedFc) {

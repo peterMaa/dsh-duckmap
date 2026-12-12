@@ -33,7 +33,7 @@ import { SEL_SRC, ensureSelLayers, clearMapSelection, setMapSelection } from './
 import { isScalar, scalarRows, featureTitle, fmtCell, makeAttrTable, buildPopupContent } from './map-popup.js'
 import { queryFeatures, collectCoords, captureMapScreenshot, drawPin, fitToGeoJSON, clearPick, recordPick } from './map-pick.js'
 import type { ScreenshotPayload } from './map-pick.js'
-import { renderKinds, makeRenderLayer, makeOutlineLayer, makeLabelLayer, palettePaint, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, SRC_CHART, layerShapeKey } from './map-render-spec.js'
+import { renderKinds, makeRenderLayer, makeOutlineLayer, makeLabelLayer, palettePaint, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, SRC_CHART, layerShapeKey, layerOpacityOf, zoomRangeZoomProps } from './map-render-spec.js'
 import { thematicPaint, type RenderKind, type RenderStyle } from './map-render-spec.js'
 import { clearChartOverlay, syncChartOverlay } from './chart-symbols.js'
 import { pickDefaultLabelField } from '../map-style-presets.js'
@@ -186,7 +186,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
             if (s.mode === 'raster' && s.raster?.url) {
               const srcId = `gis-${s.id}-raster-src`
               const layId = `gis-${s.id}-raster`
-              const rShape = `raster:${s.raster.url}:${s.raster.tileSize ?? 256}:${s.raster.opacity ?? 0.9}`
+              const rShape = `raster:${s.raster.url}:${s.raster.tileSize ?? 256}:${s.raster.opacity ?? 0.9}:${JSON.stringify(s.zoomRange ?? null)}`
               const prevR = seen[s.id]
               if (force || !prevR || prevR.shape !== rShape || !map.getLayer(layId)) {
                 if (map.getLayer(layId)) map.removeLayer(layId)
@@ -202,6 +202,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   source: srcId,
                   layout: { visibility: s.visible ? 'visible' : 'none' },
                   paint: { 'raster-opacity': s.raster.opacity ?? 0.9 },
+                  ...zoomRangeZoomProps(s.zoomRange),
                 })
                 seen[s.id] = {
                   rev: s.rev,
@@ -225,7 +226,8 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               // maplibre circle 层会给 LineString/Polygon 的每个顶点画圆（表现为散点），必须按几何渲染。
               // 注意：切底图 setStyle 后 data-points 层可能尚未重建，所有 setLayout/setPaint 调用先判存在，避免抛错中断整轮。
               const dmode: DisplayMode = s.mode ?? 'points'
-              const dstyle = JSON.stringify({ r: s.pointRadius, sw: s.pointStrokeWidth, fc: s.fillColor, th: s.thematic ?? null, vs: s.visualStyle ?? null, cs: s.chartSymbol ?? null })
+              const dOpacity = layerOpacityOf(s)
+              const dstyle = JSON.stringify({ r: s.pointRadius, sw: s.pointStrokeWidth, fc: s.fillColor, th: s.thematic ?? null, vs: s.visualStyle ?? null, cs: s.chartSymbol ?? null, op: dOpacity })
               const dLabelField = s.visualStyle?.labelField || pickDefaultLabelField(s.labelFields)
               const isPointData = (s.geometryTypes ?? []).length > 0
                 && (s.geometryTypes ?? []).every((t) => t === 'Point' || t === 'MultiPoint')
@@ -244,7 +246,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                         ? palettePaint(vs.palette)
                         : (vs?.fillColor ?? s.fillColor ?? s.color)
                     map.setPaintProperty('data-points', 'circle-color', fillExpr as never)
-                    map.setPaintProperty('data-points', 'circle-opacity', vs ? vs.fillOpacity : 1)
+                    map.setPaintProperty('data-points', 'circle-opacity', (vs ? vs.fillOpacity : 1) * dOpacity)
                     map.setPaintProperty('data-points', 'circle-radius', s.pointRadius ?? 2)
                     map.setPaintProperty('data-points', 'circle-stroke-width', vs ? (vs.showBorder ? vs.strokeWidth : 0) : (s.pointStrokeWidth ?? 1))
                     map.setPaintProperty('data-points', 'circle-stroke-color', vs?.strokeColor ?? s.color)
@@ -285,6 +287,10 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 } else if (prev?.visible !== s.visible && map.getLayer(RID('dataset', 'chart'))) {
                   map.setLayoutProperty(RID('dataset', 'chart'), 'visibility', s.visible ? 'visible' : 'none')
                 }
+                // 可见范围：数据集点层及其标注 / 图表符号；未设置时显式复位为 0~24（清除范围后旧值才会失效）
+                for (const zid of ['data-points', dLabelId, RID('dataset', 'chart')]) {
+                  if (map.getLayer(zid)) map.setLayerZoomRange(zid, s.zoomRange?.min ?? 0, s.zoomRange?.max ?? 24)
+                }
                 seen[s.id] = { rev: s.rev, visible: s.visible, mode: s.mode, color: s.color, style: dstyle, shape }
                 continue
               }
@@ -295,6 +301,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 if (prev?.color !== s.color || prev?.style !== dstyle) {
                   map.setPaintProperty('data-points', 'circle-color', (s.thematic ? thematicPaint(s.thematic) : (s.fillColor ?? s.color)) as never)
                   map.setPaintProperty('data-points', 'circle-radius', s.pointRadius ?? 2)
+                  map.setPaintProperty('data-points', 'circle-opacity', dOpacity)
                   map.setPaintProperty('data-points', 'circle-stroke-width', s.pointStrokeWidth ?? 1)
                   map.setPaintProperty('data-points', 'circle-stroke-color', s.color)
                 }
@@ -319,6 +326,9 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               r: s.pointRadius, sw: s.pointStrokeWidth, fc: s.fillColor, th: s.thematic ?? null,
               vs: s.visualStyle ?? null,
               cs: s.chartSymbol ?? null,
+              op: s.opacity ?? 1,
+              // 可见范围进入样式签名：deck 特效 / raw 大图层的透明度与缩放范围都写在层实例上，变化时需重建。
+              zr: s.zoomRange ?? null,
               gcj: isGcj02Ref?.current ? 1 : 0,
             })
             const styleChanged = force || (!!prev && prev.style !== styleKey)
@@ -329,6 +339,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               fillColor: s.fillColor,
               thematic: s.thematic,
               visualStyle: s.visualStyle,
+              opacity: s.opacity,
             }
             const resolvedLabelField = s.visualStyle?.showLabels
               ? (s.visualStyle.labelField || pickDefaultLabelField(s.labelFields))
@@ -434,6 +445,8 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   color: s.fillColor ?? s.color,
                   visible: s.visible,
                   params: s.modeParams,
+                  opacity: s.opacity,
+                  zoomRange: s.zoomRange,
                 })
               } else if (isRawDeck) {
                 // deck 原始数据路径：清掉 maplibre 残留层后注册进 raw deck（Arrow 或 geojson 原始点）。
@@ -470,8 +483,8 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 if (mode === 'points') {
                   if (clustered) {
                     map.addSource(SRC(s.id), { type: 'geojson', data: displayFc, generateId: true, cluster: true, clusterRadius: 50, clusterMaxZoom: 16 })
-                    map.addLayer(makeClusterLayer(RID(s.id, 'cluster'), SRC(s.id), s.color))
-                    map.addLayer(makeClusterCountLayer(RID(s.id, 'cluster-count'), SRC(s.id)))
+                    map.addLayer(makeClusterLayer(RID(s.id, 'cluster'), SRC(s.id), s.color, style.opacity))
+                    map.addLayer(makeClusterCountLayer(RID(s.id, 'cluster-count'), SRC(s.id), style.opacity))
                     clusterLayerIds.current.add(RID(s.id, 'cluster'))
                     map.addLayer(makeRenderLayer(RID(s.id, 'circle'), SRC(s.id), 'circle', style, ['!', ['has', 'point_count']]))
                     if (resolvedLabelField) {
@@ -498,14 +511,14 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 } else if (mode === 'plane') {
                   // 平面热力图：maplibre 原生 heatmap 层（GPU 平滑热色，缩放零重算、流畅）
                   map.addSource(SRC(s.id), { type: 'geojson', data: displayFc })
-                  map.addLayer(makeHeatLayer(RID(s.id, 'heat'), SRC(s.id), maxDensityOf(displayFc)))
+                  map.addLayer(makeHeatLayer(RID(s.id, 'heat'), SRC(s.id), maxDensityOf(displayFc), style.opacity))
                   // 立即套用可见性：新层默认可见，若图层处于隐藏态需同步（后续可见性块可能不触发）
                   map.setLayoutProperty(RID(s.id, 'heat'), 'visibility', s.visible ? 'visible' : 'none')
                 } else {
                   // 蜂窝热力图：客户端把点归并成六边形（hexbinFC），fill-extrusion 柱渲染
                   const hex = hexbinFC(displayFc)
                   map.addSource(SRC_HEX(s.id), { type: 'geojson', data: hex })
-                  map.addLayer(makeHexLayer(RID(s.id, 'hex'), SRC_HEX(s.id), maxDensityOf(hex), hexHeightFor(s.bbox)))
+                  map.addLayer(makeHexLayer(RID(s.id, 'hex'), SRC_HEX(s.id), maxDensityOf(hex), hexHeightFor(s.bbox), style.opacity))
                   map.setLayoutProperty(RID(s.id, 'hex'), 'visibility', s.visible ? 'visible' : 'none')
                 }
               }
@@ -544,6 +557,8 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   color: s.fillColor ?? s.color,
                   visible: s.visible,
                   params: s.modeParams,
+                  opacity: s.opacity,
+                  zoomRange: s.zoomRange,
                 })
               }
             } else if (isRawDeck) {
@@ -579,6 +594,14 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 if (map.getLayer(chartId)) {
                   map.setLayoutProperty(chartId, 'visibility', s.visible && !!s.chartSymbol?.enabled ? 'visible' : 'none')
                 }
+              }
+              // 可见范围（min/max zoom）：对本图层的全部渲染层设置 maplibre zoom 范围。
+              // 每轮同步都施加，未设置时取缺省边界 0~24：本轮重建出的新渲染层、以及「清除范围」后的复位都靠这里生效。
+              // （deck 特效 / raw 大图层不走这里，由 DeckController.applyZoomRange 按缩放级别门控。）
+              const minZ = s.zoomRange?.min ?? 0
+              const maxZ = s.zoomRange?.max ?? 24
+              for (const zid of [...renderIds, RID(s.id, 'outline'), RID(s.id, 'label'), RID(s.id, 'chart')]) {
+                if (map.getLayer(zid)) map.setLayerZoomRange(zid, minZ, maxZ)
               }
             }
             failedNotifyRev.delete(s.id)

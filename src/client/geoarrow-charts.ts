@@ -22,6 +22,7 @@ import type { Table } from 'apache-arrow'
 import type { FeatureCollection } from 'geojson'
 import { geojsonFamilies, geometryKindOf, hexToRgb, rawLineData, rawPointData, rawPolygonData } from './geoarrow-utils.js'
 import { NO_DATA_COLOR, type LayerVisualStyle, type ThematicSpec } from './gis-types.js'
+import { layerOpacityOf } from './map-render-spec.js'
 
 export interface GeoArrowSpec {
   id: string
@@ -35,6 +36,10 @@ export interface GeoArrowSpec {
   thematic?: ThematicSpec
   /** 地图样式面板配置的视觉样式（透明度 / 描边宽 / 边界显隐 / 色板 / 线条填充色）。 */
   visualStyle?: LayerVisualStyle
+  /** 图层属性「显示」页的整体不透明度（0.05~1，缺省 1）；作为乘数叠加到填充、描边与专题色。 */
+  opacity?: number
+  /** 可见范围（min/max zoom）；deck.gl 无原生缩放范围，下发时据此门控 visible（见 DeckController）。 */
+  zoomRange?: { min?: number; max?: number }
 }
 
 /** #[rgb] / #rrggbb → [r,g,b]（失败回中性灰）。 */
@@ -110,8 +115,12 @@ export function makeGeoArrowLayers(spec: GeoArrowSpec, table: Table): Layer[] {
   const vs = spec.visualStyle
   const [fr, fg, fb] = hexToRgb(vs?.fillColor ?? spec.color)
   const [sr, sg, sb] = hexToRgb(vs?.strokeColor ?? spec.color)
-  const fillAlpha = vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 180
-  const pointAlpha = vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 255
+  // 图层整体不透明度：各 alpha 在样式值（或缺省值）基础上统一乘以图层透明度。
+  const layerOp = layerOpacityOf(spec)
+  const mul = (alpha: number): number => Math.round(alpha * layerOp)
+  const fillAlpha = mul(vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 180)
+  const pointAlpha = mul(vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 255)
+  const strokeAlpha = mul(255)
   const showBorder = vs ? vs.showBorder : true
   const strokeWidth = vs ? vs.strokeWidth : 1
   const lineWidth = vs ? vs.strokeWidth : 2
@@ -124,11 +133,11 @@ export function makeGeoArrowLayers(spec: GeoArrowSpec, table: Table): Layer[] {
       : null
   const pointFillAccessor = pointLut ? lutAccessor(pointLut) : [fr, fg, fb, pointAlpha]
   const lineLut = spec.thematic
-    ? thematicLut(table, spec.thematic, 255)
+    ? thematicLut(table, spec.thematic, strokeAlpha)
     : palette
-      ? paletteLut(table.numRows, palette, 255)
+      ? paletteLut(table.numRows, palette, strokeAlpha)
       : null
-  const lineAccessor = lineLut ? lutAccessor(lineLut) : [sr, sg, sb, 255]
+  const lineAccessor = lineLut ? lutAccessor(lineLut) : [sr, sg, sb, strokeAlpha]
   const kind = geometryKindOf(table)
   const common = {
     id: `deck-${spec.id}-raw`,
@@ -143,7 +152,7 @@ export function makeGeoArrowLayers(spec: GeoArrowSpec, table: Table): Layer[] {
       ...common,
       stroked: showBorder && strokeWidth > 0,
       getFillColor: pointFillAccessor as never,
-      getLineColor: [sr, sg, sb, 255] as never,
+      getLineColor: [sr, sg, sb, strokeAlpha] as never,
       getLineWidth: strokeWidth,
       lineWidthUnits: 'pixels',
       getRadius: spec.radius ?? 4,
@@ -170,7 +179,7 @@ export function makeGeoArrowLayers(spec: GeoArrowSpec, table: Table): Layer[] {
       filled: true,
       stroked: showBorder && strokeWidth > 0,
       getFillColor: (polyLut ? lutAccessor(polyLut) : [fr, fg, fb, fillAlpha]) as never,
-      getLineColor: [sr, sg, sb, 255] as never,
+      getLineColor: [sr, sg, sb, strokeAlpha] as never,
       getLineWidth: strokeWidth,
       lineWidthUnits: 'pixels',
       // 自托管 earcut worker（worker 线程池并行剖分，百万面可用）；拿不到则主线程 earcut 兜底。
@@ -186,8 +195,11 @@ export function makeRawGeojsonLayers(spec: GeoArrowSpec, geojson: FeatureCollect
   const vs = spec.visualStyle
   const [fr, fg, fb] = hexToRgb(vs?.fillColor ?? spec.color)
   const [sr, sg, sb] = hexToRgb(vs?.strokeColor ?? spec.color)
-  const fillAlpha = vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 180
-  const pointAlpha = vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 255
+  const layerOp = layerOpacityOf(spec)
+  const mul = (alpha: number): number => Math.round(alpha * layerOp)
+  const fillAlpha = mul(vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 180)
+  const pointAlpha = mul(vs ? Math.max(0, Math.min(255, Math.round(vs.fillOpacity * 255))) : 255)
+  const strokeAlpha = mul(255)
   const showBorder = vs ? vs.showBorder : true
   const strokeWidth = vs ? vs.strokeWidth : 1
   const lineWidth = vs ? vs.strokeWidth : 2
@@ -214,7 +226,7 @@ export function makeRawGeojsonLayers(spec: GeoArrowSpec, geojson: FeatureCollect
         id,
         data: rawLineData(geojson),
         getPath: (f) => f.geometry.coordinates,
-        getColor: (f, info) => alphaOf(lineColorOf(f, info.index), 255) as never,
+        getColor: (f, info) => alphaOf(lineColorOf(f, info.index), strokeAlpha) as never,
         getWidth: lineWidth,
         widthUnits: 'pixels',
         visible: spec.visible && showBorder,
@@ -227,7 +239,7 @@ export function makeRawGeojsonLayers(spec: GeoArrowSpec, geojson: FeatureCollect
         getPolygon: (f) => f.geometry.coordinates,
         stroked: showBorder && strokeWidth > 0,
         getFillColor: (f, info) => alphaOf(fillColorOf(f, info.index), fillAlpha) as never,
-        getLineColor: [sr, sg, sb, 255] as never,
+        getLineColor: [sr, sg, sb, strokeAlpha] as never,
         getLineWidth: strokeWidth,
         lineWidthUnits: 'pixels',
         visible: spec.visible,
@@ -240,7 +252,7 @@ export function makeRawGeojsonLayers(spec: GeoArrowSpec, geojson: FeatureCollect
         getPosition: (f) => f.geometry.coordinates as [number, number],
         stroked: showBorder && strokeWidth > 0,
         getFillColor: (f, info) => alphaOf(fillColorOf(f, info.index), pointAlpha) as never,
-        getLineColor: [sr, sg, sb, 255] as never,
+        getLineColor: [sr, sg, sb, strokeAlpha] as never,
         getLineWidth: strokeWidth,
         lineWidthUnits: 'pixels',
         getRadius: spec.radius ?? 4,

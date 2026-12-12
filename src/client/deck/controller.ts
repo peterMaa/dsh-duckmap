@@ -23,6 +23,7 @@ import {
   type PreparedTripsDataset,
 } from '../deck-charts.js'
 import { makeGeoArrowLayers, makeRawGeojsonLayers, type GeoArrowSpec } from '../geoarrow-charts.js'
+import { inZoomRange } from '../map-render-spec.js'
 import { makeSelectionLayers } from '../deck-selection.js'
 import { tableFromIPC, type Table } from 'apache-arrow'
 import { arrowCountForZoom, nextArrowCount } from '../../render-policy.js'
@@ -99,6 +100,8 @@ export class DeckController {
   private deckRegistry: Record<string, DeckChartSpec> = {}
   /** deck 图层缓存：图层 id → 已构造的 deck 层实例（同步时整体下发，避免每帧重建）。 */
   private deckLayerCache: Record<string, DeckLayer[]> = {}
+  /** 各 deck 层实例的「本应可见性」（图层开关，不含可见范围门控）；门控克隆后据此还原，避免把门控结果当成基准。 */
+  private layerBaseVisible: WeakMap<DeckLayer, boolean> = new WeakMap()
   /** 点选高亮的几何（deck 命中的要素）。deck 层总在同步时**追加在最后**（最顶），
    *  因为 maplibre 侧的 gis-sel 压不过 deck 的 group 自定义层。 */
   private selection: unknown = null
@@ -219,9 +222,35 @@ export class DeckController {
     const ordered = this.order.filter((id) => cache[id] !== undefined)
     const seen = new Set(ordered)
     const rest = Object.keys(cache).filter((id) => !seen.has(id))
-    const layers = [...ordered, ...rest].flatMap((id) => cache[id] ?? [])
+    const zoom = this.map?.getZoom()
+    const layers = [...ordered, ...rest].flatMap((id) => (cache[id] ?? []).map((layer) => this.gateZoomRange(id, layer, zoom)))
     const sel = makeSelectionLayers(this.selection)
     overlay.setProps({ layers: sel.length ? [...layers, ...sel] : layers })
+  }
+
+  /** 某 id 的可见范围（deck 出图注册表优先，其次 raw 注册表）；无限制返回 undefined。 */
+  private zoomRangeOf(id: string): { min?: number; max?: number } | undefined {
+    return this.deckRegistry[id]?.zoomRange ?? this.rawGet(id)?.spec?.zoomRange
+  }
+
+  /**
+   * 可见范围门控：deck.gl 图层没有原生 minzoom / maxzoom，下发前按当前地图缩放级别改写 `visible`。
+   * 无可见范围或可见性未变时原样返回同一实例（不产生新对象）；`zoom` 未知（地图未就绪）时不门控。
+   */
+  private gateZoomRange(id: string, layer: DeckLayer, zoom: number | undefined): DeckLayer {
+    const zr = this.zoomRangeOf(id)
+    if (!zr || zoom == null) return layer
+    const base = this.layerBaseVisible.get(layer) ?? layer.props.visible
+    this.layerBaseVisible.set(layer, base)
+    const next = base && inZoomRange(zr, zoom)
+    return next === layer.props.visible ? layer : layer.clone({ visible: next })
+  }
+
+  /** 缩放变化后重新施加可见范围门控（仅当存在带可见范围的 deck 层时才重新下发）。 */
+  applyZoomRange(): void {
+    if (!this.map) return
+    if (!Object.keys(this.deckLayerCache).some((id) => this.zoomRangeOf(id))) return
+    this.syncLayers()
   }
 
   /** deck 命中要素的高亮（支持单几何或跨图层多要素 FeatureCollection）；空值等同清除。 */
@@ -408,6 +437,8 @@ export class DeckController {
       // 专题配色：断点与颜色由 host 算好，这里只把配置带给图层构造（见 thematicLut）。
       ...(s.thematic ? { thematic: s.thematic } : {}),
       ...(s.visualStyle ? { visualStyle: s.visualStyle } : {}),
+      ...(s.opacity != null ? { opacity: s.opacity } : {}),
+      ...(s.zoomRange ? { zoomRange: s.zoomRange } : {}),
       earcutWorkerUrl: sessionUrl(this.host.getSessionId(), '/webgis/earcut-worker.js'),
     }
   }

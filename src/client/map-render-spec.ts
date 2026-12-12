@@ -29,6 +29,28 @@ export interface RenderStyle {
   thematic?: ThematicSpec
   /** 地图样式面板配置的视觉样式（预设模板 / 色板 / 透明度 / 描边 / 地名）。 */
   visualStyle?: LayerVisualStyle
+  /** 图层属性「显示」页的整体不透明度（0.05~1，缺省 1）；作为乘数叠加到本图层的全部渲染层。 */
+  opacity?: number
+}
+
+/** 图层整体不透明度（非法值按 1 处理）。 */
+export function layerOpacityOf(style: { opacity?: number }): number {
+  const op = style.opacity
+  return typeof op === 'number' && Number.isFinite(op) ? Math.max(0, Math.min(1, op)) : 1
+}
+
+/**
+ * 可见范围判定：与 maplibre 的 minzoom / maxzoom 语义一致（min ≤ zoom < max），缺省边界为 0 与 24。
+ * deck.gl 图层没有原生缩放范围，deck 路径用它在下发图层时门控 `visible`。
+ */
+export function inZoomRange(zr: { min?: number; max?: number } | undefined, zoom: number): boolean {
+  if (!zr) return true
+  return zoom >= (zr.min ?? 0) && zoom < (zr.max ?? 24)
+}
+
+/** 可见范围 → maplibre 层的 minzoom / maxzoom。缺省边界显式写成 0 / 24，因此清除范围后调用方可直接覆盖复位。 */
+export function zoomRangeZoomProps(zr: { min?: number; max?: number } | undefined): { minzoom: number; maxzoom: number } {
+  return { minzoom: zr?.min ?? 0, maxzoom: zr?.max ?? 24 }
 }
 
 /**
@@ -97,6 +119,7 @@ function strokeColorOf(style: RenderStyle): string {
 export function makeRenderLayer(id: string, srcId: string, kind: RenderKind, style: RenderStyle, filter?: FilterSpecification): LayerSpecification {
   const base = filter ? { filter } : {}
   const vs = style.visualStyle
+  const op = layerOpacityOf(style)
   if (kind === 'fill') {
     const showBorder = vs ? vs.showBorder : true
     return {
@@ -106,7 +129,7 @@ export function makeRenderLayer(id: string, srcId: string, kind: RenderKind, sty
       source: srcId,
       paint: {
         'fill-color': fillPaintOf(style) as never,
-        'fill-opacity': vs ? vs.fillOpacity : 0.45,
+        'fill-opacity': (vs ? vs.fillOpacity : 0.45) * op,
         'fill-outline-color': showBorder ? strokeColorOf(style) : 'rgba(0, 0, 0, 0)',
       },
     }
@@ -126,6 +149,7 @@ export function makeRenderLayer(id: string, srcId: string, kind: RenderKind, sty
       paint: {
         'line-color': lineColor as never,
         'line-width': vs ? vs.strokeWidth : 2,
+        'line-opacity': op,
       },
     }
   }
@@ -136,7 +160,7 @@ export function makeRenderLayer(id: string, srcId: string, kind: RenderKind, sty
     source: srcId,
     paint: {
       'circle-color': fillPaintOf(style) as never,
-      'circle-opacity': vs ? vs.fillOpacity : 1,
+      'circle-opacity': (vs ? vs.fillOpacity : 1) * op,
       'circle-radius': style.pointRadius ?? 2,
       'circle-stroke-width': vs ? (vs.showBorder ? vs.strokeWidth : 0) : (style.pointStrokeWidth ?? 1),
       'circle-stroke-color': strokeColorOf(style),
@@ -156,6 +180,7 @@ export function makeOutlineLayer(id: string, srcId: string, style: RenderStyle, 
     paint: {
       'line-color': vs ? vs.strokeColor : darkenHex(style.fillColor ?? style.color, 0.55),
       'line-width': vs ? vs.strokeWidth : (style.pointStrokeWidth ?? 1),
+      'line-opacity': layerOpacityOf(style),
     },
   }
 }
@@ -188,6 +213,7 @@ export function makeLabelLayer(
       'text-halo-color': vs?.labelHaloColor ?? '#ffffff',
       'text-halo-width': 1.2,
       'text-halo-blur': 0.5,
+      'text-opacity': layerOpacityOf(style),
     },
   }
 }
@@ -200,10 +226,11 @@ export function applyVisualStyleToMap(
   map: MapLibreMap | null,
   layerId: string,
   vs: LayerVisualStyle,
-  opts: { visible?: boolean; thematic?: ThematicSpec; labelField?: string } = {},
+  opts: { visible?: boolean; thematic?: ThematicSpec; labelField?: string; opacity?: number } = {},
 ): void {
   if (!map) return
   const visible = opts.visible !== false
+  const op = layerOpacityOf({ opacity: opts.opacity })
   const fillExpr = opts.thematic
     ? thematicPaint(opts.thematic)
     : vs.palette && vs.palette.length > 0
@@ -218,7 +245,7 @@ export function applyVisualStyleToMap(
   if (map.getLayer(fillId)) {
     safe(() => {
       map.setPaintProperty(fillId, 'fill-color', fillExpr as never)
-      map.setPaintProperty(fillId, 'fill-opacity', vs.fillOpacity)
+      map.setPaintProperty(fillId, 'fill-opacity', vs.fillOpacity * op)
       map.setPaintProperty(fillId, 'fill-outline-color', vs.showBorder ? vs.strokeColor : 'rgba(0, 0, 0, 0)')
     })
   }
@@ -251,7 +278,7 @@ export function applyVisualStyleToMap(
     if (!map.getLayer(cid)) continue
     safe(() => {
       map.setPaintProperty(cid, 'circle-color', fillExpr as never)
-      map.setPaintProperty(cid, 'circle-opacity', vs.fillOpacity)
+      map.setPaintProperty(cid, 'circle-opacity', vs.fillOpacity * op)
       map.setPaintProperty(cid, 'circle-stroke-width', vs.showBorder ? vs.strokeWidth : 0)
       map.setPaintProperty(cid, 'circle-stroke-color', vs.strokeColor)
     })
@@ -303,7 +330,7 @@ export function hexHeightFor(bbox: [number, number, number, number] | null): num
 }
 
 /** 平面热力图：maplibre 原生 heatmap 层。weight 按 density 归一化到 [0,1]；无 density 则按点数计数（weight=1）。 */
-export function makeHeatLayer(id: string, srcId: string, maxDensity: number): LayerSpecification {
+export function makeHeatLayer(id: string, srcId: string, maxDensity: number, opacity = 1): LayerSpecification {
   const weight: ExpressionSpecification | number = maxDensity > 0
     ? ['case', ['has', 'density'],
         ['interpolate', ['linear'], ['get', 'density'], 0, 0, maxDensity, 1],
@@ -325,13 +352,13 @@ export function makeHeatLayer(id: string, srcId: string, maxDensity: number): La
         0.9, 'rgb(244, 110, 50)',
         1, 'rgb(170, 20, 20)'] as ExpressionSpecification,
       'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 0, 10, 6, 20, 12, 34] as ExpressionSpecification,
-      'heatmap-opacity': 0.85,
+      'heatmap-opacity': 0.85 * layerOpacityOf({ opacity }),
     },
   }
 }
 
 /** 蜂窝热力图：六边形柱（fill-extrusion），柱高=density 归一化×maxHeight，颜色热色带。 */
-export function makeHexLayer(id: string, srcId: string, maxDensity: number, maxHeight: number): LayerSpecification {
+export function makeHexLayer(id: string, srcId: string, maxDensity: number, maxHeight: number, opacity = 1): LayerSpecification {
   const h = maxDensity > 0 ? maxHeight : 0
   return {
     id,
@@ -347,7 +374,7 @@ export function makeHexLayer(id: string, srcId: string, maxDensity: number, maxH
         ? ['interpolate', ['linear'], ['get', 'density'], 0, 0, maxDensity, h] as ExpressionSpecification
         : 0,
       'fill-extrusion-base': 0,
-      'fill-extrusion-opacity': 0.82,
+      'fill-extrusion-opacity': 0.82 * layerOpacityOf({ opacity }),
       'fill-extrusion-vertical-gradient': false,
     },
   }
@@ -389,7 +416,7 @@ export function clusterRadius(): ExpressionSpecification {
 }
 
 /** supercluster 聚合圈：单层 circle + circle-blur 羽化边缘（内发光），点击放大（见 click handler）。 */
-export function makeClusterLayer(id: string, srcId: string, color: string): LayerSpecification {
+export function makeClusterLayer(id: string, srcId: string, color: string, opacity = 1): LayerSpecification {
   return {
     id,
     type: 'circle',
@@ -399,12 +426,13 @@ export function makeClusterLayer(id: string, srcId: string, color: string): Laye
       'circle-color': clusterColorFor(color),
       'circle-radius': clusterRadius(),
       'circle-blur': 1,
+      'circle-opacity': layerOpacityOf({ opacity }),
     },
   }
 }
 
 /** 聚合圈中心数字：官方 supercluster 模式（symbol + text-field 取 point_count_abbreviated，如 1.2k）。 */
-export function makeClusterCountLayer(id: string, srcId: string): LayerSpecification {
+export function makeClusterCountLayer(id: string, srcId: string, opacity = 1): LayerSpecification {
   return {
     id,
     type: 'symbol',
@@ -421,6 +449,7 @@ export function makeClusterCountLayer(id: string, srcId: string): LayerSpecifica
       'text-color': '#ffffff',
       'text-halo-color': 'rgba(0, 0, 0, 0.55)',
       'text-halo-width': 1.5,
+      'text-opacity': layerOpacityOf({ opacity }),
     },
   }
 }

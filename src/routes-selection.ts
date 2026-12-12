@@ -516,9 +516,11 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
       const requestedIds = Array.isArray(data.layerIds)
         ? data.layerIds.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
         : []
-      const targets = requestedIds.length > 0
+      // 「可选」关闭的图层不参与框选 / 套索选：显式指定的 id 与「全部可见图层」两种情况都跳过。
+      const targets = (requestedIds.length > 0
         ? requestedIds.map((lid) => state.layers.find((l) => l.id === lid)).filter((l): l is GisLayer => Boolean(l))
-        : state.layers.filter((l) => l.visible)
+        : state.layers.filter((l) => l.visible))
+        .filter((l) => l.selectable !== false)
 
       const wkt = geojsonToWkt(queryPoly)
       if (!wkt) return void jsonError(res, 400, '空间选择范围无法转换为 WKT')
@@ -608,6 +610,9 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
       if (!layerId) return void jsonError(res, 400, '缺少目标图层 layerId')
       const layer = state.layers.find((l) => l.id === layerId)
       if (!layer) return void notFound(res, `图层 ${layerId} 不存在`)
+      if (layer.selectable === false) {
+        return void jsonError(res, 400, `图层「${layer.name}」已设为不可选，无法按属性选择要素`)
+      }
 
       const whereText = typeof data.where === 'string' ? data.where : ''
       let ast

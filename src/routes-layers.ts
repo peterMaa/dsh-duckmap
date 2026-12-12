@@ -16,6 +16,7 @@ import { makeResultLayer, normalizeFC } from './geo-processing.js'
 import { moveLayerTo } from './layer-order.js'
 import { normalizeHexColor, sanitizeChartSymbol, sanitizeVisualStyle } from './map-style-presets.js'
 import { buildThematic, type ClassifyMethod } from './thematic.js'
+import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
 import { ingestBigGeojson, type IngestBigResult } from './duckdb-tools.js'
 import {
   applyRgisProjectToState,
@@ -72,6 +73,10 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
         zOffset?: unknown
         pointSize?: unknown
         direction?: unknown
+        selectable?: unknown
+        showLegend?: unknown
+        zoomRange?: unknown
+        where?: unknown
       }
       const id = typeof data.id === 'string' ? data.id : ''
       const action = typeof data.action === 'string' ? data.action : ''
@@ -192,12 +197,73 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
         return void json(res, { ok: true, layerId: id, groupId: gid })
       }
       if (action === 'update-props') {
+        // selectable / showLegend / zoomRange 适用于所有图层类型（矢量/栅格/3D Tiles）
+        let changed = false
+        if (typeof data.selectable === 'boolean') {
+          layer.selectable = data.selectable
+          changed = true
+        }
+        if (typeof data.showLegend === 'boolean') {
+          layer.showLegend = data.showLegend
+          changed = true
+        }
+        // zoomRange：null 清除，{ min?, max? } 设置（clamp 0..24）
+        if (data.zoomRange === null) {
+          if (layer.zoomRange) { delete layer.zoomRange; changed = true }
+        } else if (data.zoomRange && typeof data.zoomRange === 'object') {
+          const zrRaw = data.zoomRange as { min?: unknown; max?: unknown }
+          const minVal = zrRaw.min
+          const maxVal = zrRaw.max
+          const minNum = typeof minVal === 'number' && Number.isFinite(minVal) ? Math.max(0, Math.min(24, Math.round(minVal))) : undefined
+          const maxNum = typeof maxVal === 'number' && Number.isFinite(maxVal) ? Math.max(0, Math.min(24, Math.round(maxVal))) : undefined
+          if (minNum !== undefined || maxNum !== undefined) {
+            const zr: { min?: number; max?: number } = {}
+            if (minNum !== undefined) zr.min = minNum
+            if (maxNum !== undefined) zr.max = maxNum
+            // 校验 min < max
+            if (zr.min !== undefined && zr.max !== undefined && zr.min >= zr.max) {
+              return void jsonError(res, 400, '可见范围最小值必须小于最大值')
+            }
+            layer.zoomRange = zr
+            changed = true
+          }
+        }
+        // where：null 或空串清除，字符串设置（校验可解析性）
+        if (data.where === null || (typeof data.where === 'string' && data.where.trim() === '')) {
+          if (layer.where) { delete layer.where; changed = true }
+        } else if (typeof data.where === 'string') {
+          const trimmed = data.where.trim().slice(0, 4096)
+          if (trimmed) {
+            // 校验 WHERE 表达式可解析（不校验字段名，因为字段可能在 DuckDB 表中）
+            try {
+              parseWhereExpr(trimmed)
+              layer.where = trimmed
+              changed = true
+            } catch (e) {
+              return void jsonError(res, 400, `定义查询语法错误: ${e instanceof Error ? e.message : String(e)}`)
+            }
+          }
+        }
+        const extraProps = {
+          ...(layer.selectable !== undefined ? { selectable: layer.selectable } : {}),
+          ...(layer.showLegend !== undefined ? { showLegend: layer.showLegend } : {}),
+          ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
+          ...(layer.where ? { where: layer.where } : {}),
+          ...(layer.opacity !== undefined ? { opacity: layer.opacity } : {}),
+        }
+        // 矢量层整体不透明度：0.05~1（clamp）
+        if (layer.mode !== 'raster' && layer.mode !== 'tile3d' && typeof data.opacity === 'number' && Number.isFinite(data.opacity)) {
+          layer.opacity = Math.max(0.05, Math.min(1, data.opacity))
+          changed = true
+        }
         if (layer.mode === 'raster' && layer.raster) {
           const op = Number(data.opacity)
           if (Number.isFinite(op)) {
             layer.raster = { ...layer.raster, opacity: Math.max(0.05, Math.min(1, op)) }
+            changed = true
           }
-          return void json(res, { ok: true, layerId: id, raster: layer.raster })
+          if (changed) return void json(res, { ok: true, layerId: id, raster: layer.raster, ...extraProps })
+          return void json(res, { ok: true, layerId: id })
         }
         if (layer.mode === 'tile3d' && layer.tile3d) {
           const zOff = Number(data.zOffset)
@@ -209,8 +275,11 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
             ...(Number.isFinite(ptSz) ? { pointSize: Math.max(0.5, Math.min(24, ptSz)) } : {}),
             ...(Number.isFinite(op) ? { opacity: Math.max(0.05, Math.min(1, op)) } : {}),
           }
+          if (changed) return void json(res, { ok: true, layerId: id, tile3d: layer.tile3d, ...extraProps })
           return void json(res, { ok: true, layerId: id, tile3d: layer.tile3d })
         }
+        // 矢量层：selectable / showLegend / zoomRange / where / opacity 可更新
+        if (changed) return void json(res, { ok: true, layerId: id, ...extraProps })
         return void jsonError(res, 400, '当前图层不支持该属性更新')
       }
       if (action === 'remove') {
@@ -614,6 +683,18 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
       const rawIndices = Array.isArray(data.rowIndices) ? data.rowIndices : []
 
       let fc: FeatureCollection = layer.geojson
+
+      // 定义查询过滤：仅导出匹配 where 表达式的要素
+      if (layer.where && layer.where.trim()) {
+        try {
+          const whereAst = parseWhereExpr(layer.where)
+          const allFeats = layer.geojson.features ?? []
+          fc = { type: 'FeatureCollection', features: allFeats.filter((f) => evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined)) }
+        } catch {
+          // WHERE 解析失败：导出全集（与渲染路径一致的降级策略）
+        }
+      }
+
       if (onlySelected) {
         const idxSet = new Set<number>()
         for (const n of rawIndices) {
@@ -621,9 +702,15 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
           if (Number.isInteger(i) && i >= 0) idxSet.add(i)
         }
         const filtered: Feature[] = []
-        const allFeats = layer.geojson.features ?? []
-        for (let i = 0; i < allFeats.length; i++) {
-          if (idxSet.has(i)) filtered.push(allFeats[i]!)
+        const allFeats = fc.features ?? []
+        // onlySelected 的 rowIndices 指向原始 layer.geojson.features 数组下标；
+        // 若定义查询已过滤，需要从原始数组按下标取出并二次校验是否仍在过滤集中。
+        const origFeats = layer.geojson.features ?? []
+        const inFiltered = new Set(fc.features)
+        for (let i = 0; i < origFeats.length; i++) {
+          if (idxSet.has(i) && inFiltered.has(origFeats[i]!)) {
+            filtered.push(origFeats[i]!)
+          }
         }
         if (filtered.length === 0) {
           return void jsonError(res, 400, '该图层当前没有可导出的选中要素')

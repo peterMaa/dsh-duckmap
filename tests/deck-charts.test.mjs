@@ -185,3 +185,28 @@ test('wallHeightFor / radialRadiusFor：缺 bbox 给兜底；有 bbox 按短边�
   assert.ok(radialRadiusFor(BBOX) > 0)
   assert.equal(radialRadiusFor(null), 50000)
 })
+
+test('图层整体不透明度：作为乘数叠加到四种出图层；缺省、非法值按 1 处理，越界值钳制', () => {
+  const lineGeo = fc([line([[110, 30], [115, 35], [120, 40]])])
+  const polyGeo = fc([poly([[110, 30], [120, 30], [120, 40], [110, 40], [110, 30]])])
+  const ptGeo = fc([pt(116, 39)])
+  const near = (a, b) => Math.abs(a - b) < 1e-9
+
+  // 缺省：保持各层原有的不透明度
+  assert.equal(makeDeckChartLayers(SPEC('arc', lineGeo))[0].props.opacity, 1)
+  assert.ok(near(makeDeckChartLayers(SPEC('trips', lineGeo), 0.5)[0].props.opacity, 0.92))
+  assert.ok(near(makeDeckChartLayers(SPEC('wall', polyGeo))[0].props.opacity, 0.85))
+  assert.equal(makeDeckChartLayers(SPEC('radial', ptGeo))[0].props.opacity, 1)
+
+  // opacity = 0.5：在各自原有不透明度基础上乘 0.5
+  const half = { opacity: 0.5 }
+  assert.equal(makeDeckChartLayers(SPEC('arc', lineGeo, half))[0].props.opacity, 0.5)
+  assert.ok(near(makeDeckChartLayers(SPEC('trips', lineGeo, half), 0.5)[0].props.opacity, 0.46))
+  assert.ok(near(makeDeckChartLayers(SPEC('wall', polyGeo, half))[0].props.opacity, 0.425))
+  assert.equal(makeDeckChartLayers(SPEC('radial', ptGeo, half))[0].props.opacity, 0.5)
+
+  // 非法值按 1 处理；越界值钳制到 0~1
+  assert.equal(makeDeckChartLayers(SPEC('arc', lineGeo, { opacity: 'x' }))[0].props.opacity, 1)
+  assert.equal(makeDeckChartLayers(SPEC('radial', ptGeo, { opacity: 4 }))[0].props.opacity, 1)
+  assert.equal(makeDeckChartLayers(SPEC('radial', ptGeo, { opacity: -1 }))[0].props.opacity, 0)
+})

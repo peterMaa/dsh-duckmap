@@ -18,6 +18,7 @@ import { ArcLayer, PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/la
 import { TripsLayer } from '@deck.gl/geo-layers'
 import type { Layer } from '@deck.gl/core'
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from 'geojson'
+import { layerOpacityOf } from './map-render-spec.js'
 
 export type DeckChartMode = 'arc' | 'trips' | 'wall' | 'radial'
 
@@ -32,6 +33,10 @@ export interface DeckChartSpec {
   visible: boolean
   /** 出图数值参数：radius=辐射半径米、height=围墙高米、width=线宽像素、speed/trail/fadeTrail/basePath=轨迹动画。 */
   params?: Record<string, number>
+  /** 图层属性「显示」页的整体不透明度（0.05~1，缺省 1）；作为乘数叠加到本图层的全部 deck 层。 */
+  opacity?: number
+  /** 可见范围（min/max zoom）；deck.gl 无原生缩放范围，下发时据此门控 visible（见 DeckController）。 */
+  zoomRange?: { min?: number; max?: number }
 }
 
 /** 预处理后的单条轨迹数据（时间戳已归一化为从 0 起的相对值，避免 WebGL float32 精度抖动）。 */
@@ -385,6 +390,7 @@ function makeArcLayer(spec: DeckChartSpec): ArcLayer {
       : baseWidth,
     widthUnits: 'pixels',
     greatCircle: Boolean(spec.params?.greatCircle),
+    opacity: layerOpacityOf(spec),
     visible: spec.visible,
     pickable: false,
   })
@@ -426,6 +432,7 @@ function makeTripsLayers(
       widthMinPixels: 1,
       capRounded: true,
       jointRounded: true,
+      opacity: layerOpacityOf(spec),
       visible: spec.visible,
       pickable: false,
     }))
@@ -445,7 +452,7 @@ function makeTripsLayers(
     widthMinPixels: 2,
     capRounded: true,
     jointRounded: true,
-    opacity: 0.92,
+    opacity: 0.92 * layerOpacityOf(spec),
     visible: spec.visible,
     pickable: false,
   }))
@@ -469,7 +476,7 @@ function makeWallLayer(spec: DeckChartSpec): PolygonLayer {
     getLineColor: [r, g, b, 255],
     lineWidthMinPixels: spec.params?.width ?? 2,
     stroked: true,
-    opacity: 0.85,
+    opacity: 0.85 * layerOpacityOf(spec),
     visible: spec.visible,
     pickable: false,
   })
@@ -490,6 +497,7 @@ function makeRadialLayer(spec: DeckChartSpec): ScatterplotLayer {
     getFillColor: [r, g, b, 55],
     getLineColor: [r, g, b, 230],
     lineWidthMinPixels: 2,
+    opacity: layerOpacityOf(spec),
     visible: spec.visible,
     pickable: false,
   })

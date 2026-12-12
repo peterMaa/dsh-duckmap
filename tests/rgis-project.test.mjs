@@ -217,6 +217,90 @@ test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分
   assert.equal(reimported.tableCount, 1)
 })
 
+test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应用往返无损', async () => {
+  const st = emptyWebgisState()
+  const layer = makeResultLayer({
+    id: 'res_props',
+    name: '属性往返层',
+    source: 'import',
+    color: '#3b82f6',
+    geojson: {
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [116.3, 39.9] }, properties: { name: 'A' } },
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [121.4, 31.2] }, properties: { name: 'B' } },
+      ],
+    },
+  })
+  layer.selectable = false
+  layer.showLegend = false
+  layer.zoomRange = { min: 5, max: 15 }
+  layer.where = "pop > 1000"
+  layer.opacity = 0.5
+  st.layers = [layer]
+
+  // 序列化
+  const exported = await serializeRgisProject(st, { projectName: 'Props RoundTrip', format: 'auto' })
+  assert.equal(exported.format, 'rgis')
+
+  // 解析回来
+  const reimported = await parseRgisProject(exported.rgisJson)
+  assert.equal(reimported.layers.length, 1)
+  const parsed = reimported.layers[0]
+  assert.equal(parsed.selectable, false)
+  assert.equal(parsed.showLegend, false)
+  assert.deepEqual(parsed.zoomRange, { min: 5, max: 15 })
+  assert.equal(parsed.where, 'pop > 1000')
+  assert.equal(parsed.opacity, 0.5)
+
+  // 应用到 state，验证 GisLayer 字段
+  const st2 = emptyWebgisState()
+  await applyRgisProjectToState(reimported, st2, 'sess_test', 'replace', {
+    seqs: { importSeq: 0, navigateSeq: 0, basemapSeq: 0 },
+  })
+  assert.equal(st2.layers.length, 1)
+  const applied = st2.layers[0]
+  assert.equal(applied.selectable, false)
+  assert.equal(applied.showLegend, false)
+  assert.deepEqual(applied.zoomRange, { min: 5, max: 15 })
+  assert.equal(applied.where, 'pop > 1000')
+  assert.equal(applied.opacity, 0.5)
+
+  // 验证 JSON 中包含 DuckMap 扩展字段
+  assert.ok(exported.rgisJson.includes('dsh_show_legend'))
+  assert.ok(exported.rgisJson.includes('dsh_zoom_range'))
+  assert.ok(exported.rgisJson.includes('dsh_where'))
+  assert.ok(exported.rgisJson.includes('pop > 1000'))
+  assert.ok(exported.rgisJson.includes('dsh_opacity'))
+})
+
+test('矢量层不透明度：缺省 1 不写入 .rgis；越界值在解析时钳制到 0.05~1', async () => {
+  const mk = (id) => makeResultLayer({
+    id,
+    name: id,
+    source: 'import',
+    color: '#3b82f6',
+    geojson: {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [116.3, 39.9] }, properties: { name: 'A' } }],
+    },
+  })
+  const st = emptyWebgisState()
+  st.layers = [mk('opaque')]
+  const exported = await serializeRgisProject(st, { projectName: 'Opacity', format: 'auto' })
+  assert.equal(exported.rgisJson.includes('dsh_opacity'), false)
+
+  // 手写越界与非法值，验证解析侧钳制 / 忽略
+  const json = JSON.parse(exported.rgisJson)
+  const layer0 = json.maps[0].layers[0]
+  const withOutOfRange = JSON.parse(JSON.stringify(json))
+  withOutOfRange.maps[0].layers[0] = { ...layer0, dsh_opacity: 7 }
+  assert.equal((await parseRgisProject(JSON.stringify(withOutOfRange))).layers[0].opacity, 1)
+  const withBadType = JSON.parse(JSON.stringify(json))
+  withBadType.maps[0].layers[0] = { ...layer0, dsh_opacity: '50%' }
+  assert.equal((await parseRgisProject(JSON.stringify(withBadType))).layers[0].opacity, undefined)
+})
+
 test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返', async () => {
   const normal = makeResultLayer({
     id: 'l1',
