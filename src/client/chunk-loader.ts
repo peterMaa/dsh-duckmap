@@ -12,11 +12,11 @@
  *
  * 因此按需加载协议：
  * On-demand loading protocol:
- *  1. ensure(name) 注入 `<script src="/webgis/<name>.js">`（该文件顶层即 `load({ id:'dsh-duckmap/<name>' })`）；
- *     `ensure(name)` injects `<script src="/webgis/<name>.js">` (whose top level calls `load({ id:'dsh-duckmap/<name>' })`);
- *  2. 用捕获的 loader require 解析 `dsh-duckmap/<name>` → 触发 chunk factory 执行（其顶层 require('react')
+ *  1. ensure(name) 注入 `<script src="/webgis/<name>.js">`（该文件顶层即 `load({ id:'<PLUGIN_ID>/<name>' })`）；
+ *     `ensure(name)` injects `<script src="/webgis/<name>.js">` (whose top level calls `load({ id:'<PLUGIN_ID>/<name>' })`);
+ *  2. 用捕获的 loader require 解析 `<PLUGIN_ID>/<name>` → 触发 chunk factory 执行（其顶层 require('react')
  *     从 loader 模块表解析，全页共享单 React）并返回 module.exports；
- *     Resolve `dsh-duckmap/<name>` via captured loader `require` -> runs chunk factory (sharing single page React) and returns `module.exports`;
+ *     Resolve `<PLUGIN_ID>/<name>` via captured loader `require` -> runs chunk factory (sharing single page React) and returns `module.exports`;
  *  3. chunk 入口还可额外 `registerChunk(name, api)` 自注册（双通道判重，谁先到用谁）。
  *     Chunk entry also self-registers via `registerChunk(name, api)` (dual-channel deduplication, first wins).
  *
@@ -24,6 +24,7 @@
  * 模块无状态、无身份，跨 bundle 复制安全。
  * All bundles inline a copy of this file while sharing the `window.__dshWebgisAsync` singleton (stateless, safe across bundles).
  */
+import { PLUGIN_ID } from './plugin-id.ts'
 
 /** chunk 入口导出的 API 对象（Phase 5 各 chunk 填入实际组件/工厂）。 / API object exported by a chunk entry. */
 export type ChunkApi = Record<string, unknown>
@@ -33,7 +34,7 @@ interface AsyncRegistry {
   _m: Record<string, ChunkApi>
   /** 进行中的 ensure Promise（并发判重）。 / In-flight ensure Promises (concurrent deduplication). */
   _p: Record<string, Promise<ChunkApi>>
-  /** 由 bundle intro 捕获的 loader require（`dsh-duckmap/<name>` 解析 + 触发 factory）。 / Loader require captured by bundle intro (resolves `dsh-duckmap/<name>` and triggers factory). */
+  /** 由 bundle intro 捕获的 loader require（`<PLUGIN_ID>/<name>` 解析 + 触发 factory）。 / Loader require captured by bundle intro (resolves `<PLUGIN_ID>/<name>` and triggers factory). */
   _r: ((id: string) => unknown) | null
 }
 
@@ -82,7 +83,7 @@ export function ensure(name: string, timeoutMs = 15000): Promise<ChunkApi> {
   if (pending) return pending
 
   const file = CHUNK_FILES[name] ?? `${name}.js`
-  const id = `dsh-duckmap/${name}`
+  const id = `${PLUGIN_ID}/${name}`
   const p = new Promise<ChunkApi>((resolve, reject) => {
     const deadline = Date.now() + timeoutMs
     let scriptInjected = false

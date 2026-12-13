@@ -1,0 +1,52 @@
+# 发布 @petermaa/dsh-duckmap 到 GitHub Packages（npm 注册表）。
+# Publishes @petermaa/dsh-duckmap to the GitHub Packages npm registry.
+#
+# GitHub Packages 只支持作用域包名，且安装/发布都需要认证：
+# 本工作流用仓库内置的 GITHUB_TOKEN（packages: write）发布，无需个人 PAT。
+# GitHub Packages only accepts scoped package names and always requires authentication.
+# This workflow publishes with the repository's built-in GITHUB_TOKEN (packages: write), no personal PAT needed.
+name: Publish npm package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Publish to GitHub Packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # 只给 @petermaa 作用域配注册表，避免把普通依赖也路由到 GitHub Packages。
+      # Map only the @petermaa scope so ordinary dependencies still come from npmjs.
+      - name: Configure GitHub Packages authentication
+        run: |
+          npm config set @petermaa:registry=https://npm.pkg.github.com
+          npm config set //npm.pkg.github.com/:_authToken="${NODE_AUTH_TOKEN}"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm publish 的 prepublishOnly 会执行 `npm run build`（tsc + tsdown + assets）。
+      # prepublishOnly runs `npm run build` (tsc + tsdown + assets) before packing.
+      - name: Publish
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published version
+        run: npm view @petermaa/dsh-duckmap version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

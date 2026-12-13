@@ -1,6 +1,6 @@
 /* ============ 地图工具栏 / 属性选择弹窗 / 底部属性表 / 导出要素弹窗 / Map toolbar / selection popups / bottom attribute table / export-features dialog ============ */
 /* macOS Sonoma / Sequoia Vibrancy 玻璃设计语言（浅色 & 深色双主题，与 webgis.module.css 1px 对齐） / macOS Sonoma / Sequoia Vibrancy glass design language (light & dark themes, pixel-aligned with webgis.module.css) */
-/* 独立 CSS Module（tsdown makeCssInlinePlugin 自动以 dsh-duckmap/selection.module.css 注入） / Standalone CSS Module (tsdown makeCssInlinePlugin injects it as dsh-duckmap/selection.module.css) */
+/* 独立 CSS Module（tsdown makeCssInlinePlugin 自动以 @petermaa/dsh-duckmap/selection.module.css 注入） / Standalone CSS Module (tsdown makeCssInlinePlugin injects it as @petermaa/dsh-duckmap/selection.module.css) */
 
 :global(:root) {
   --dm-sel-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;

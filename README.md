@@ -18,13 +18,13 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
 | Item | Requirement |
 | --- | --- |
-| Plugin Version | `0.3.0.1` |
+| Plugin Version | `0.3.0` |
 | DSH | `0.3.0` line — built and verified against `0.3.0-rc.1` |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH Surface | Web profile (`webServer` service) |
 | DuckDB Runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
 
-The plugin identifier is **`dsh-duckmap`** (display name **DuckMap**) across `package.json`, `cordis.patch.yml`, browser module ids, and map surface registration.
+The npm package is published to GitHub Packages as **`@petermaa/dsh-duckmap`**; the plugin row id stays **`dsh-duckmap`** and the display name is **DuckMap**. Browser module ids follow the scoped package name.
 
 ## What's New in 0.3.0
 
@@ -54,6 +54,18 @@ Then register it in DeepSeek Harness:
 > DSH links the local checkout directory directly rather than copying it — **do not move or delete the folder** after adding it. To update: run `git pull && npm install && npm run build`, then restart DSH.
 >
 > When building against a different DSH release, align the `@deepseek-ai/dsh-*` versions in `devDependencies` before running `npm install`, while keeping `peerDependencies` (`^0.3.0-rc.1`) compatible with patch releases.
+
+### Install from GitHub Packages
+
+The package is also published to GitHub Packages as **`@petermaa/dsh-duckmap`**. GitHub Packages requires an authenticated npm client even for public packages, so configure a token with `read:packages` first:
+
+```bash
+npm config set @petermaa:registry https://npm.pkg.github.com
+npm config set //npm.pkg.github.com/:_authToken <YOUR_GITHUB_TOKEN>
+npm install @petermaa/dsh-duckmap
+```
+
+> Releases are published by the **Publish npm package** workflow in this repository (manual dispatch, uses the repository `GITHUB_TOKEN`; the first publication defaults to private visibility on GitHub).
 
 ---
 
@@ -220,13 +232,13 @@ MIT — see [LICENSE](LICENSE).
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.3.0.1` |
+| 插件版本 | `0.3.0` |
 | DSH 宿主版本 | `0.3.0` 系列 — 基于 `0.3.0-rc.1` 构建与验证 |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本地原生编译） |
 
-插件在 `package.json`、`cordis.patch.yml`、前端模块标识及地图面板注册中的唯一标识符均为 **`dsh-duckmap`**（界面显示名称为 **DuckMap**）。
+npm 包以 **`@petermaa/dsh-duckmap`** 发布到 GitHub Packages；插件行 id 仍为 **`dsh-duckmap`**，界面显示名称为 **DuckMap**。前端模块标识随作用域包名。
 
 ## 0.3.0 更新内容
 
@@ -256,6 +268,18 @@ npm run build
 > DSH 会直接链接本地检出目录而非复制文件——添加后**请勿移动或删除该文件夹**。升级方式：执行 `git pull && npm install && npm run build`，随后重启 DSH。
 >
 > 若需针对其他 DSH 版本构建，请在 `npm install` 前对齐 `devDependencies` 中的 `@deepseek-ai/dsh-*` 版本号，并保持 `peerDependencies`（`^0.3.0-rc.1`）兼容补丁升级。
+
+### 从 GitHub Packages 安装
+
+npm 包同时发布到 GitHub Packages，包名为 **`@petermaa/dsh-duckmap`**。GitHub Packages 即使对公开包也要求 npm 客户端带认证，请先配置具备 `read:packages` 权限的令牌：
+
+```bash
+npm config set @petermaa:registry https://npm.pkg.github.com
+npm config set //npm.pkg.github.com/:_authToken <你的_GITHUB_TOKEN>
+npm install @petermaa/dsh-duckmap
+```
+
+> 发版由本仓库的 **Publish npm package** 工作流手动触发（使用仓库内置 `GITHUB_TOKEN`；首次发布在 GitHub 上默认私有，需在包设置中改为 public）。
 
 ---
 

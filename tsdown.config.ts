@@ -26,8 +26,7 @@ import { existsSync } from 'node:fs'
 import { basename, dirname, resolve, sep } from 'node:path'
 import type { UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
-
-const PLUGIN_ID = 'dsh-duckmap'
+import { PLUGIN_ID } from './src/client/plugin-id.ts'
 
 /**
  * DSH shell 冻结的平台模块表（DSH 0.3：packages/client/web/src/platform.ts）。 / Frozen DSH shell platform module list (DSH 0.3: `packages/client/web/src/platform.ts`).
@@ -278,10 +277,10 @@ function makeCssInlinePlugin() {
 
 /**
  * 产物 intro：把 loader 下发给本 factory 的 require 挂到 async 注册表。
- * chunk 运行时二次 load 后，shell 用这个捕获的 require 解析 `dsh-duckmap/<name>` 即可
+ * chunk 运行时二次 load 后，shell 用这个捕获的 require 解析 `<PLUGIN_ID>/<name>` 即可
  * 触发 chunk factory 执行（其中顶层 require('react') 从 loader 模块表解析，共享单 React）并取回 exports。
  * Bundle intro: stash the `require` passed by `__ModuleLoader__` onto the shared async registry (`__dshWebgisAsync._r`).
- * When a lazy chunk script loads at runtime, the shell resolves `dsh-duckmap/<name>` through this captured `require`
+ * When a lazy chunk script loads at runtime, the shell resolves `<PLUGIN_ID>/<name>` through this captured `require`
  * so the chunk factory executes against the host's single shared `react` instance and returns its exports.
  */
 const INTRO = `var module = { exports: {} }; var exports = module.exports;`
