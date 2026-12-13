@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import type { CatalogMapService } from '../map-services-catalog.js'
 import { sessionUrl } from './sessionUrl.js'

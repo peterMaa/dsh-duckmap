@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import type { TripsPlaybackSnapshot } from './deck/controller.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'

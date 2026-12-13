@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 

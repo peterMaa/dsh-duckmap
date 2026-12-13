@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /**
  * 「按属性选择」弹窗（严格对齐 RustGIS 截屏交互）：
  * - 输入行（目标图层）

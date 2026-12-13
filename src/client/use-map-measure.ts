@@ -24,7 +24,7 @@ export interface MapMeasure {
   measureClosed: boolean
   measureSegs: number[]
   /** mousemove 实时预览段长文字（末点→光标）的挂载点，直写 DOM 避免逐帧 setState。 / Mount point for the live segment-length label (last vertex -> cursor) during mousemove; writes DOM directly to avoid per-frame setState. */
-  previewEl: RefObject<HTMLSpanElement>
+  previewEl: RefObject<HTMLSpanElement | null>
   vertexCount: () => number
   toggle: () => void
   lengthText: () => string

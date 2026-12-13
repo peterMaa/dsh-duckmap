@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
 import { sessionUrl } from './sessionUrl.js'

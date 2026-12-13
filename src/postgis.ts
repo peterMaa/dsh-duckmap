@@ -160,11 +160,11 @@ export async function testConnection(
     let postgis = ''
     try {
       const p = await pool.query('SELECT postgis_full_version() AS v')
-      postgis = String((p.rows[0]?.v ?? '') ?? '').slice(0, 120)
+      postgis = String(p.rows[0]?.v ?? '').slice(0, 120)
     } catch {
       postgis = '（未安装 PostGIS）'
     }
-    return { ok: true, version: String((v.rows[0]?.v ?? '') ?? '').slice(0, 120), postgis }
+    return { ok: true, version: String(v.rows[0]?.v ?? '').slice(0, 120), postgis }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) }
   }
