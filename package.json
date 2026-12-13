@@ -12,11 +12,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/peterMaa/DSH-iMap.git"
+    "url": "git+https://github.com/peterMaa/dsh-duckmap.git"
   },
-  "homepage": "https://github.com/peterMaa/DSH-iMap#readme",
+  "homepage": "https://github.com/peterMaa/dsh-duckmap#readme",
   "bugs": {
-    "url": "https://github.com/peterMaa/DSH-iMap/issues"
+    "url": "https://github.com/peterMaa/dsh-duckmap/issues"
   },
   "author": "Jason <myshow@outlook.com>",
   "type": "module",

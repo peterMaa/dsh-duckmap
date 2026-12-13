@@ -37,8 +37,8 @@ name, loader row in `cordis.patch.yml`, browser module id, and map surface regis
 This fork is installed from a local checkout (not published to npm):
 
 ```bash
-git clone https://github.com/peterMaa/DSH-iMap.git
-cd DSH-iMap
+git clone https://github.com/peterMaa/dsh-duckmap.git
+cd dsh-duckmap
 npm install
 npm run build
 ```
