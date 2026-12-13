@@ -17,8 +17,9 @@
  *   Augmenting `LocaleNamespaceMap` instructs the DSH renderer to inject `t` into slot entries declaring `locale: 'webgis'` (new reference on locale switch triggers re-render).
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-// 仅类型副作用：把 ctx.locale / LocaleRuntime / LocaleId 等类型并入程序（值 import 会被 tsdown purity 拒绝）。 / Type-only side effect: merge ctx.locale / LocaleRuntime / LocaleId types into the program (value imports are rejected by tsdown purity).
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+// 仅类型副作用：把 ctx.locale / LocaleRuntime / LocaleId 等类型并入程序（值 import 会被 tsdown purity 拒绝）。
+// Type-only side effect: merge ctx.locale / LocaleRuntime / LocaleId types into the program (value imports are rejected by tsdown purity).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
 export const WEBGIS_NS = 'webgis'
@@ -1332,7 +1333,7 @@ const en: Record<WebgisKey, string> = {
 }
 
 /** 把本命名空间并入 DSH 官方 LocaleNamespaceMap：register 处的 typed 约束与 `t` seat 都依赖它。 / Merge this namespace into DSH's LocaleNamespaceMap for typed `register` constraints and `t` prop injection. */
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     webgis: WebgisKey
   }

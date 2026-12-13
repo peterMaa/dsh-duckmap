@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import type { WebgisT } from '../webgis-i18n.js'
 import tStyles from './telemetry.module.css'

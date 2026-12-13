@@ -3,19 +3,15 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only side effects to load module augmentations (ClientContext was removed with dsh-client-runtime in 0.1.5; use Cordis Context directly):
 // - renderer/client：ctx.slots（槽位注册表） / ctx.slots (slot registry)
 // - session/client：GlobalStandardProps.useSessions（会话列表快照） / GlobalStandardProps.useSessions (session list snapshot)
-// - layout / conversation / settings-plugins：shell.overlay / conversation.* / settings.* 的 SlotMap 槽键 / SlotMap keys for shell.overlay / conversation.* / settings.*
+// - layout / conversation / settings：shell.overlay / conversation.* / settings.* 的 SlotMap 槽键 / SlotMap keys for shell.overlay / conversation.* / settings.*
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
-// 0.1.7 起插件配置面走 settings.plugins.tab，**它的 SlotMap 声明在 ui-settings 里**
-// （client/contract/slots.d.ts：kind 'list' / scope 'root'）；ui-settings-plugins 只渲染不声明。
-// 官方注释说明该类型放这里的用意正是「让清单插件与配置插件互相不必依赖」——
-// 所以本插件依赖 ui-settings 取类型，运行时仍由宿主提供该实例。
-// Since 0.1.7, plugin settings use `settings.plugins.tab`, whose SlotMap is declared in `ui-settings`
-// (client/contract/slots.d.ts: kind 'list' / scope 'root') while `ui-settings-plugins` only renders it.
-// This decouples listing plugins from config plugins; we import `ui-settings` for types while the host provides the runtime instance.
+// 插件配置面走 settings.section，其 SlotMap 声明在 ui-settings（client/contract/slots.d.ts：
+// kind 'list' / scope 'root'）。本插件只依赖 ui-settings 取类型，运行时实例由宿主提供。
+// Plugin settings use `settings.section`; its SlotMap is declared in `ui-settings`
+// (client/contract/slots.d.ts: kind 'list' / scope 'root'). We import it for types only; the host provides the runtime instance.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { GisSurface } from './GisSurface.js'
 import { ModeToggle } from './ModeToggle.js'
@@ -67,28 +63,27 @@ export function apply(ctx: Context): void {
   // WebGIS 插件配置面（启停开关 + 视觉 + 数据库，合并为一张卡）。
   // WebGIS plugin settings tab (enable toggle + basemaps + services + DB + vision + telemetry in one card).
   //
-  // ⚠ 0.1.7 起 `settings.plugin.item` **已被移除**：那个槽在 0.1.5 里是「设置 → 插件 → 一张卡」，
-  // 0.1.7 把该页改成**只读的内置插件清单**，官方 README（dsh-client-ui-settings-plugins）给出的
-  // 迁移点是 `settings.plugins.tab`：
-  //   「register into settings.plugins.tab with an id, an order, and a localized label;
-  //     a lone contribution renders as the page itself.」
-  // 所以这里从「注册一张卡」改为「注册一个 tab」。同页还有内置的只读清单 tab，因此实际会显示成
-  // 一排 tab（清单 + DuckMap）。
-  // Since 0.1.7, `settings.plugin.item` was removed in favor of `settings.plugins.tab`, rendering alongside the built-in read-only plugin list tab.
+  // ⚠ DSH 0.2.2-rc.3 起 `settings.plugins.tab` 与 dsh-client-ui-settings-plugins 包**已被移除**
+  // （upgrade-guide v0.2.2-rc.3/settings-section-plugins-page）。迁移点是 `settings.section`：
+  // 它在「设置」导航里列为一页，同时也出现在「插件」页本插件 bundle 行上（本插件未注册
+  // plugins.row.config / plugins.bundle.config 时）。两处都经 `settings.section.view` Factory 渲染。
+  // Since DSH 0.2.2-rc.3, `settings.plugins.tab` and the `dsh-client-ui-settings-plugins` package were removed
+  // (upgrade-guide v0.2.2-rc.3/settings-section-plugins-page). The replacement is `settings.section`: it appears as a page in
+  // Settings and on this plugin's bundle row on the Plugins page (when no plugins.row.config / plugins.bundle.config is registered),
+  // rendered through the `settings.section.view` factory.
   //
-  // label 是**注册方自己本地化好的文本**，不是词典键（ui-settings 的槽注释：
-  // "label (registrant-localized tab text)"）。取语言中立的 'DuckMap'，
-  // 中英文下都正确；要随语言变化才需要按 locale 重注册（当前不需要）。
-  // `label` is registrant-localized tab text rather than a dictionary key; 'DuckMap' is language-neutral.
+  // label 是**注册方自己本地化好的文本**（可为 thunk，随语言切换重读），不是词典键。取语言中立的
+  // 'DuckMap'，中英文下都正确。
+  // `label` is registrant-localized text (optionally a thunk re-read on language switch), not a dictionary key; 'DuckMap' is language-neutral.
   //
-  // locale: WEBGIS_NS → DSH 渲染器给该入口注入随语言切换的 `t` prop（卡片内部文案仍走词典）。 / `locale: WEBGIS_NS` makes the DSH renderer inject the reactive `t` prop for card content.
-  ctx.slots.inject('settings.plugins.tab', () => (console.info('[webgis] settings tab registered'), ctx.slots.register({
-    name: 'settings.plugins.tab',
+  // locale: WEBGIS_NS → DSH 渲染器给该入口注入随语言切换的 `t` prop（卡片内部文案仍走词典）。 / `locale: WEBGIS_NS` injects the reactive `t` prop for card content.
+  ctx.slots.inject('settings.section', () => (console.info('[webgis] settings section registered'), ctx.slots.register({
+    name: 'settings.section',
     id: 'dsh-duckmap',
     order: 30,
     label: 'DuckMap',
     locale: WEBGIS_NS,
-  } as { name: 'settings.plugins.tab'; id: string; order: number; label: string; locale: 'webgis' }, WebgisConfigCard)))
+  }, WebgisConfigCard)))
 
   // 全帧地图 + 模式选择器（shell.overlay，root scope）。maplibre css 注入挪到 gis 懒 chunk
   // （进 GIS 模式才拉）；此文件不再静态引 MapView/maplibre。

@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /**
  * 地图底部属性查询浮窗（严格对齐 RustGIS 截屏样式）：
  * - 多图层 Tab 切换（多图层存在选中要素时显示）

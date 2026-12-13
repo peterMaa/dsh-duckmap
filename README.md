@@ -18,13 +18,19 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
 | Item | Requirement |
 | --- | --- |
-| Plugin Version | `0.2.2.1` |
-| DSH | `0.2.2` line — built and verified against `0.2.2-rc.5` |
-| Node.js | `>= 24.9.0` |
+| Plugin Version | `0.3.0.1` |
+| DSH | `0.3.0` line — built and verified against `0.3.0-rc.1` |
+| Node.js | `^24.22.3 || >=26.13.1` |
 | DSH Surface | Web profile (`webServer` service) |
 | DuckDB Runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
 
 The plugin identifier is **`dsh-duckmap`** (display name **DuckMap**) across `package.json`, `cordis.patch.yml`, browser module ids, and map surface registration.
+
+## What's New in 0.3.0
+
+- **DSH 0.3 compatibility.** Harness dependencies now target `0.3.0-rc.1`, `@deepseek-ai/cordis` `~4.2.0`, `@deepseek-ai/schemastery` `~3.20.0`, React `^19.0.0`, and TypeScript `^6.0.3`.
+- **Settings page migration.** The plugin configuration UI moved from the removed `settings.plugins.tab` slot to `settings.section`, so it appears both in Settings and on the Plugins page.
+- **Dynamic client platform modules.** Client bundle externals and `/client` imports now match DSH 0.3's dynamic client module table.
 
 ---
 
@@ -47,7 +53,7 @@ Then register it in DeepSeek Harness:
 
 > DSH links the local checkout directory directly rather than copying it — **do not move or delete the folder** after adding it. To update: run `git pull && npm install && npm run build`, then restart DSH.
 >
-> When building against a different DSH release, align the `@deepseek-ai/dsh-*` versions in `devDependencies` before running `npm install`, while keeping `peerDependencies` (`^0.2.2-rc.1`) compatible with patch releases.
+> When building against a different DSH release, align the `@deepseek-ai/dsh-*` versions in `devDependencies` before running `npm install`, while keeping `peerDependencies` (`^0.3.0-rc.1`) compatible with patch releases.
 
 ---
 
@@ -186,7 +192,7 @@ node --test tests/where-expr.test.mjs tests/v031-refactor.test.mjs tests/layer-c
 
 ## Origin & Credit
 
-Built upon **`dsh-webgis`** by **Frank Wang** (`cywanghn@gmail.com`), retaining the MIT license and upstream credit. See the [upstream repository](https://github.com/Mekansm1/DSH-WebGIS) for the original `0.1.1 → 0.2.2` history.
+Built upon **`dsh-webgis`** by **Frank Wang** (`cywanghn@gmail.com`), retaining the MIT license and upstream credit. See the [upstream repository](https://github.com/Mekansm1/DSH-WebGIS) for the original `0.1.1 → 0.3.0` history.
 
 ## License
 
@@ -214,13 +220,19 @@ MIT — see [LICENSE](LICENSE).
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.2.2.1` |
-| DSH 宿主版本 | `0.2.2` 系列 — 基于 `0.2.2-rc.5` 构建与验证 |
-| Node.js | `>= 24.9.0` |
+| 插件版本 | `0.3.0.1` |
+| DSH 宿主版本 | `0.3.0` 系列 — 基于 `0.3.0-rc.1` 构建与验证 |
+| Node.js | `^24.22.3 || >=26.13.1` |
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本地原生编译） |
 
 插件在 `package.json`、`cordis.patch.yml`、前端模块标识及地图面板注册中的唯一标识符均为 **`dsh-duckmap`**（界面显示名称为 **DuckMap**）。
+
+## 0.3.0 更新内容
+
+- **DSH 0.3 兼容**：宿主依赖升级至 `0.3.0-rc.1`，`@deepseek-ai/cordis` 升至 `~4.2.0`、`@deepseek-ai/schemastery` 升至 `~3.20.0`，React 升至 `^19.0.0`，TypeScript 升至 `^6.0.3`。
+- **设置页迁移**：插件配置界面从已移除的 `settings.plugins.tab` 槽位迁移到 `settings.section`，在「设置」与「插件」页均可见。
+- **动态客户端平台模块**：客户端 bundle externals 与 `/client` 导入对齐 DSH 0.3 的动态模块表。
 
 ---
 
@@ -243,7 +255,7 @@ npm run build
 
 > DSH 会直接链接本地检出目录而非复制文件——添加后**请勿移动或删除该文件夹**。升级方式：执行 `git pull && npm install && npm run build`，随后重启 DSH。
 >
-> 若需针对其他 DSH 版本构建，请在 `npm install` 前对齐 `devDependencies` 中的 `@deepseek-ai/dsh-*` 版本号，并保持 `peerDependencies`（`^0.2.2-rc.1`）兼容补丁升级。
+> 若需针对其他 DSH 版本构建，请在 `npm install` 前对齐 `devDependencies` 中的 `@deepseek-ai/dsh-*` 版本号，并保持 `peerDependencies`（`^0.3.0-rc.1`）兼容补丁升级。
 
 ---
 
@@ -382,7 +394,7 @@ node --test tests/where-expr.test.mjs tests/v031-refactor.test.mjs tests/layer-c
 
 ## 致谢与溯源
 
-本项目基于 **Frank Wang**（`cywanghn@gmail.com`）开发的 **`dsh-webgis`** 持续演进，保留 MIT 开源许可与上游署名。早期 `0.1.1 → 0.2.2` 的历史演进可参阅 [上游仓库](https://github.com/Mekansm1/DSH-WebGIS)。
+本项目基于 **Frank Wang**（`cywanghn@gmail.com`）开发的 **`dsh-webgis`** 持续演进，保留 MIT 开源许可与上游署名。早期 `0.1.1 → 0.3.0` 的历史演进可参阅 [上游仓库](https://github.com/Mekansm1/DSH-WebGIS)。
 
 ## 开源许可
 

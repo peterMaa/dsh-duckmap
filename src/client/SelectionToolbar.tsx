@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /**
  * 左侧常驻「地图工具」栏（基于 MapLibre 原生 IControl 挂载在 top-left，紧贴 NavigationControl 下方）
  * + SVG 拉框/套索实时绘制覆层 + 地图底部手势提示胶囊。
