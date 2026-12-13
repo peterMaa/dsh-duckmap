@@ -11,7 +11,7 @@
  *   `t` prop（语言切换时新引用 → 组件自动重渲染）。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 // 仅类型副作用：把 ctx.locale / LocaleRuntime / LocaleId 等类型并入程序（值 import 会被 tsdown purity 拒绝）。
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
@@ -378,7 +378,7 @@ const en: Record<WebgisKey, string> = {
 }
 
 /** 把本命名空间并入 DSH 官方 LocaleNamespaceMap：register 处的 typed 约束与 `t` seat 都依赖它。 */
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     webgis: WebgisKey
   }

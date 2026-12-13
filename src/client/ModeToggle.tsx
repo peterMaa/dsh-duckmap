@@ -1,4 +1,5 @@
-import type { PropsLocale, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { JSX } from 'react'
+import type { PropsLocale, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useWebgisMode, webgisModeStore } from './webgisMode.js'
 import styles from './webgis.module.css'
 

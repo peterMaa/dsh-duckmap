@@ -20,21 +20,29 @@ import { transform } from 'lightningcss'
 
 const PLUGIN_ID = 'dsh-webgis'
 
-/** DSH shell 冻结的平台模块表（packages/client/web/src/platform.ts）。 */
+/**
+ * DSH shell 冻结的平台模块表（DSH 0.3：packages/client/web/src/platform.ts）。
+ * 0.2.3 起 ui-slots / ui-primitives / ui-dockkit 变为 `immediately` 动态插件包，推荐经 `<pkg>/client`
+ * 引用；包根 specifier 在浏览器模块表里与 `/client` 返回同一份 exports（兼容承诺），两种写法都列为 external。
+ */
 const PLATFORM_MODULES = [
   'react',
   'react/jsx-runtime',
   'react-dom',
   'react-dom/client',
   '@deepseek-ai/cordis',
+  'zod',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
   '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-dockkit/client',
 ] as const
 
-/** 文档化的临时豁免：runtime store 引擎。 */
-const RUNTIME_STORE_EXEMPTION = '@deepseek-ai/dsh-client-runtime/client'
-
-const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, RUNTIME_STORE_EXEMPTION]
+const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES]
 
 /** 可内联的 @deepseek-ai wire/type 层（无共享运行时身份）。 */
 const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand)(\/|$)/

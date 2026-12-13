@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { type ChangeEvent, type ComponentType, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import styles from './webgis.module.css'

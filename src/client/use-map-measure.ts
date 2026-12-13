@@ -21,7 +21,7 @@ export interface MapMeasure {
   measureClosed: boolean
   measureSegs: number[]
   /** mousemove 实时预览段长文字（末点→光标）的挂载点，直写 DOM 避免逐帧 setState。 */
-  previewEl: RefObject<HTMLSpanElement>
+  previewEl: RefObject<HTMLSpanElement | null>
   vertexCount: () => number
   toggle: () => void
   lengthText: () => string

@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useState } from 'react'
 import { BASE_MAPS, type BaseMapDef } from '../basemaps.js'
 import type { WebgisT } from './webgis-i18n.js'

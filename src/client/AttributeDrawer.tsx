@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import styles from './webgis.module.css'
 import { sessionUrl } from './sessionUrl.js'

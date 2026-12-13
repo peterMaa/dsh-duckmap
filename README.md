@@ -6,10 +6,16 @@ Author: Frank Wang · Feedback: [cywanghn@gmail.com](mailto:cywanghn@gmail.com)
 
 ## Compatibility
 
-- WebGIS `0.2.2` targets **DSH `0.2.2-rc.1`** and **Node.js `>=24.9.0`**. For WebGIS `0.2.1`, use DSH `0.2.1-rc.2`.
+- WebGIS `0.3.0` targets **DSH `0.3.0-rc.1`** and **Node.js `^24.22.3 || >=26.13.1`**. For WebGIS `0.2.2`, use DSH `0.2.2-rc.1`.
 - The DSH **Web profile** setup uses the host's `webServer` service.
-- Install WebGIS 0.2.2 with `npx --yes @deepseek-ai/dsh@0.2.2-rc.1 plugin --profile web add dsh-webgis@0.2.2`.
+- Install WebGIS 0.3.0 with `npx --yes @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add dsh-webgis@0.3.0`.
 - pnpm ≥ 10 needs no `approve-builds` step: DuckDB ships as the official Node Neo package (`@duckdb/node-api`) with a platform-specific prebuilt binding through optional dependencies. A normal `pnpm install` is sufficient. The platform still has to be one DuckDB Node Neo supports, and packages must be fetchable from the npm registry.
+
+## What's New in 0.3.0
+
+- **DSH 0.3 compatibility.** Updated harness dependencies to `^0.3.0-rc.1`, `@deepseek-ai/cordis` to `~4.2.0`, `@deepseek-ai/schemastery` to `~3.20.0`, React to `^19.0.0`, and TypeScript to `^6.0.3`.
+- **Settings page migration.** Migrated the plugin configuration UI from the removed `settings.plugins.tab` slot (`@deepseek-ai/dsh-client-ui-settings-plugins`) to `settings.section`, so it appears both in Settings and on the Plugins page.
+- **Dynamic client platform modules.** Updated client bundle externals and `/client` imports to match DSH 0.3's dynamic client module table.
 
 ## What's New in 0.2.2
 
@@ -213,15 +219,15 @@ Combined with deck.gl's GPU-driven 3D rendering — hex columns, wall extrusions
 
 ## Installation and Configuration
 
-For the Web installation of WebGIS 0.2.2, use **DSH `0.2.2-rc.1`** with the web profile and `pnpm` on your PATH.
+For the Web installation of WebGIS 0.3.0, use **DSH `0.3.0-rc.1`** with the web profile and `pnpm` on your PATH.
 
 ```bash
-dsh plugin --profile web add dsh-webgis@0.2.2
+dsh plugin --profile web add dsh-webgis@0.3.0
 # After installation restart with: dsh web
 # Then start a new conversation and select GIS mode.
 ```
 
-Optional configuration (Settings → Plugins → the **WebGIS** tab, or the plugin configuration file `cordis.patch.yml`):
+Optional configuration (Settings → **WebGIS**, the Plugins page, or the plugin configuration file `cordis.patch.yml`):
 
 - Vision model — provider / model / baseURL / apiKey. Configure this for visual features such as “where is this place?” and reading a map from a screenshot. Map descriptions go directly to a multimodal conversation model. With a text-only conversation model, image analysis needs a configured vision model.
 - PostGIS database — host / port / database / user / password. Passwords are stored in DSH's credential store and never written to disk in plaintext.

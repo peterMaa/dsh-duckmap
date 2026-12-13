@@ -2,16 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 // 仅类型副作用，加载三处模块增补（0.1.5 起 ClientContext 已随 dsh-client-runtime 撤销，直接用 cordis 的 Context）：
 // - renderer/client：ctx.slots（槽位注册表）
 // - session/client：GlobalStandardProps.useSessions（会话列表快照）
-// - layout / conversation / settings-plugins：shell.overlay / conversation.* / settings.* 的 SlotMap 槽键
+// - layout / conversation / settings：shell.overlay / conversation.* / settings.* 的 SlotMap 槽键
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
-// 0.1.7 起插件配置面走 settings.plugins.tab，**它的 SlotMap 声明在 ui-settings 里**
-// （client/contract/slots.d.ts：kind 'list' / scope 'root'）；ui-settings-plugins 只渲染不声明。
-// 官方注释说明该类型放这里的用意正是「让清单插件与配置插件互相不必依赖」——
-// 所以本插件依赖 ui-settings 取类型，运行时仍由宿主提供该实例。
+// 插件配置面走 settings.section，其 SlotMap 声明在 ui-settings（client/contract/slots.d.ts：
+// kind 'list' / scope 'root'）。本插件只依赖 ui-settings 取类型，运行时实例由宿主提供。
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { GisSurface } from './GisSurface.js'
 import { ModeToggle } from './ModeToggle.js'
@@ -44,26 +41,22 @@ export function apply(ctx: Context): void {
 
   // WebGIS 插件配置面（启停开关 + 视觉 + 数据库，合并为一张卡）。
   //
-  // ⚠ 0.1.7 起 `settings.plugin.item` **已被移除**：那个槽在 0.1.5 里是「设置 → 插件 → 一张卡」，
-  // 0.1.7 把该页改成**只读的内置插件清单**，官方 README（dsh-client-ui-settings-plugins）给出的
-  // 迁移点是 `settings.plugins.tab`：
-  //   「register into settings.plugins.tab with an id, an order, and a localized label;
-  //     a lone contribution renders as the page itself.」
-  // 所以这里从「注册一张卡」改为「注册一个 tab」。同页还有内置的只读清单 tab，因此实际会显示成
-  // 一排 tab（清单 + WebGIS）。
+  // ⚠ DSH 0.2.2-rc.3 起 `settings.plugins.tab` 与 dsh-client-ui-settings-plugins 包**已被移除**
+  // （upgrade-guide v0.2.2-rc.3/settings-section-plugins-page）。迁移点是 `settings.section`：
+  // 它在「设置」导航里列为一页，同时也出现在「插件」页本插件 bundle 行上（本插件未注册
+  // plugins.row.config / plugins.bundle.config 时）。两处都经 `settings.section.view` Factory 渲染。
   //
-  // label 是**注册方自己本地化好的文本**，不是词典键（ui-settings 的槽注释：
-  // "label (registrant-localized tab text)"）。取语言中立的 'WebGIS'，
-  // 中英文下都正确；要随语言变化才需要按 locale 重注册（当前不需要）。
+  // label 是**注册方自己本地化好的文本**（可为 thunk，随语言切换重读），不是词典键。取语言中立的
+  // 'WebGIS'，中英文下都正确。
   //
   // locale: WEBGIS_NS → DSH 渲染器给该入口注入随语言切换的 `t` prop（卡片内部文案仍走词典）。
-  ctx.slots.inject('settings.plugins.tab', () => (console.info('[webgis] settings tab registered'), ctx.slots.register({
-    name: 'settings.plugins.tab',
+  ctx.slots.inject('settings.section', () => (console.info('[webgis] settings section registered'), ctx.slots.register({
+    name: 'settings.section',
     id: 'webgis',
     order: 30,
     label: 'WebGIS',
     locale: WEBGIS_NS,
-  } as { name: 'settings.plugins.tab'; id: string; order: number; label: string; locale: 'webgis' }, WebgisConfigCard)))
+  }, WebgisConfigCard)))
 
   // 全帧地图 + 模式选择器（shell.overlay，root scope）。maplibre css 注入挪到 gis 懒 chunk
   // （进 GIS 模式才拉）；此文件不再静态引 MapView/maplibre。
