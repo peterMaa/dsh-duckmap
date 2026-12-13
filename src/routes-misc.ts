@@ -1,6 +1,8 @@
 /**
  * 杂项路由：services 清单（GET/POST/remove/visibility）、白名单静态资源、SSE /events 推送订阅。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
+ * Miscellaneous routes: overlay services list (GET/POST/remove/visibility), allowlisted static assets, and SSE /events push subscription.
+ * Extracted from src/index.ts monolithic route handler with zero behavior changes.
  */
 import { json, jsonError, notFound, readBody, serveAsset } from './http-utils.js'
 import { readServices, writeServices } from './webgis-services-io.js'
@@ -8,12 +10,12 @@ import { removeService, setServiceVisibility, upsertService, validateService } f
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
 export const handleServicesGet: RouteHandler = async (_req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 叠加地图服务清单（全局，无 session）。
+  // 叠加地图服务清单（全局，无 session）。 / Overlay map services list (global, session-independent).
   json(res, { services: await readServices(api.servicesFile) })
 }
 
 export const handleServicesPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 新增/更新一条叠加服务。
+  // 新增/更新一条叠加服务。 / Add or update an overlay map service.
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)
@@ -60,13 +62,13 @@ export const handleServicesVisibility: RouteHandler = (req, res, _url, _pathname
 }
 
 export const handleStaticAsset: RouteHandler = async (req, res, _url, pathname, _sessionId, _state) => {
-  // 白名单静态资源：文件名固定，路径剥离防穿越（earcut-worker.js → earcut-worker.min.js 实际文件）
+  // 白名单静态资源：文件名固定，路径剥离防穿越（earcut-worker.js → earcut-worker.min.js 实际文件） / Allowlisted static assets: fixed filenames with path stripping against traversal (maps earcut-worker.js -> earcut-worker.min.js).
   const file = pathname.split('/').pop()!
   await serveAsset(req, res, file === 'earcut-worker.js' ? 'earcut-worker.min.js' : file)
 }
 
 export const handleEvents: RouteHandler = (req, res, _url, _pathname, sessionId, _state, api) => {
-  // SSE：状态变更即时推送（MapView 订阅；收到 `sync` 即拉 /webgis/state）。连接保持，close/会话销毁清理。
+  // SSE：状态变更即时推送（MapView 订阅；收到 `sync` 即拉 /webgis/state）。连接保持，close/会话销毁清理。 / SSE: real-time state change push (MapView subscribes and fetches /webgis/state upon `sync`); kept alive and cleaned up on close/session disposal.
   const sKey = sessionId ?? 'anon'
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -81,7 +83,7 @@ export const handleEvents: RouteHandler = (req, res, _url, _pathname, sessionId,
     api.sseClients.set(sKey, subs)
   }
   subs.add(res)
-  // 以当前状态作指纹基线：之后的变更才会触发推送（避免订阅瞬间把旧状态当“变更”再推一次）。
+  // 以当前状态作指纹基线：之后的变更才会触发推送（避免订阅瞬间把旧状态当“变更”再推一次）。 / Seed fingerprint baseline with current state so only subsequent changes trigger a push (avoids redundant push on initial subscribe).
   api.sseStateHash.set(sKey, api.stateFingerprint(api.stateFor(sKey)))
   req.on('close', () => {
     subs.delete(res)

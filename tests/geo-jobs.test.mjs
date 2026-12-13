@@ -32,7 +32,7 @@ function squaresFC(n) {
   return { type: 'FeatureCollection', features }
 }
 
-test('往返正确性：worker 里的结果与主线程直算逐字段相等', async () => {
+test('往返正确性：worker 里的结果与主线程直算逐字段相等 / worker results equal main-thread results field by field', async () => {
   const runner = new GeoJobRunner()
   try {
     const layer = { geojson: squaresFC(50) }
@@ -46,7 +46,7 @@ test('往返正确性：worker 里的结果与主线程直算逐字段相等', a
   }
 })
 
-test('超时：能硬终止并抛 GeoJobTimeoutError，且不残留线程', async () => {
+test('超时：能硬终止并抛 GeoJobTimeoutError，且不残留线程 / timeout hard-terminates and throws GeoJobTimeoutError without leaving a thread behind', async () => {
   const runner = new GeoJobRunner()
   try {
     const job = { kind: 'buffer', layer: { geojson: squaresFC(2000) }, distance: 100, unit: 'meters' }
@@ -65,7 +65,7 @@ test('超时：能硬终止并抛 GeoJobTimeoutError，且不残留线程', asyn
   }
 })
 
-test('取消：上游 abort 抛 GeoJobAbortedError，与超时可区分，且不残留线程', async () => {
+test('取消：上游 abort 抛 GeoJobAbortedError，与超时可区分，且不残留线程 / upstream abort throws GeoJobAbortedError, distinct from timeout, and leaves no thread', async () => {
   const runner = new GeoJobRunner()
   try {
     const ac = new AbortController()
@@ -85,7 +85,7 @@ test('取消：上游 abort 抛 GeoJobAbortedError，与超时可区分，且不
   }
 })
 
-test('取消：已经 abort 的信号不会真的启动 worker（acquire 阶段就出队）', async () => {
+test('取消：已经 abort 的信号不会真的启动 worker（acquire 阶段就出队） / an already-aborted signal never starts a worker because it dequeues during acquire', async () => {
   const runner = new GeoJobRunner()
   try {
     const ac = new AbortController()
@@ -98,7 +98,7 @@ test('取消：已经 abort 的信号不会真的启动 worker（acquire 阶段�
   }
 })
 
-test('dispose：清空队列并 reject 排队者（不留永不 settle 的 Promise）', async () => {
+test('dispose：清空队列并 reject 排队者（不留永不 settle 的 Promise） / dispose clears the queue and rejects queued callers, leaving no promise that never settles', async () => {
   const runner = new GeoJobRunner()
   const job = { kind: 'buffer', layer: { geojson: squaresFC(5) }, distance: 1, unit: 'meters' }
   // 并发闸内的任务先占住槽位（用大超时让它一直跑）
@@ -119,7 +119,7 @@ test('dispose：清空队列并 reject 排队者（不留永不 settle 的 Promi
 // job 级编解码：扁平传输层对算子透明
 // ---------------------------------------------------------------------------
 
-test('encodeJob/decodeJob：job 往返等价（图层类与 geojson 类都要还原成原形状）', () => {
+test('encodeJob/decodeJob：job 往返等价（图层类与 geojson 类都要还原成原形状） / jobs round-trip equivalently, with layer and geojson kinds restored to their original shape', () => {
   const layer = { geojson: squaresFC(3) }
   const cases = [
     { kind: 'buffer', layer, distance: 100, unit: 'meters' },
@@ -139,13 +139,13 @@ test('encodeJob/decodeJob：job 往返等价（图层类与 geojson 类都要还
   }
 })
 
-test('encodeJob：未登记的 kind 明确拒绝（而不是静默当标量克隆）', () => {
+test('encodeJob：未登记的 kind 明确拒绝（而不是静默当标量克隆） / unregistered kinds are rejected explicitly instead of being silently cloned as scalars', () => {
   const r = encodeJob({ kind: 'no-such-kind', layer: { geojson: squaresFC(1) } })
   assert.equal(r.ok, false)
   assert.match(r.reasons[0], /未知 job kind/)
 })
 
-test('runGeoJobLocal：扁平 job 与裸 job 走同一个函数（两条路必然同语义）', () => {
+test('runGeoJobLocal：扁平 job 与裸 job 走同一个函数（两条路必然同语义） / flat jobs and raw jobs go through one function, so both paths mean the same thing', () => {
   const layer = { geojson: squaresFC(3) }
   const job = { kind: 'buffer', layer, distance: 100, unit: 'meters' }
   const enc = encodeJob(job)

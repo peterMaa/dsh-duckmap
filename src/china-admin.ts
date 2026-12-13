@@ -6,6 +6,17 @@
  *    Excel / CSV / 方案文本自动匹配为点要素（Point）或行政区面要素（Polygon）。
  * 2. 层级消歧：支持全称（「宁夏回族自治区」「银川市」「金凤区」）、简称（「宁夏」「银川」「金凤」）、
  *    复合地址串（「宁夏银川市金凤区宁安大街490号」）以及上级提示消歧（如「朝阳区」结合「北京」或「长春」）。
+ *
+ * Built-in three-level offline spatial index for Chinese provinces / prefecture-level cities / key districts
+ * (WGS-84 coordinates plus generated administrative extent polygons).
+ *
+ * Design goals:
+ * 1. Zero network dependency, sub-millisecond matching: without an AMap key or in an offline intranet, text
+ *    containing province/city/district names or a Chinese address prefix (Excel / CSV / plan documents) still
+ *    resolves to point features (Point) or administrative polygon features (Polygon).
+ * 2. Hierarchical disambiguation: full names ("宁夏回族自治区", "银川市", "金凤区"), short names ("宁夏",
+ *    "银川", "金凤"), composite address strings ("宁夏银川市金凤区宁安大街490号"), and parent hints
+ *    (e.g. "朝阳区" resolved with "北京" or "长春").
  */
 import type { Geometry, Polygon } from 'geojson'
 
@@ -16,23 +27,23 @@ export interface ChinaAdminEntry {
   name: string
   short: string
   level: AdminLevel
-  /** 上级政区简称（省或地级市）。 */
+  /** 上级政区简称（省或地级市）。 / Short name of the parent administrative region (province or prefecture-level city). */
   parent?: string
-  /** WGS-84 经度。 */
+  /** WGS-84 经度。 / WGS-84 longitude. */
   lng: number
-  /** WGS-84 纬度。 */
+  /** WGS-84 纬度。 / WGS-84 latitude. */
   lat: number
-  /** 政区近似经纬度跨度 [dlng, dlat]（离线无精确矢量边界时生成贴合尺度的政区面要素）。 */
+  /** 政区近似经纬度跨度 [dlng, dlat]（离线无精确矢量边界时生成贴合尺度的政区面要素）。 / Approximate lng/lat span [dlng, dlat] of the region, used to generate a scale-appropriate polygon when no exact vector boundary is available offline. */
   span: [number, number]
-  /** 省域粗轮廓折线（可选；省一级提供代表性多边形顶点，地市/区县按尺度生成平滑多边形）。 */
+  /** 省域粗轮廓折线（可选；省一级提供代表性多边形顶点，地市/区县按尺度生成平滑多边形）。 / Optional coarse outline for a province (province-level entries supply representative polygon vertices; cities/districts get a smooth polygon generated from `span`). */
   ring?: Array<[number, number]>
 }
 
-/** 紧凑定义行：[adcode, 全称, 简称, 级别(p/c/d), 上级简称, lng, lat, spanLng, spanLat] */
+/** 紧凑定义行：[adcode, 全称, 简称, 级别(p/c/d), 上级简称, lng, lat, spanLng, spanLat] / Compact data row: [adcode, full name, short name, level (p/c/d), parent short name, lng, lat, spanLng, spanLat]. */
 type RawRow = [string, string, string, 'p' | 'c' | 'd', string, number, number, number, number]
 
 const RAW_ADMIN_DATA: RawRow[] = [
-  // ==================== 34 个省级行政区 ====================
+  // ==================== 34 个省级行政区 / 34 province-level divisions ====================
   ['110000', '北京市', '北京', 'p', '', 116.4074, 39.9042, 1.8, 1.6],
   ['120000', '天津市', '天津', 'p', '', 117.2010, 39.0842, 1.3, 1.5],
   ['130000', '河北省', '河北', 'p', '', 114.5149, 38.0428, 5.5, 6.0],
@@ -68,7 +79,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['810000', '香港特别行政区', '香港', 'p', '', 114.1694, 22.3193, 0.5, 0.4],
   ['820000', '澳门特别行政区', '澳门', 'p', '', 113.5439, 22.1987, 0.12, 0.12],
 
-  // ==================== 宁夏回族自治区全量地市 + 22 区县 ====================
+  // ==================== 宁夏回族自治区全量地市 + 22 区县 / All prefecture cities + 22 districts/counties of Ningxia ====================
   ['640100', '银川市', '银川', 'c', '宁夏', 106.2309, 38.4872, 0.9, 1.0],
   ['640104', '兴庆区', '兴庆', 'd', '银川', 106.2888, 38.4739, 0.32, 0.35],
   ['640105', '西夏区', '西夏', 'd', '银川', 106.1506, 38.4918, 0.38, 0.42],
@@ -97,7 +108,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['640521', '中宁县', '中宁', 'd', '中卫', 105.6852, 37.4915, 0.65, 0.55],
   ['640522', '海原县', '海原', 'd', '中卫', 105.6471, 36.5649, 0.70, 0.65],
 
-  // ==================== 直辖市核心区县 ====================
+  // ==================== 直辖市核心区县 / Core districts of the municipalities ====================
   ['110101', '东城区', '东城', 'd', '北京', 116.4164, 39.9283, 0.08, 0.10],
   ['110102', '西城区', '西城', 'd', '北京', 116.3659, 39.9123, 0.09, 0.10],
   ['110105', '朝阳区', '朝阳', 'd', '北京', 116.4431, 39.9215, 0.25, 0.28],
@@ -122,8 +133,8 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['500105', '江北区', '江北', 'd', '重庆', 106.5743, 29.6066, 0.22, 0.15],
   ['500112', '渝北区', '渝北', 'd', '重庆', 106.6307, 29.7180, 0.35, 0.40],
 
-  // ==================== 全国主要地级市（覆盖全部省会与核心地级市） ====================
-  // 河北
+  // ==================== 全国主要地级市（覆盖全部省会与核心地级市） / Major prefecture-level cities nationwide (all provincial capitals + core cities) ====================
+  // 河北 / Hebei
   ['130100', '石家庄市', '石家庄', 'c', '河北', 114.5149, 38.0428, 1.3, 1.1],
   ['130200', '唐山市', '唐山', 'c', '河北', 118.1802, 39.6309, 1.3, 1.2],
   ['130300', '秦皇岛市', '秦皇岛', 'c', '河北', 119.6005, 39.9354, 0.9, 0.9],
@@ -136,7 +147,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['131000', '廊坊市', '廊坊', 'c', '河北', 116.6838, 39.5380, 0.8, 1.0],
   ['131100', '衡水市', '衡水', 'c', '河北', 115.6689, 37.7389, 1.0, 0.9],
   ['133100', '雄安新区', '雄安', 'c', '河北', 115.9866, 39.0510, 0.45, 0.40],
-  // 山西
+  // 山西 / Shanxi
   ['140100', '太原市', '太原', 'c', '山西', 112.5489, 37.8706, 0.9, 0.8],
   ['140200', '大同市', '大同', 'c', '山西', 113.3001, 40.0768, 1.2, 1.1],
   ['140300', '阳泉市', '阳泉', 'c', '山西', 113.5805, 37.8567, 0.7, 0.7],
@@ -148,7 +159,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['140900', '忻州市', '忻州', 'c', '山西', 112.7342, 38.4167, 1.6, 1.2],
   ['141000', '临汾市', '临汾', 'c', '山西', 111.5190, 36.0880, 1.4, 1.1],
   ['141100', '吕梁市', '吕梁', 'c', '山西', 111.1443, 37.5183, 1.2, 1.4],
-  // 内蒙古
+  // 内蒙古 / Inner Mongolia
   ['150100', '呼和浩特市', '呼和浩特', 'c', '内蒙古', 111.7492, 40.8426, 1.2, 1.2],
   ['150200', '包头市', '包头', 'c', '内蒙古', 109.8404, 40.6582, 1.4, 1.6],
   ['150300', '乌海市', '乌海', 'c', '内蒙古', 106.7942, 39.6554, 0.5, 0.6],
@@ -159,7 +170,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['150800', '巴彦淖尔市', '巴彦淖尔', 'c', '内蒙古', 107.3877, 40.7432, 2.2, 1.8],
   ['150900', '乌兰察布市', '乌兰察布', 'c', '内蒙古', 113.1326, 40.9948, 2.0, 1.8],
   ['152900', '阿拉善盟', '阿拉善', 'c', '内蒙古', 105.7289, 38.8519, 4.5, 3.8],
-  // 辽宁 / 吉林 / 黑龙江
+  // 辽宁 / 吉林 / 黑龙江 / Liaoning / Jilin / Heilongjiang
   ['210100', '沈阳市', '沈阳', 'c', '辽宁', 123.4315, 41.8057, 1.2, 1.3],
   ['210200', '大连市', '大连', 'c', '辽宁', 121.6147, 38.9140, 1.3, 1.3],
   ['210300', '鞍山市', '鞍山', 'c', '辽宁', 122.9943, 41.1085, 1.0, 1.0],
@@ -174,7 +185,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['230600', '大庆市', '大庆', 'c', '黑龙江', 125.1038, 46.5893, 1.4, 1.4],
   ['230800', '佳木斯市', '佳木斯', 'c', '黑龙江', 130.3189, 46.7999, 1.8, 1.4],
   ['231000', '牡丹江市', '牡丹江', 'c', '黑龙江', 129.6332, 44.5517, 1.6, 1.5],
-  // 江苏
+  // 江苏 / Jiangsu
   ['320100', '南京市', '南京', 'c', '江苏', 118.7969, 32.0603, 0.8, 1.1],
   ['320200', '无锡市', '无锡', 'c', '江苏', 120.3119, 31.4912, 0.8, 0.7],
   ['320300', '徐州市', '徐州', 'c', '江苏', 117.2841, 34.2058, 1.3, 0.9],
@@ -188,7 +199,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['321100', '镇江市', '镇江', 'c', '江苏', 119.4258, 32.1878, 0.7, 0.6],
   ['321200', '泰州市', '泰州', 'c', '江苏', 119.9231, 32.4558, 0.7, 0.9],
   ['321300', '宿迁市', '宿迁', 'c', '江苏', 118.2752, 33.9630, 0.9, 0.9],
-  // 浙江
+  // 浙江 / Zhejiang
   ['330100', '杭州市', '杭州', 'c', '浙江', 120.1551, 30.2741, 1.4, 1.1],
   ['330200', '宁波市', '宁波', 'c', '浙江', 121.5440, 29.8683, 1.0, 1.1],
   ['330300', '温州市', '温州', 'c', '浙江', 120.6994, 27.9943, 1.1, 1.1],
@@ -200,7 +211,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['330900', '舟山市', '舟山', 'c', '浙江', 122.2072, 29.9853, 0.8, 0.8],
   ['331000', '台州市', '台州', 'c', '浙江', 121.4208, 28.6564, 1.0, 1.0],
   ['331100', '丽水市', '丽水', 'c', '浙江', 119.9228, 28.4676, 1.2, 1.2],
-  // 安徽 / 福建 / 江西 / 山东
+  // 安徽 / 福建 / 江西 / 山东 / Anhui / Fujian / Jiangxi / Shandong
   ['340100', '合肥市', '合肥', 'c', '安徽', 117.2272, 31.8206, 1.0, 1.2],
   ['340200', '芜湖市', '芜湖', 'c', '安徽', 118.4331, 31.3529, 0.8, 0.8],
   ['340300', '蚌埠市', '蚌埠', 'c', '安徽', 117.3897, 32.9163, 0.8, 0.7],
@@ -239,7 +250,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['371500', '聊城市', '聊城', 'c', '山东', 115.9854, 36.4567, 0.9, 0.9],
   ['371600', '滨州市', '滨州', 'c', '山东', 117.9707, 37.3820, 0.9, 1.0],
   ['371700', '菏泽市', '菏泽', 'c', '山东', 115.4807, 35.2337, 1.0, 1.0],
-  // 河南 / 湖北 / 湖南
+  // 河南 / 湖北 / 湖南 / Henan / Hubei / Hunan
   ['410100', '郑州市', '郑州', 'c', '河南', 113.6253, 34.7466, 1.0, 0.7],
   ['410200', '开封市', '开封', 'c', '河南', 114.3076, 34.7973, 0.8, 0.7],
   ['410300', '洛阳市', '洛阳', 'c', '河南', 112.4540, 34.6197, 1.2, 1.1],
@@ -261,7 +272,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['430600', '岳阳市', '岳阳', 'c', '湖南', 113.1290, 29.3571, 1.1, 1.0],
   ['430700', '常德市', '常德', 'c', '湖南', 111.6985, 29.0317, 1.2, 1.1],
   ['431000', '郴州市', '郴州', 'c', '湖南', 113.0147, 25.7705, 1.3, 1.2],
-  // 广东 + 珠三角重点区县
+  // 广东 + 珠三角重点区县 / Guangdong + key Pearl River Delta districts
   ['440100', '广州市', '广州', 'c', '广东', 113.2644, 23.1291, 0.8, 1.0],
   ['440106', '天河区', '天河', 'd', '广州', 113.3613, 23.1247, 0.12, 0.12],
   ['440115', '南沙区', '南沙', 'd', '广州', 113.5252, 22.8016, 0.25, 0.28],
@@ -280,14 +291,14 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['441300', '惠州市', '惠州', 'c', '广东', 114.4162, 23.1118, 1.1, 1.0],
   ['441900', '东莞市', '东莞', 'c', '广东', 113.7518, 23.0207, 0.55, 0.45],
   ['442000', '中山市', '中山', 'c', '广东', 113.3928, 22.5176, 0.45, 0.45],
-  // 广西 / 海南
+  // 广西 / 海南 / Guangxi / Hainan
   ['450100', '南宁市', '南宁', 'c', '广西', 108.3665, 22.8170, 1.3, 1.2],
   ['450200', '柳州市', '柳州', 'c', '广西', 109.4126, 24.3255, 1.1, 1.3],
   ['450300', '桂林市', '桂林', 'c', '广西', 110.2902, 25.2736, 1.3, 1.5],
   ['450500', '北海市', '北海', 'c', '广西', 109.1199, 21.4813, 0.6, 0.5],
   ['460100', '海口市', '海口', 'c', '海南', 110.1983, 20.0440, 0.55, 0.45],
   ['460200', '三亚市', '三亚', 'c', '海南', 109.5120, 18.2528, 0.65, 0.40],
-  // 四川 / 贵州 / 云南 / 西藏
+  // 四川 / 贵州 / 云南 / 西藏 / Sichuan / Guizhou / Yunnan / Tibet
   ['510100', '成都市', '成都', 'c', '四川', 104.0665, 30.5723, 1.3, 1.1],
   ['510300', '自贡市', '自贡', 'c', '四川', 104.7784, 29.3390, 0.7, 0.6],
   ['510400', '攀枝花市', '攀枝花', 'c', '四川', 101.7186, 26.5823, 0.8, 0.9],
@@ -310,7 +321,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['540100', '拉萨市', '拉萨', 'c', '西藏', 91.1172, 29.6469, 1.6, 1.2],
   ['540200', '日喀则市', '日喀则', 'c', '西藏', 88.8806, 29.2669, 3.0, 2.2],
   ['540400', '林芝市', '林芝', 'c', '西藏', 94.3615, 29.6489, 2.8, 2.2],
-  // 陕西 / 甘肃 / 青海 / 新疆（西北算力与能源走廊全覆盖）
+  // 陕西 / 甘肃 / 青海 / 新疆（西北算力与能源走廊全覆盖） / Shaanxi / Gansu / Qinghai / Xinjiang (full coverage of the northwest compute and energy corridor)
   ['610100', '西安市', '西安', 'c', '陕西', 108.9398, 34.3416, 1.2, 0.8],
   ['610113', '雁塔区', '雁塔', 'd', '西安', 108.9487, 34.2225, 0.15, 0.10],
   ['610116', '长安区', '长安', 'd', '西安', 108.9068, 34.1583, 0.45, 0.35],
@@ -341,7 +352,7 @@ const RAW_ADMIN_DATA: RawRow[] = [
   ['650500', '哈密市', '哈密', 'c', '新疆', 93.5150, 42.8185, 2.8, 2.2],
   ['654000', '伊犁哈萨克自治州', '伊犁', 'c', '新疆', 81.3241, 43.9169, 2.4, 1.8],
   ['653100', '喀什地区', '喀什', 'c', '新疆', 75.9898, 39.4704, 2.6, 2.2],
-  // 港澳台主要城市
+  // 港澳台主要城市 / Major cities in Hong Kong, Macau and Taiwan
   ['710100', '台北市', '台北', 'c', '台湾', 121.5654, 25.0330, 0.25, 0.28],
   ['710200', '高雄市', '高雄', 'c', '台湾', 120.3014, 22.6273, 0.5, 0.6],
 ]
@@ -381,14 +392,14 @@ for (const e of CHINA_ADMIN_ENTRIES) {
   if (e.short !== e.name) pushMap(e.short, e)
 }
 
-/** 按细粒度优先排序（区县 > 地级市 > 省），用于在复合地址串中优先命中更精确的末级政区。 */
+/** 按细粒度优先排序（区县 > 地级市 > 省），用于在复合地址串中优先命中更精确的末级政区。 / Finer-grained levels score higher (district > prefecture city > province) so composite address strings hit the most specific terminal region first. */
 const LEVEL_SCORE: Record<AdminLevel, number> = {
   district: 3,
   city: 2,
   province: 1,
 }
 
-/** 清理常见政区后缀，提取词干供模糊比对。 */
+/** 清理常见政区后缀，提取词干供模糊比对。 / Strip common administrative suffixes to a stem for fuzzy comparison. */
 function stripAdminSuffix(raw: string): string {
   return raw
     .trim()
@@ -400,13 +411,17 @@ function stripAdminSuffix(raw: string): string {
  * 在离线省市区县库中匹配一条文本（政区名、adcode 或完整中文地址串）。
  * @param input 待匹配文本（如 `"宁夏银川市金凤区宁安大街490号"`、`"中卫"`、`"640500"`）
  * @param contextHint 可选上级上下文（如另一列中的省份 `"宁夏"` 或城市 `"北京"`，用于消歧同名区县）
+ *
+ * Match one text against the offline province/city/district database (region name, adcode or full Chinese address).
+ * @param input Text to match (e.g. `"宁夏银川市金凤区宁安大街490号"`, `"中卫"`, `"640500"`).
+ * @param contextHint Optional parent context (e.g. a province `"宁夏"` or city `"北京"` from another column) used to disambiguate duplicate district names.
  */
 export function matchChinaAdmin(input: string | number | null | undefined, contextHint?: string): ChinaAdminEntry | null {
   if (input == null) return null
   const text = String(input).trim()
   if (!text) return null
 
-  // 1) 6 位行政区划代码直查（兼容 4 位前缀补 00）
+  // 1) 6 位行政区划代码直查（兼容 4 位前缀补 00） / Direct lookup by 6-digit administrative code (4-digit prefixes also tried with "00" appended)
   if (/^\d{6}$/.test(text)) {
     const exact = BY_ADCODE.get(text)
     if (exact) return exact
@@ -436,13 +451,13 @@ export function matchChinaAdmin(input: string | number | null | undefined, conte
     return best
   }
 
-  // 2) 精确全称或简称命中
+  // 2) 精确全称或简称命中 / Exact hit on the full name or short name
   const exactHits = BY_EXACT.get(text)
   if (exactHits && exactHits.length > 0) {
     return pickBest(exactHits, `${hint}${text}`)
   }
 
-  // 3) 去后缀词干命中（如「银川高新区」前缀或「中卫市」变体）
+  // 3) 去后缀词干命中（如「银川高新区」前缀或「中卫市」变体） / Stem hit after stripping suffixes (e.g. the "银川高新区" prefix or a "中卫市" variant)
   const stem = stripAdminSuffix(text)
   if (stem.length >= 2) {
     const stemHits = BY_EXACT.get(stem)
@@ -451,12 +466,12 @@ export function matchChinaAdmin(input: string | number | null | undefined, conte
     }
   }
 
-  // 4) 复合地址子串扫描（如「宁夏回族自治区中卫市沙坡头区工业园区」→ 命中沙坡头区，且父级中卫/宁夏加分）
+  // 4) 复合地址子串扫描（如「宁夏回族自治区中卫市沙坡头区工业园区」→ 命中沙坡头区，且父级中卫/宁夏加分） / Substring scan over composite addresses (e.g. "...中卫市沙坡头区工业园区" hits 沙坡头区, boosted by its parents 中卫/宁夏)
   const combined = `${hint} ${text}`
   const matched: ChinaAdminEntry[] = []
   for (const e of CHINA_ADMIN_ENTRIES) {
     if (text.includes(e.name) || (e.short.length >= 2 && text.includes(e.short))) {
-      // 区县简称匹配时，若存在上级政区但复合文本中出现了冲突省份，降权避免误判
+      // 区县简称匹配时，若存在上级政区但复合文本中出现了冲突省份，降权避免误判 / When a district's short name matches but the composite text names a conflicting province, down-weight it to avoid misclassification
       matched.push(e)
     }
   }
@@ -467,7 +482,7 @@ export function matchChinaAdmin(input: string | number | null | undefined, conte
   return null
 }
 
-/** 政区条目 → WGS-84 点几何。 */
+/** 政区条目 → WGS-84 点几何。 / Administrative entry -> WGS-84 point geometry. */
 export function adminToPointGeometry(entry: ChinaAdminEntry): Geometry {
   return {
     type: 'Point',
@@ -478,6 +493,10 @@ export function adminToPointGeometry(entry: ChinaAdminEntry): Geometry {
 /**
  * 政区条目 → 离线政区面几何（Polygon，WGS-84 闭合环）。
  * 基于政区真实经纬度跨度生成确定性 12 边形近似域面（无高德 Key 或离线时可直接承载分级设色专题图）。
+ *
+ * Administrative entry -> offline region polygon geometry (Polygon, closed WGS-84 ring).
+ * Generates a deterministic 12-sided approximation from the region's real lng/lat span, so choropleth maps
+ * can be rendered without an AMap key or network access.
  */
 export function adminToPolygonGeometry(entry: ChinaAdminEntry): Polygon {
   if (entry.ring && entry.ring.length >= 4) {
@@ -490,7 +509,7 @@ export function adminToPolygonGeometry(entry: ChinaAdminEntry): Polygon {
   const [spanX, spanY] = entry.span
   const rx = Math.max(0.02, spanX * 0.46)
   const ry = Math.max(0.02, spanY * 0.46)
-  // 用 adcode 派生微小的确定性轮廓起伏，使相邻政区视觉自然区分且完全幂等可复现
+  // 用 adcode 派生微小的确定性轮廓起伏，使相邻政区视觉自然区分且完全幂等可复现 / Derive a subtle deterministic outline wobble from adcode so adjacent regions look distinct while staying fully reproducible
   const seed = Number(entry.adcode) || 100000
   const steps = 12
   const ring: Array<[number, number]> = []

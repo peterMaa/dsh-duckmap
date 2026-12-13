@@ -1,6 +1,9 @@
 /**
  * 地图点击/捕获链路：要素拾取、属性浮窗截图（红点=用户点击位置，仅点击时才有）、pick 上报、按范围缩放。
  * 自 MapView.tsx 拆分。
+ *
+ * Map click/capture pipeline: feature picking, attribute-popup screenshot (red dot = user click position, only present on clicks), pick reporting, and fit-to-extent.
+ * Split out of MapView.tsx.
  */
 import type { Point, Map as MapLibreMap } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
@@ -10,7 +13,11 @@ import { isSelectionLayerId } from './map-highlight.js'
 import type { FeaturePayload } from './gis-types.js'
 
 /** 提取地图上某像素点命中的要素（点击 / 图框中心捕获共用）。
- *  跳过点击高亮层自身：它被置顶且 properties 为空，留着会污染命中结果。 */
+ *  跳过点击高亮层自身：它被置顶且 properties 为空，留着会污染命中结果。
+ *
+ * Extract features hit by a pixel on the map (shared by clicks and viewport-center capture).
+ * Skip the click-highlight layer itself: it is topmost with empty properties, so including it would pollute the hit result.
+  */
 export function queryFeatures(map: MapLibreMap, point: Point): FeaturePayload[] {
   return map.queryRenderedFeatures(point)
     .filter((f) => !isSelectionLayerId(f.layer.id))
@@ -24,13 +31,17 @@ export function queryFeatures(map: MapLibreMap, point: Point): FeaturePayload[] 
     }))
 }
 
-/** 截图上报 payload：与 host 端 parseScreenshot 约定的结构。 */
+/** 截图上报 payload：与 host 端 parseScreenshot 约定的结构。 / Screenshot report payload: structure agreed with the host-side parseScreenshot. */
 export interface ScreenshotPayload {
   dataUrl: string
   scale: number
   pin: { x: number; y: number }
   /** 图上是否画了红点。**只有用户手动点击底图才画**；捕获当前视野时没有关注点，不画。
-   *  host 据此决定文案里是否提「红点」，避免模型把画面中心当成用户指定的位置。 */
+   *  host 据此决定文案里是否提「红点」，避免模型把画面中心当成用户指定的位置。
+   *
+   * Whether a red dot is drawn on the image. **Only drawn for user clicks on the basemap**; capturing the current viewport has no focus point, so no dot is drawn.
+   * The host uses this to decide whether to mention the "red dot" in its copy, preventing the model from treating the screen center as a user-specified location.
+    */
   pinned: boolean
   viewport: {
     width: number
@@ -43,7 +54,7 @@ export interface ScreenshotPayload {
   }
 }
 
-/** 收集 GeoJSON 里所有坐标对，用于计算 bbox。 */
+/** 收集 GeoJSON 里所有坐标对，用于计算 bbox。 / Collect all coordinate pairs in a GeoJSON value for bbox computation. */
 export function collectCoords(geo: unknown, out: number[][]): void {
   const g = geo as { type?: string; features?: unknown[]; geometry?: unknown; coordinates?: unknown; geometries?: unknown[] } | null | undefined
   if (!g?.type) return
@@ -85,6 +96,10 @@ export function collectCoords(geo: unknown, out: number[][]): void {
  * @param withPin 是否在 (lng, lat) 画红点。**只有用户手动点击底图才传 true** ——
  *   捕获当前视野时没有"用户指定的位置"，画上去的红点只会让模型把画面中心当成关注点，
  *   还会引它去比对两个不同来源的红点（实测踩过）。
+ *
+ * Capture the map surface (WebGL canvas only, no DOM): draw the canvas onto a 2D canvas, composite a red pin at the focus position, cap the maximum edge length, and output a PNG dataURL. Also record the viewport and zoom at capture time so the host can convert between screenshot pixels and lng/lat (without relying on a later live map).
+ * Returns null on failure (no canvas / no 2D context); callers then fall back to reporting coordinates only.
+ * @param withPin Whether to draw a red dot at (lng, lat). **Pass true only for user clicks on the basemap** — capturing the current viewport has no "user-specified location"; a drawn dot would make the model treat the screen center as the focus and could even lead it to compare two red dots from different sources (observed in practice).
  */
 export function captureMapScreenshot(map: MapLibreMap, lng: number, lat: number, withPin = true): ScreenshotPayload | null {
   const canvas = map.getCanvas()
@@ -106,7 +121,7 @@ export function captureMapScreenshot(map: MapLibreMap, lng: number, lat: number,
   if (!ctx) return null
   ctx.drawImage(canvas, 0, 0, w, h)
 
-  // 关注位置的像素坐标：map.project 给 css 像素 → 换算到输出图像像素（scale = 图像px / css px）
+  // 关注位置的像素坐标：map.project 给 css 像素 → 换算到输出图像像素（scale = 图像px / css px） / Pixel coordinates of the focus position: map.project returns CSS pixels -> convert to output image pixels (scale = image px / CSS px).
   const pinCss = map.project([lng, lat])
   const scale = w / cssWidth
   const pinX = pinCss.x * scale
@@ -118,7 +133,7 @@ export function captureMapScreenshot(map: MapLibreMap, lng: number, lat: number,
   try {
     dataUrl = out.toDataURL('image/png')
   } catch {
-    // 跨域瓦片未带 CORS 头导致画布污染时，安全降级返回 null（仅上报坐标与要素，不中断点击交互）
+    // 跨域瓦片未带 CORS 头导致画布污染时，安全降级返回 null（仅上报坐标与要素，不中断点击交互） / When cross-origin tiles without CORS headers taint the canvas, safely fall back to null (report coordinates and features only; do not interrupt the click interaction).
     return null
   }
   return {
@@ -138,7 +153,7 @@ export function captureMapScreenshot(map: MapLibreMap, lng: number, lat: number,
   }
 }
 
-/** 在截图里画一个实心红点 + 白色描边（等价于 DOM 图钉的视觉）。 */
+/** 在截图里画一个实心红点 + 白色描边（等价于 DOM 图钉的视觉）。 / Draw a solid red dot with a white outline on the screenshot (visual equivalent of the DOM pin). */
 export function drawPin(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
@@ -173,7 +188,7 @@ export function fitToGeoJSON(map: MapLibreMap, geojson: unknown): void {
   }
 }
 
-/** 右键清除图钉：通知 host 清掉最近一次 pick（坐标/要素/截图），后续 webgis_get_pick 将重新捕获当前视图。 */
+/** 右键清除图钉：通知 host 清掉最近一次 pick（坐标/要素/截图），后续 webgis_get_pick 将重新捕获当前视图。 / Right-click clears the pin: tells the host to clear the most recent pick (coords/features/screenshot); a subsequent webgis_get_pick will recapture the current view. */
 export function clearPick(sessionId?: string): void {
   fetch(sessionUrl(sessionId, '/webgis/pick'), {
     method: 'POST',
@@ -185,6 +200,9 @@ export function clearPick(sessionId?: string): void {
 /**
  * 记录点击/捕获 pick 并上报 host：截地图模块截图 → POST /webgis/pick。返回截图（可能 null）。
  * @param withPin 是否在图上画红点（见 captureMapScreenshot）；捕获当前视野传 false。
+ *
+ * Record a click/capture pick and report it to the host: capture the map surface screenshot -> POST /webgis/pick. Returns the screenshot (possibly null).
+ * @param withPin Whether to draw a red dot on the image (see captureMapScreenshot); pass false when capturing the current viewport.
  */
 export function recordPick(
   map: MapLibreMap,
@@ -201,8 +219,8 @@ export function recordPick(
   const payload: Record<string, unknown> = { lng, lat, features }
   if (captureSeq !== undefined) payload.captureSeq = captureSeq
   if (shot) payload.screenshot = shot
-  // 原先这里是 fetch(...).catch(() => {}) —— 回传被拒（体积 413 / 路由 404 / 断网）时完全静默，
-  // host 侧只剩一句「截图超时」。改为失败时把原因也送回去（见 post-json.ts）。
+  // 原先这里是 fetch(...).catch(() => {}) —— 回传被拒（体积 413 / 路由 404 / 断网）时完全静默， / Previously this was fetch(...).catch(() => {}) — completely silent when the report was rejected (payload 413 / route 404 / offline),
+  // host 侧只剩一句「截图超时」。改为失败时把原因也送回去（见 post-json.ts）。 / leaving the host with only "screenshot timed out". Now the failure reason is sent back too (see post-json.ts).
   void postJsonReportingFailure('/webgis/pick', sessionId, payload,
     captureSeq === undefined ? undefined : { captureSeq })
   return shot

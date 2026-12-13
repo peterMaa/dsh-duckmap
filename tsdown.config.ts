@@ -1,16 +1,25 @@
 /**
  * dsh-duckmap 客户端 bundle 构建配置（复刻 DSH 仓库 tsdown.client.ts 的 clientConfig）。
+ * Client bundle build configuration for `dsh-duckmap` (mirrors `clientConfig` from DSH's `tsdown.client.ts`).
  * 产物为 CJS closure-factory：window.__ModuleLoader__.load({ id, factory })
+ * Output format is a CJS closure-factory: `window.__ModuleLoader__.load({ id, factory })`.
  * externals 全部来自 DSH shell 冻结的模块表；其余依赖（maplibre-gl 等）内联进 bundle。
+ * All externals come from the frozen DSH shell module registry; remaining dependencies (`maplibre-gl`, etc.) are bundled inline.
  *
  * 按需加载（多 chunk）：shell（id dsh-duckmap，lib/client.js）启动即 load；懒 chunk
- * （gis/deck/draw/export）各自独立 cfg、outDir=assets、运行时由 shell 注入 <script> 二次 load。
+ * （gis/deck/tile3d/draw/export）各自独立 cfg、outDir=assets、运行时由 shell 注入 <script> 二次 load。
+ * On-demand multi-chunk loading: the shell (`id: dsh-duckmap`, `lib/client.js`) loads at startup; lazy chunks
+ * (`gis`/`deck`/`tile3d`/`draw`/`export`) each use an independent config (`outDir: 'assets'`) and are loaded via `<script>` injection on demand.
  * 所有 cfg 保持 clean:false（clean 会清掉 tsc 逐文件产物与 assets/ 下 check-in 文件）。
+ * All configs keep `clean: false` (cleaning would wipe per-file `tsc` outputs and checked-in files under `assets/`).
  *
  * node 内置模块 shim 写法约定：各 shim 必须是「单个自包含对象 + default + 每属性具名导出」。
  * rolldown 会把「export default {…} 引用模块内具名函数」改成惰性 __esmMin，并把只被 default
  * 引用的具名函数判为未用剪掉 → 惰性体内留下悬空简写，模块一初始化就 ReferenceError（如 os.freemem）。
  * 自包含对象的方法体不引用任何模块级绑定，default 引用对象整体，剪谁都不悬空。
+ * Node built-in shim convention: each shim must be a single self-contained `_obj` with `export default _obj` plus named property re-exports.
+ * Otherwise rolldown rewrites `export default { ... }` referencing module-local functions into lazy `__esmMin` wrappers and tree-shakes functions
+ * only referenced by `default`, leaving dangling identifiers that throw `ReferenceError` at init time (e.g. `os.freemem`).
  */
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -20,7 +29,7 @@ import { transform } from 'lightningcss'
 
 const PLUGIN_ID = 'dsh-duckmap'
 
-/** DSH shell 冻结的平台模块表（packages/client/web/src/platform.ts）。 */
+/** DSH shell 冻结的平台模块表（packages/client/web/src/platform.ts）。 / Frozen DSH shell platform module list (`packages/client/web/src/platform.ts`). */
 const PLATFORM_MODULES = [
   'react',
   'react/jsx-runtime',
@@ -31,25 +40,25 @@ const PLATFORM_MODULES = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ] as const
 
-/** 文档化的临时豁免：runtime store 引擎。 */
+/** 文档化的临时豁免：runtime store 引擎。 / Documented temporary exemption: runtime store engine. */
 const RUNTIME_STORE_EXEMPTION = '@deepseek-ai/dsh-client-runtime/client'
 
 const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, RUNTIME_STORE_EXEMPTION]
 
-/** 可内联的 @deepseek-ai wire/type 层（无共享运行时身份）。 */
+/** 可内联的 @deepseek-ai wire/type 层（无共享运行时身份）。 / Inline-safe `@deepseek-ai` wire/type packages (no shared runtime singleton identity). */
 const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand)(\/|$)/
-/** 转售给 @deepseek-ai scope 的普通库（无共享身份，直接内联）。 */
+/** 转售给 @deepseek-ai scope 的普通库（无共享身份，直接内联）。 / Vendored utility libraries under `@deepseek-ai` scope (no shared singleton identity; safe to inline). */
 const VENDORED_LIBRARY = /^@deepseek-ai\/(cosmokit|schemastery)(\/|$)/
 
-/** Node 内置模块的浏览器 shim（值即虚拟模块源码）。只保证加载 + 顶层执行不炸，深度用法不触发。 */
+/** Node 内置模块的浏览器 shim（值即虚拟模块源码）。只保证加载 + 顶层执行不炸，深度用法不触发。 / Browser shims for Node built-ins (virtual module source); guarantees safe top-level evaluation in browser bundles. */
 const NODE_SHIMS: Record<string, string> = {
   worker_threads: [
-    '// threads / @loaders.gl Node 分支空实现（浏览器环境，见 tsdown.config.ts）',
+    '// threads / @loaders.gl Node 分支空实现（浏览器环境，见 tsdown.config.ts） / No-op stub for `threads` & `@loaders.gl` Node branch in browser',
     'export const Worker = class Worker { terminate() {} };',
     'export const parentPort = null;',
   ].join('\n'),
   events: [
-    '// node:events 空实现（threads node 分支顶层仅 require，EventEmitter 用法在 worker/earcut 路径不触发）',
+    '// node:events 空实现（threads node 分支顶层仅 require，EventEmitter 用法在 worker/earcut 路径不触发） / Minimal `node:events` stub for top-level require in `threads`',
     'const _obj = {',
     '  EventEmitter: class {',
     '    constructor() { this._events = Object.create(null) }',
@@ -74,7 +83,7 @@ const NODE_SHIMS: Record<string, string> = {
     'export const EventEmitter = _obj.EventEmitter;',
   ].join('\n'),
   os: [
-    '// node:os 空实现（threads node 分支顶层 `os.cpus().length`，需 cpus() 返回数组）',
+    '// node:os 空实现（threads node 分支顶层 `os.cpus().length`，需 cpus() 返回数组） / Minimal `node:os` stub (`cpus()` returns empty array for top-level `os.cpus().length`)',
     'const _obj = {',
     '  EOL: "\\n",',
     '  cpus: () => [],',
@@ -102,7 +111,7 @@ const NODE_SHIMS: Record<string, string> = {
     'export const totalmem = _obj.totalmem;',
   ].join('\n'),
   path: [
-    '// node:path 空实现（threads node 分支 __importStar(require("path")) 顶层遍历导出）',
+    '// node:path 空实现（threads node 分支 __importStar(require("path")) 顶层遍历导出） / Minimal POSIX `node:path` stub for `__importStar(require("path"))`',
     'function _norm(p) { return String(p == null ? "" : p).replace(/\\\\/g, "/") }',
     'const _obj = {',
     '  sep: "/",',
@@ -127,7 +136,7 @@ const NODE_SHIMS: Record<string, string> = {
     'export const isAbsolute = _obj.isAbsolute;',
   ].join('\n'),
   url: [
-    '// node:url 空实现（threads node 分支顶层仅 require，URL 用法在 worker 路径不触发）',
+    '// node:url 空实现（threads node 分支顶层仅 require，URL 用法在 worker 路径不触发） / Minimal `node:url` stub for top-level require in `threads`',
     'const _obj = {',
     '  URL: class {',
     '    constructor(href = "") { this.href = String(href) }',
@@ -142,7 +151,7 @@ const NODE_SHIMS: Record<string, string> = {
     'export const pathToFileURL = _obj.pathToFileURL;',
   ].join('\n'),
   util: [
-    '// node:util 空实现（debug 包 node 分支 require，浏览器里仅兜底）',
+    '// node:util 空实现（debug 包 node 分支 require，浏览器里仅兜底） / Minimal `node:util` fallback stub for `debug` package Node branch',
     'const _obj = {',
     '  inspect(v) { try { return JSON.stringify(v) } catch { return String(v) } },',
     '  format(f) { if (typeof f !== "string") return String(f); return f.replace(/%[sdjifoO%]/g, (m) => m === "%%" ? "%" : String(arguments[1 + [].slice.call(arguments, 1).indexOf(undefined)] ?? "")) },',
@@ -164,7 +173,7 @@ const NODE_SHIMS: Record<string, string> = {
     'export const TextDecoder = _obj.TextDecoder;',
   ].join('\n'),
   tty: [
-    '// node:tty 空实现（debug 包 node 分支 require，浏览器恒非终端）',
+    '// node:tty 空实现（debug 包 node 分支 require，浏览器恒非终端） / Minimal `node:tty` stub (`isatty()` always false in browser)',
     'const _obj = {',
     '  isatty() { return false },',
     '};',
@@ -176,7 +185,7 @@ const NODE_SHIMS: Record<string, string> = {
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
 
-/** 把 tsc 产物的 lib/ 路径回退到源码 src/（保留子路径）。 */
+/** 把 tsc 产物的 lib/ 路径回退到源码 src/（保留子路径）。 / Map emitted `lib/` asset paths back to `src/` while preserving relative subpaths. */
 function sourceAssetPath(source: string, importer: string): string {
   const emitted = resolve(dirname(importer), source)
   if (existsSync(emitted)) return emitted
@@ -186,7 +195,7 @@ function sourceAssetPath(source: string, importer: string): string {
   return resolve(emitted.slice(0, boundary), 'src', emitted.slice(boundary + marker.length))
 }
 
-/** Node 内置模块 shim 插件（同一逻辑多 cfg 复用）。 */
+/** Node 内置模块 shim 插件（同一逻辑多 cfg 复用）。 / Node built-in module shim plugin (shared across all bundle configs). */
 function makeNodeShimPlugin() {
   return {
     name: 'dsh-duckmap-node-builtin-shims',
@@ -201,7 +210,7 @@ function makeNodeShimPlugin() {
   }
 }
 
-/** bundle 纯度门插件（平台模块 external；wire/类型层内联；其余 @deepseek-ai 值导入即构建错误）。 */
+/** bundle 纯度门插件（平台模块 external；wire/类型层内联；其余 @deepseek-ai 值导入即构建错误）。 / Client bundle purity gate (platform modules external, wire/type layers inlined, any other `@deepseek-ai/*` value import fails the build). */
 function makePurityPlugin() {
   return {
     name: 'dsh-duckmap-client-purity',
@@ -218,7 +227,7 @@ function makePurityPlugin() {
   }
 }
 
-/** CSS Modules 内联插件（lightningcss 编译 + <style data-plugin> 注入 + class map；同一逻辑多 cfg 复用）。 */
+/** CSS Modules 内联插件（lightningcss 编译 + <style data-plugin> 注入 + class map；同一逻辑多 cfg 复用）。 / CSS Modules inline plugin (compiles via lightningcss, injects `<style data-plugin>`, and exports hashed class map). */
 function makeCssInlinePlugin() {
   return {
     name: 'dsh-duckmap-css-modules-inline',
@@ -261,6 +270,9 @@ function makeCssInlinePlugin() {
  * 产物 intro：把 loader 下发给本 factory 的 require 挂到 async 注册表。
  * chunk 运行时二次 load 后，shell 用这个捕获的 require 解析 `dsh-duckmap/<name>` 即可
  * 触发 chunk factory 执行（其中顶层 require('react') 从 loader 模块表解析，共享单 React）并取回 exports。
+ * Bundle intro: stash the `require` passed by `__ModuleLoader__` onto the shared async registry (`__dshWebgisAsync._r`).
+ * When a lazy chunk script loads at runtime, the shell resolves `dsh-duckmap/<name>` through this captured `require`
+ * so the chunk factory executes against the host's single shared `react` instance and returns its exports.
  */
 const INTRO = `var module = { exports: {} }; var exports = module.exports;`
   + ` (function (g) { if (!g.__dshWebgisAsync) g.__dshWebgisAsync = { _m: {}, _p: {}, _r: null };`
@@ -303,6 +315,7 @@ function makeClientConfig(o: ChunkOpts): UserConfig {
 
 const configs: UserConfig[] = [
   // shell：DSH 启动即 load 的主 bundle（出口 lib/client.js 由 package exports `./client` 指向）。
+  // Shell: primary client bundle loaded at DSH startup (`lib/client.js`, exposed via package `exports["./client"]`).
   makeClientConfig({
     name: `${PLUGIN_ID}/client`,
     entry: { client: 'lib/client/index.js' },
@@ -311,6 +324,7 @@ const configs: UserConfig[] = [
     id: PLUGIN_ID,
   }),
   // 懒 chunk：运行时注入 <script> 二次 load（详见 src/client/chunk-loader.ts）。文件直写 assets/ 供 serveAsset 下发。
+  // Lazy chunks: loaded on demand via `<script>` injection (see `src/client/chunk-loader.ts`) and emitted into `assets/` for `serveAsset`.
   makeClientConfig({
     name: `${PLUGIN_ID}/gis`,
     entry: { gis: 'lib/client/chunks/gis.js' },

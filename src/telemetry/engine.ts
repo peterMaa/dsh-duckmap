@@ -6,6 +6,14 @@
  * 2. 关闭开关（Instant Kill Switch）：内存置 false -> 中断在途请求 -> 清定时器 -> 清内存队列 -> 删除 WAL -> 原子落盘。
  * 3. 显式反馈独立通道：未开启自动遥测时也可提交单次显式反馈，且绝不改动 enabled/consentStatus，不触发自动事件上报。
  * 4. 所有公开 API 全部 Fail-Open，任何内部异常绝不抛出影响插件主流程。
+ *
+ * TelemetryEngine: host-side orchestration engine (strict opt-in + instant kill switch + lazy identity + fail-open).
+ *
+ * Hard rules:
+ * 1. Off by default (enabled=false): before consent there are no network requests, timers, on-disk queues or system fingerprint probes (no ioreg/reg calls).
+ * 2. Instant kill switch: memory flag false -> abort in-flight requests -> clear timers -> clear in-memory queue -> delete WAL -> atomic persist.
+ * 3. Explicit feedback has its own channel: one-off feedback works without auto telemetry and never changes enabled/consentStatus or fires automatic events.
+ * 4. Every public API is fail-open; internal errors never escape and never break the host plugin flow.
  */
 import type { ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -86,7 +94,7 @@ export interface TelemetryEngineOptions {
   onActivatedMeta?: () => Record<string, unknown>
 }
 
-/** 固定白名单路由观测表（仅记录规范化路径键，绝不采集 query string 或 body）。 */
+/** 固定白名单路由观测表（仅记录规范化路径键，绝不采集 query string 或 body）。 / Fixed allowlist of observed routes (records normalized path keys only; never query string or body). */
 const OBSERVED_ROUTES: Readonly<
   Record<string, { eventType: 'map' | 'export' | 'project' | 'lifecycle'; eventName: string; props?: Record<string, unknown> }>
 > = {
@@ -145,18 +153,18 @@ export class TelemetryEngine {
     })
   }
 
-  /** 启动初始化：只读配置，仅在已明确同意且未锁定禁用时才惰性派生身份、恢复 WAL 与启动定时器。 */
+  /** 启动初始化：只读配置，仅在已明确同意且未锁定禁用时才惰性派生身份、恢复 WAL 与启动定时器。 / Startup init: read config only; derive identity lazily, restore the WAL and start timers only when consent is explicit and telemetry is not env-locked. */
   async init(): Promise<void> {
     if (this.initialized || this.disposed) return
     this.initialized = true
     try {
       this.stored = await readTelemetryConfig(this.configFile)
-      // 仅当用户曾主动提交反馈且本地存在待补发队列时才在后台静默补发；未提交过反馈时零网络、零落盘
+      // 仅当用户曾主动提交反馈且本地存在待补发队列时才在后台静默补发；未提交过反馈时零网络、零落盘 / Silently flush in the background only when the user once submitted feedback and a pending queue exists locally; with no prior feedback there is zero network and zero disk I/O
       if (await this.feedbackQueue.hasPending(this.now()).catch(() => false)) {
         void this.flushPendingFeedback()
       }
       if (!this.isEnabled()) {
-        // 未授权或被环境变量禁用：零系统探测、零定时器、零 WAL 读取、零网络请求
+        // 未授权或被环境变量禁用：零系统探测、零定时器、零 WAL 读取、零网络请求 / No consent or disabled by env var: zero system probing, zero timers, zero WAL reads, zero network requests
         return
       }
       const { cfg, changed } = await ensureStoredIdentity(this.stored, this.identityEnvProvider)
@@ -178,7 +186,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 当前是否允许自动采集与上报。 */
+  /** 当前是否允许自动采集与上报。 / Whether automatic collection and reporting are currently allowed. */
   isEnabled(): boolean {
     return !this.disposed && !this.lockedByEnv && this.stored.enabled === true && this.stored.consentStatus === 'granted'
   }
@@ -192,7 +200,7 @@ export class TelemetryEngine {
       consentVersion: this.stored.consentVersion || TELEMETRY_CONSENT_VERSION,
       lockedByEnv: this.lockedByEnv,
       hasLocalIdentity,
-      // 仅在本地已派生过匿名身份时返回脱敏预览（关闭开关后仍可重置/删云端数据）；从未派生时严格为 null、零探测
+      // 仅在本地已派生过匿名身份时返回脱敏预览（关闭开关后仍可重置/删云端数据）；从未派生时严格为 null、零探测 / Return a redacted preview only when an anonymous identity was already derived locally (reset/cloud-delete stays possible after switching off); strictly null with zero probing when it never was
       uidPreview: hasLocalIdentity ? formatUidPreview(this.stored.uid) : null,
     }
   }
@@ -201,6 +209,10 @@ export class TelemetryEngine {
    * 切换遥测授权开关：
    * - enabled=false：立即执行 6 步 Instant Kill Switch（关内存、断在途、停定时器、清内存队列、删 WAL、原子落盘）。
    * - enabled=true：若未被环境变量锁定，惰性派生身份、落盘并开启定时器。
+   *
+   * Toggle telemetry consent:
+   * - enabled=false: run the 6-step instant kill switch immediately (memory off, abort in-flight, stop timers, clear in-memory queue, delete WAL, atomic persist).
+   * - enabled=true: unless env-locked, derive identity lazily, persist the config and start timers.
    */
   async setConsent(enabled: boolean, status?: Exclude<ConsentStatus, 'unset'>): Promise<TelemetryConfigView> {
     try {
@@ -241,7 +253,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 重置本地匿名 UID / sessionSalt / deletionSecret（清空旧待发队列避免跨身份混发）。 */
+  /** 重置本地匿名 UID / sessionSalt / deletionSecret（清空旧待发队列避免跨身份混发）。 / Reset the local anonymous UID / sessionSalt / deletionSecret (clears the old pending queue so nothing is sent across identities). */
   async resetIdentity(): Promise<TelemetryConfigView> {
     try {
       this.transport.abortInFlight()
@@ -255,7 +267,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 请求服务端删除本 UID 关联的全部云端匿名数据（校验 deletion_secret）。 */
+  /** 请求服务端删除本 UID 关联的全部云端匿名数据（校验 deletion_secret）。 / Ask the server to delete all cloud data tied to this UID (validates deletion_secret). */
   async requestCloudDeletion(): Promise<{ ok: boolean; jobId?: string; message?: string }> {
     try {
       if (!this.stored.uid || !this.stored.deletionSecret) {
@@ -272,7 +284,7 @@ export class TelemetryEngine {
       if (!res.ok) {
         return { ok: false, message: res.message ?? '云端删除请求失败' }
       }
-      // 停止自动遥测并清理本地队列，同时轮换本地身份彻底断开旧 UID 关联
+      // 停止自动遥测并清理本地队列，同时轮换本地身份彻底断开旧 UID 关联 / Stop auto telemetry and clear the local queue, and rotate the local identity to sever ties with the old UID
       await this.setConsent(false, 'declined')
       await this.resetIdentity()
       const jobId = typeof res.data?.job_id === 'string' ? res.data.job_id : undefined
@@ -283,7 +295,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 记录一条埋点事件（Fail-Open；未开启时入口首行 O(1) 丢弃）。 */
+  /** 记录一条埋点事件（Fail-Open；未开启时入口首行 O(1) 丢弃）。 / Record one telemetry event (fail-open; dropped O(1) on the first line of the entry point when disabled). */
   track(input: TrackEventInput, agentHint?: AgentLike | null): void {
     if (!this.isEnabled()) return
     try {
@@ -340,6 +352,12 @@ export class TelemetryEngine {
    * - 绝不把 enabled 改为 true，也不改动 consentStatus（服务端亦不写 telemetry_users）；
    * - 当远端返回 502/503/504/429 或网络异常时，安全落盘至 ~/.dsh/webgis-feedback-queue.jsonl 并安排自动补发，
    *   向用户返回诚实明确的暂存提示而非冷冰冰的 HTTP 502。
+   *
+   * Explicit user feedback (its own direct channel, POST /v1/telemetry/feedback):
+   * - even with auto telemetry switched off, a user-initiated submission may send this single feedback item;
+   * - it never sets enabled to true and never touches consentStatus (the server does not write telemetry_users either);
+   * - when the remote returns 502/503/504/429 or the network fails, persist safely to ~/.dsh/webgis-feedback-queue.jsonl and schedule automatic retries,
+   *   returning an honest "stored for later" message instead of a cold HTTP 502.
    */
   async submitFeedback(input: FeedbackInput): Promise<{
     ok: boolean
@@ -353,7 +371,7 @@ export class TelemetryEngine {
       const cleaned = sanitizeFeedbackInput(input)
       if (!cleaned.ok) return { ok: false, httpStatus: 400, message: cleaned.message }
 
-      // 若尚无本地身份，仅惰性派生一次供反馈去重与关联，但不修改 enabled/consentStatus
+      // 若尚无本地身份，仅惰性派生一次供反馈去重与关联，但不修改 enabled/consentStatus / If there is no local identity yet, derive one lazily (once) for feedback de-duplication and correlation, without changing enabled/consentStatus
       if (!this.stored.uid || !this.stored.sessionSalt) {
         const { cfg, changed } = await ensureStoredIdentity(this.stored, this.identityEnvProvider)
         this.stored = cfg
@@ -390,7 +408,7 @@ export class TelemetryEngine {
 
       const res = await this.transport.sendFeedback(payload)
       if (res.ok) {
-        // 远端恢复可用：顺带静默补发此前暂存的离线反馈
+        // 远端恢复可用：顺带静默补发此前暂存的离线反馈 / Remote is back: also flush previously stored offline feedback silently
         void this.flushPendingFeedback()
         return { ok: true, queued: false, feedbackId }
       }
@@ -442,6 +460,8 @@ export class TelemetryEngine {
 
   /**
    * 补发本地待发队列中的离线反馈（重发时刷新 sent_at 以通过服务端 ±5 分钟漂移窗，保留原 feedback_id 与 client_ts）。
+   *
+   * Resend queued offline feedback (refreshes sent_at on retry to pass the server's ±5 minute drift window; keeps the original feedback_id and client_ts).
    */
   async flushPendingFeedback(): Promise<{ sent: number; remaining: number }> {
     if (this.disposed || this.flushingFeedback) return { sent: 0, remaining: 0 }
@@ -472,7 +492,7 @@ export class TelemetryEngine {
           this.scheduleFeedbackRetry(120_000)
           break
         }
-        // 非可重试的 4xx 毒丸项直接丢弃，避免死循环阻塞队列
+        // 非可重试的 4xx 毒丸项直接丢弃，避免死循环阻塞队列 / Non-retryable 4xx poison items are dropped outright so they cannot loop forever and block the queue
       }
 
       await this.feedbackQueue.writePending(remaining).catch(() => {})
@@ -488,6 +508,9 @@ export class TelemetryEngine {
   /**
    * 旁路观测 /webgis/* 本地 HTTP 路由（1 行挂载在 src/index.ts 路由分发循环外层，零改动各 routes-*.ts）。
    * 绝不读取 query string 或 body；仅观测固定白名单路由与 5xx 异常。
+   *
+   * Side-channel observation of local /webgis/* HTTP routes (mounted as one line outside the dispatch loop in src/index.ts; routes-*.ts untouched).
+   * Never reads query string or body; observes only the fixed allowlist of routes and 5xx errors.
    */
   observeRoute(
     pathname: string,
@@ -496,7 +519,7 @@ export class TelemetryEngine {
     res: ServerResponse,
   ): void {
     if (!this.isEnabled()) return
-    // 跳过高频轮询/静态资源/自身遥测路由
+    // 跳过高频轮询/静态资源/自身遥测路由 / Skip high-frequency polling, static assets and telemetry's own routes
     if (
       pathname === '/webgis/state' ||
       pathname === '/webgis/status' ||
@@ -559,7 +582,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 批量刷写队列到远端采集端点。 */
+  /** 批量刷写队列到远端采集端点。 / Flush the queue to the remote collection endpoint in batches. */
   async flush(opts?: { timeoutMs?: number }): Promise<void> {
     if (!this.isEnabled() || this.flushing || this.queue.size === 0) return
     if (!this.stored.uid) return
@@ -567,7 +590,7 @@ export class TelemetryEngine {
     try {
       while (this.isEnabled() && this.queue.size > 0) {
         if (!this.transport.canSendBatch()) {
-          // 熔断开启：限额落盘 WAL 防止进程退出丢数
+          // 熔断开启：限额落盘 WAL 防止进程退出丢数 / Circuit breaker open: persist to the WAL (rate-limited) so events survive process exit
           const pending = this.queue.drainAllMemory()
           await this.queue.persistToWal(pending, this.now()).catch(() => {})
           this.scheduleRetry(Math.max(1000, this.transport.getNextAllowedAt() - this.now()))
@@ -594,7 +617,7 @@ export class TelemetryEngine {
         }
 
         const result = await this.transport.sendBatch(payload, opts?.timeoutMs)
-        // 发送期间用户可能触发了 Kill Switch，若已关闭直接结束且不回队
+        // 发送期间用户可能触发了 Kill Switch，若已关闭直接结束且不回队 / The user may have hit the kill switch while sending; if disabled now, stop without requeuing
         if (!this.isEnabled()) break
 
         if (result.kind === 'accepted') {
@@ -602,16 +625,16 @@ export class TelemetryEngine {
             this.stored = { ...this.stored, deletionTokenSynced: true, updatedAt: this.now() }
             await writeTelemetryConfig(this.stored, this.configFile).catch(() => {})
           }
-          // rejected_items 已由服务端单条拒绝，不再回队，避免死循环重试
+          // rejected_items 已由服务端单条拒绝，不再回队，避免死循环重试 / rejected_items were rejected individually by the server; do not requeue them, to avoid endless retries
           continue
         }
 
         if (result.kind === 'drop') {
-          // 4xx 毒丸批次：直接丢弃，避免阻塞队列
+          // 4xx 毒丸批次：直接丢弃，避免阻塞队列 / 4xx poison batch: drop it outright so the queue keeps moving
           continue
         }
 
-        // 可重试错误：保留原 event_id 与 client_ts 放回队头，并调度指数退避
+        // 可重试错误：保留原 event_id 与 client_ts 放回队头，并调度指数退避 / Retryable error: put the batch back at the front with the original event_id and client_ts, and schedule exponential backoff
         this.queue.requeueFront(batch)
         this.scheduleRetry(result.retryAfterMs ?? 5_000)
         break
@@ -623,7 +646,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 插件卸载/宿主退出兜底：短超时 flush，未发完的事件落盘 WAL。 */
+  /** 插件卸载/宿主退出兜底：短超时 flush，未发完的事件落盘 WAL。 / Fallback for plugin unload / host exit: flush with a short timeout; unsent events go to the WAL. */
   async dispose(): Promise<void> {
     if (this.disposed) return
     const wasEnabled = this.isEnabled()
@@ -644,7 +667,7 @@ export class TelemetryEngine {
     }
   }
 
-  /** 仅供测试与内部诊断使用。 */
+  /** 仅供测试与内部诊断使用。 / For tests and internal diagnostics only. */
   getDebugStats(): { queueSize: number; dropped: number; circuit: string; uid: string | null } {
     return {
       queueSize: this.queue.size,
@@ -713,7 +736,7 @@ export class TelemetryEngine {
       const detail = err instanceof Error ? err.name : 'unknown'
       this.ctx?.logger?.debug?.('[webgis:telemetry] %s (%s)', msg, detail)
     } catch {
-      // Fail-Open: 绝不抛错
+      // Fail-Open: 绝不抛错 / Fail-Open: never throw
     }
   }
 }

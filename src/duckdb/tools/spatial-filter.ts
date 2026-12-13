@@ -1,6 +1,6 @@
 import { acquireLayer, type LayerLease } from '../layer-access.js'
 /**
- * DuckDB 工具注册：webgis_spatial_filter（全表空间筛选）（自 src/duckdb-tools.ts 拆分）。
+ * DuckDB 工具注册：webgis_spatial_filter（全表空间筛选）（自 src/duckdb-tools.ts 拆分）。 / DuckDB tool registration: webgis_spatial_filter (full-table spatial filter) (split out of src/duckdb-tools.ts).
  */
 import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -98,7 +98,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         const isCountOnly = args.output === 'count_only'
         const eq = eqClauseText(args as Record<string, unknown>)
 
-        /** 构造 intersects 结果：返回 count 与物化函数。rid 临时表生命周期内管理。 */
+        /** 构造 intersects 结果：返回 count 与物化函数。rid 临时表生命周期内管理。 / Build the intersects result: returns count and a materialization function. The rid temp table is managed within its lifetime. */
         const buildIntersects = async (): Promise<{ sourceCount: number; resultCount: number; mkTable: () => Promise<string>; dropRid: () => Promise<void> }> => {
           if (!(await engine.ensureSpatial())) {
             throw new Error('intersects_layer 需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载。')
@@ -107,10 +107,10 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
           if (!otherId) throw new Error('intersects_layer 模式需提供 otherLayerId')
           const other = resolve(otherId)
           if (typeof other === 'string') throw new Error(other)
-          // ⚠ 空图层必须先拦：acquireLayer 从 0 要素的 geojson 建表只会得到一列 geom，
-          // 既探不出经纬度列也探不出几何列 → join 恒为 0 行 → 工具会返回一个**自信的**
-          // `count:0 / scope:full_table`，模型据此向用户断言「两个图层没有任何相交要素」。
-          // 那是"看着正常的错答案"，本项目最贵的一类 bug。
+          // ⚠ 空图层必须先拦：acquireLayer 从 0 要素的 geojson 建表只会得到一列 geom， / ⚠ Empty layers must be rejected first: acquireLayer creating a table from a 0-feature geojson yields only a single geom column,
+          // 既探不出经纬度列也探不出几何列 → join 恒为 0 行 → 工具会返回一个**自信的** / so neither lng/lat nor geometry columns can be detected -> join always returns 0 rows -> the tool returns a **confident**
+          // `count:0 / scope:full_table`，模型据此向用户断言「两个图层没有任何相交要素」。 / `count:0 / scope:full_table`, and the model then tells the user that "the two layers have no intersecting features".
+          // 那是"看着正常的错答案"，本项目最贵的一类 bug。 / That is a "plausible-looking wrong answer", the most expensive class of bug in this project.
           if (other.featureCount === 0) throw new Error(`对方图层 ${other.id} 没有要素可相交`)
           if (!other.duckTable && other.featureCount > SPATIAL_TEMP_MAX) throw new Error(`对方图层 ${other.id} 要素 ${other.featureCount} > ${SPATIAL_TEMP_MAX}，过大无法临时灌表`)
           const otherLease = await acquireLayer(engine, other)
@@ -118,11 +118,11 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
           const otherShape = duckGeomSourceOf(otherLease.layer)
           const releaseOther = otherLease.release
           try {
-            // 同上：几何源两边都取不到时不能继续（会拼出无意义的 ST_* 表达式）。
+            // 同上：几何源两边都取不到时不能继续（会拼出无意义的 ST_* 表达式）。 / Same as above: if neither side yields a geometry source, do not continue (it would produce meaningless ST_* expressions).
             if (!otherShape.coords && !otherShape.geom) {
               throw new Error(`对方图层 ${other.id} 没有可识别的几何列或经纬度列，无法相交`)
             }
-            // 两侧子查询：rid + 几何表达式 + 数值化 bbox（避免触发 DuckDB SPATIAL_JOIN 崩溃/不稳）。
+            // 两侧子查询：rid + 几何表达式 + 数值化 bbox（避免触发 DuckDB SPATIAL_JOIN 崩溃/不稳）。 / Two-sided subqueries: rid + geometry expression + numeric bbox (avoids triggering DuckDB SPATIAL_JOIN crashes/instability).
             const bboxSide = (tbl: string, src: DuckGeomSource, whereText: string): string => {
               const g = rowGeomExprOf(src)
               let xs: string; let xe: string; let ys: string; let ye: string
@@ -235,7 +235,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
           }
         }
 
-        // 物化结果表（链式筛选用）
+        // 物化结果表（链式筛选用） / Materialized result table (for chained filtering)
         const resTable = meta.kind === 'intersects' ? await meta.mkTable() : await (async () => {
           const t = engine.nextTableName()
           resultTable = t
@@ -272,7 +272,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         const scope = fullyDisplayed ? 'filtered' : 'sample_display'
         const clustered = !!(shape.coords && !small && resultCount <= DECK_FROM)
         const push = await pushResult(`空间筛选 - ${layer.name}`, fc, {
-          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值
+          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值 / Pass true explicitly only when the row-count threshold is hit (supercluster); otherwise omit it -> the result layer decides its "cluster display" default from coincident-point detection
           ...(clustered ? { cluster: true } : {}),
           duckTable: resTable,
           ...(shape.coords ? { duckCoords: shape.coords } : {}),
@@ -299,7 +299,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
     },
   }))
 
-/** intersects_layer：对方图层为纯 GeoJSON（无 duckTable）时允许的最大要素数。 */
+/** intersects_layer：对方图层为纯 GeoJSON（无 duckTable）时允许的最大要素数。 / intersects_layer: max feature count allowed when the other layer is pure GeoJSON (no duckTable). */
 const SPATIAL_TEMP_MAX = 20000
 
 }

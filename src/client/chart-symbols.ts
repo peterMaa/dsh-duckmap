@@ -1,20 +1,25 @@
 /**
  * 叠加图表符号（饼形 / 条形）纯逻辑 + Canvas2D HiDPI MapLibre 渲染器。
+ * Pure logic + Canvas2D HiDPI MapLibre renderer for overlay chart symbols (pie / bar).
  *
  * 采用 MapLibre 原生 `symbol` 图层 + 动态 `map.addImage(..., { pixelRatio: 2 })`：
+ * Uses native MapLibre `symbol` layers + dynamic `map.addImage(..., { pixelRatio: 2 })`:
  * - 自动被 `map.getCanvas().toDataURL()` 捕获 → 「导出 PNG」与「发给 Agent」零额外改造即可带出清晰图表；
+ *   Automatically captured by `map.getCanvas().toDataURL()` -> crisp charts in PNG export & Send-to-Agent;
  * - 60fps WebGL 缩放平移 + 自动跟随图层 z-order 与显隐开关；
+ *   60fps WebGL pan/zoom + follows layer z-order and visibility toggles automatically;
  * - 纯逻辑函数（锚点计算、尺寸缩放、数值/百分比格式化）无 DOM 依赖，可直接 Node 单测。
+ *   Pure functions (anchor computation, size scaling, number/percent formatting) have zero DOM dependencies for Node unit tests.
  */
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson'
 import type { ChartLabelMode, ChartSymbolSpec } from './gis-types.js'
 import { RID, SRC_CHART } from './map-render-spec.js'
 
-/** 单层最多绘制的图表符号数量（超出时按总和降序取前 N 个，防止撑爆 WebGL 纹理图集）。 */
+/** 单层最多绘制的图表符号数量（超出时按总和降序取前 N 个，防止撑爆 WebGL 纹理图集）。 / Max chart symbols rendered per layer (top N by sum descending to avoid overflowing the WebGL sprite atlas). */
 export const MAX_CHART_FEATURES = 400
 
-/** 射线法判断点是否在闭合环内。 */
+/** 射线法判断点是否在闭合环内。 / Ray-casting point-in-ring test. */
 function pointInRing(x: number, y: number, ring: readonly Position[]): boolean {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -26,7 +31,7 @@ function pointInRing(x: number, y: number, ring: readonly Position[]): boolean {
   return inside
 }
 
-/** 计算单个闭合环的面积与质心；若质心落在凹多边形外，沿水平中线取最长内弦中点。 */
+/** 计算单个闭合环的面积与质心；若质心落在凹多边形外，沿水平中线取最长内弦中点。 / Compute area and centroid of a closed ring; if centroid falls outside a concave polygon, use midpoint of longest horizontal interior chord. */
 function ringAnchor(ring: readonly Position[]): { point: [number, number]; area: number } | null {
   if (!ring || ring.length < 3) return null
   let area2 = 0
@@ -50,7 +55,7 @@ function ringAnchor(ring: readonly Position[]): { point: [number, number]; area:
   let py = absArea > 1e-12 ? cy / (3 * area2) : (minY + maxY) * 0.5
   if (!Number.isFinite(px) || !Number.isFinite(py)) return null
   if (!pointInRing(px, py, ring)) {
-    // 凹面兜底：在水平中线 y=midY 处求所有交点，取最长内部线段中点
+    // 凹面兜底：在水平中线 y=midY 处求所有交点，取最长内部线段中点 / Concave fallback: intersect horizontal midline y=midY and pick midpoint of longest interior span
     const midY = (minY + maxY) * 0.5
     const xs: number[] = []
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -74,7 +79,7 @@ function ringAnchor(ring: readonly Position[]): { point: [number, number]; area:
   return { point: [px, py], area: absArea }
 }
 
-/** 计算任意 GeoJSON 几何体的图表锚点（点→原位，线→最长折线中点，面→最大外环内部质心）。 */
+/** 计算任意 GeoJSON 几何体的图表锚点（点→原位，线→最长折线中点，面→最大外环内部质心）。 / Compute chart anchor for any GeoJSON geometry (Point -> self, Line -> midpoint of longest polyline, Polygon -> interior centroid of largest outer ring). */
 export function featureAnchor(geom: Geometry | null | undefined): [number, number] | null {
   if (!geom) return null
   switch (geom.type) {
@@ -122,7 +127,7 @@ export function featureAnchor(geom: Geometry | null | undefined): [number, numbe
   }
 }
 
-/** 紧凑数值格式化（对齐图 1 柱顶数字：16 / 60 / 2.56 / 1.2k）。 */
+/** 紧凑数值格式化（对齐图 1 柱顶数字：16 / 60 / 2.56 / 1.2k）。 / Compact number formatter for bar/pie labels (e.g. 16 / 60 / 2.56 / 1.2k). */
 export function formatChartNumber(v: number): string {
   if (!Number.isFinite(v)) return ''
   const abs = Math.abs(v)
@@ -132,7 +137,7 @@ export function formatChartNumber(v: number): string {
   return Number(v.toFixed(abs >= 100 ? 0 : 1)).toString()
 }
 
-/** 根据标注模式生成单项标签文本（无 / Value / 百分比 / Value 和百分比）。 */
+/** 根据标注模式生成单项标签文本（无 / Value / 百分比 / Value 和百分比）。 / Format item label text by label mode (none / value / percent / value + percent). */
 export function formatChartLabel(value: number, total: number, mode: ChartLabelMode): string {
   if (mode === 'none') return ''
   const valStr = formatChartNumber(value)
@@ -160,6 +165,8 @@ function toNum(v: unknown): number {
 /**
  * 计算图层各要素的图表数据、锚点与最终绘制尺寸（支持「按总和缩放」与「固定」）。
  * 纯函数，可直接 Node 单测。
+ * Compute chart values, anchors, and final symbol sizes (sum-scaled or fixed) for layer features.
+ * Pure function, directly testable in Node.
  */
 export function computeChartItems(
   fc: FeatureCollection,
@@ -244,7 +251,7 @@ function drawHaloText(
   ctx.restore()
 }
 
-/** 用 Canvas2D 以 2× HiDPI 绘制单个条形图或饼图，返回 MapLibre addImage 可直接使用的 ImageData。 */
+/** 用 Canvas2D 以 2× HiDPI 绘制单个条形图或饼图，返回 MapLibre addImage 可直接使用的 ImageData。 / Render a single bar or pie chart at 2x HiDPI via Canvas2D, returning ImageData ready for MapLibre addImage. */
 function renderChartImageData(
   spec: ChartSymbolSpec,
   values: readonly number[],
@@ -322,7 +329,7 @@ function renderChartImageData(
     return { width: img.width, height: img.height, data: img.data }
   }
 
-  // ---- 饼形图（Pie）----
+  // ---- 饼形图（Pie）---- / ---- Pie chart ----
   const r = Math.max(6, size * 0.5)
   const margin = hasLabels ? (spec.labelMode === 'value_percent' ? 30 : 20) : 4
   const cssW = Math.ceil((r + margin) * 2)
@@ -388,7 +395,7 @@ function renderChartImageData(
   return { width: img.width, height: img.height, data: img.data }
 }
 
-/** 记录每个 map 实例下各图层已注册的图表精灵 image id，清理/更新时释放纹理不泄漏。 */
+/** 记录每个 map 实例下各图层已注册的图表精灵 image id，清理/更新时释放纹理不泄漏。 / Track registered chart sprite image IDs per map and layer to release textures cleanly on clear/update. */
 const registeredChartImages = new WeakMap<MapLibreMap, Map<string, string[]>>()
 let chartGenSeq = 0
 
@@ -404,7 +411,7 @@ function removeRegisteredImages(map: MapLibreMap, layerId: string): void {
   byLayer!.delete(layerId)
 }
 
-/** 移除某图层的叠加图表源、图层及已注册精灵贴图。 */
+/** 移除某图层的叠加图表源、图层及已注册精灵贴图。 / Remove overlay chart source, layer, and registered sprite images for a layer. */
 export function clearChartOverlay(map: MapLibreMap | null, layerId: string): void {
   if (!map) return
   const lid = RID(layerId, 'chart')
@@ -416,7 +423,7 @@ export function clearChartOverlay(map: MapLibreMap | null, layerId: string): voi
   removeRegisteredImages(map, layerId)
 }
 
-/** 同步绘制或更新某图层的叠加图表符号（饼形 / 条形）。 */
+/** 同步绘制或更新某图层的叠加图表符号（饼形 / 条形）。 / Synchronously draw or update overlay chart symbols (pie / bar) for a layer. */
 export function syncChartOverlay(
   map: MapLibreMap | null,
   layerId: string,
@@ -449,7 +456,7 @@ export function syncChartOverlay(
         properties: { __chart_img: imgId },
       })
     } catch {
-      // 忽略单条贴图失败
+      // 忽略单条贴图失败 / Ignore individual sprite registration failure
     }
   }
 

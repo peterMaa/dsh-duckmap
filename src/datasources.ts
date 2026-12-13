@@ -4,6 +4,12 @@
  * 首批支持：
  * - `postgresql`：PostgreSQL / PostGIS（复用 `pg` 驱动）
  * - `duckdb`：本地 DuckDB 数据库文件（.duckdb / .db，只读模式，复用 `@duckdb/node-api`）
+ *
+ * Multi-database source model and validation (pure logic, no Node built-ins, shared by host and client).
+ *
+ * Initially supported:
+ * - `postgresql`: PostgreSQL / PostGIS (reuses the `pg` driver)
+ * - `duckdb`: local DuckDB database files (.duckdb / .db, read-only, reuses `@duckdb/node-api`)
  */
 import type { PostgisClusterConfig } from './postgis.js'
 
@@ -15,16 +21,16 @@ export interface DbDataSource {
   id: string
   name: string
   type: DbSourceType
-  // PostgreSQL 字段
+  // PostgreSQL 字段 / PostgreSQL fields
   host?: string
   port?: number
   database?: string
   user?: string
-  /** 凭据库中的密码引用键名（绝不落盘明文密码）。 */
+  /** 凭据库中的密码引用键名（绝不落盘明文密码）。 / Key name of the password reference in the credential store (plaintext passwords are never persisted). */
   passwordRef?: string
-  // DuckDB 文件字段
+  // DuckDB 文件字段 / DuckDB file fields
   filePath?: string
-  /** 行数加载阈值（直接加载 / 询问 / 自动聚合 / 拒绝）。 */
+  /** 行数加载阈值（直接加载 / 询问 / 自动聚合 / 拒绝）。 / Row-count thresholds for loading (load directly / ask / auto-aggregate / reject). */
   cluster?: PostgisClusterConfig
   updatedAt?: number
 }
@@ -61,7 +67,7 @@ export interface DbTableSummary {
   columns: Array<{ name: string; type: string }>
 }
 
-/** 选择表的默认几何列：优先有空间索引的列，否则取第 1 个几何列。 */
+/** 选择表的默认几何列：优先有空间索引的列，否则取第 1 个几何列。 / Pick the default geometry column for a table: prefer a spatially indexed column, otherwise use the first geometry column. */
 export function pickDefaultGeometryColumn(
   geometryColumns: DbTableSummary['geometryColumns'],
 ): DbTableSummary['geometryColumns'][number] | null {

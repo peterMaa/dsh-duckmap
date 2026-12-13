@@ -4,6 +4,10 @@
  * 与 geo-tools 的 turf 工具共用同一条「产出 FeatureCollection → 注册图层(source) → 客户端
  * syncLayers 渲染」管道（source: 'postgis'），图层 id 前缀 `db_<n>`。查询结果可直接被
  * webgis_buffer 等 turf 工具继续处理（链式），也可被 webgis_remove_layer 移除。
+ *
+ * PostgreSQL/PostGIS tool layer: schema introspection + read-only queries, with results going through the layer registry onto the map.
+ *
+ * It shares the same "produce FeatureCollection -> register layer (source) -> client syncLayers renders" pipeline as the turf tools in geo-tools (source: 'postgis'); layer ids use the `db_<n>` prefix. Query results can be processed further by turf tools such as webgis_buffer (chaining) and removed via webgis_remove_layer.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -18,7 +22,7 @@ import type { ClusterParam } from './postgis.js'
 import { createPool, effectiveCluster, normalizeColor, resolveClusterMode, runQuery } from './postgis.js'
 import { DECK_FROM } from './render-policy.js'
 
-/** 工具层所需的图层注册表状态（index.ts 传入的 state 结构上满足此接口）。 */
+/** 工具层所需的图层注册表状态（index.ts 传入的 state 结构上满足此接口）。 / Layer-registry state required by the tool layer (the state passed from index.ts structurally satisfies this interface). */
 export interface DbToolsState {
   layers: GisLayer[]
 }
@@ -27,14 +31,14 @@ function text(content: string): ContentBlock[] {
   return [{ type: 'text', text: content }]
 }
 
-/** schema 文本返回给模型的最大长度（过长截断提示）。 */
+/** schema 文本返回给模型的最大长度（过长截断提示）。 / Maximum schema-text length returned to the model (longer text is truncated with a notice). */
 const MAX_SCHEMA_TEXT = 16000
-/** 查询结果返回给模型的数据行预览条数。 */
+/** 查询结果返回给模型的数据行预览条数。 / Number of data rows previewed to the model in query results. */
 const MAX_PREVIEW_ROWS = 15
-/** 预览单元格最大长度。 */
+/** 预览单元格最大长度。 / Maximum preview cell length. */
 const MAX_CELL = 300
 
-/** 结果图层 id 递增计数器（进程内）。 */
+/** 结果图层 id 递增计数器（进程内）。 / Incrementing counter for result layer ids (per process). */
 let dbResultSeq = 0
 
 export function registerDbTools(
@@ -43,11 +47,11 @@ export function registerDbTools(
   db: DbManager,
   datasources?: DataSourcesManager,
 ): void {
-  /** 按本次执行的会话 id 解析其图层注册表操作闭包（查询结果只写回该会话自己的 state）。 */
+  /** 按本次执行的会话 id 解析其图层注册表操作闭包（查询结果只写回该会话自己的 state）。 / Resolves the layer-registry operation closure for this execution's session id (query results are written back only to that session's own state). */
   const sess = (exec: { agent?: { id?: string } }) => {
     const st = stateFor(exec.agent?.id)
     const layers = (): GisLayer[] => st.layers
-    /** 查询结果注册为新图层并返回工具输出（同 geo-tools pushResult 形状）。 */
+    /** 查询结果注册为新图层并返回工具输出（同 geo-tools pushResult 形状）。 / Registers a query result as a new layer and returns the tool output (same shape as geo-tools' pushResult). */
     const pushResult = (
       label: string,
       fc: FeatureCollection,
@@ -62,7 +66,7 @@ export function registerDbTools(
         geojson: fc,
         source: 'postgis',
         color: color ?? RESULT_COLORS[dbResultSeq % RESULT_COLORS.length] ?? '#f97316',
-        // 行数阈值命中才显式传 true（supercluster）；否则不传 → 按重合点检测决定「聚合显示」默认值
+        // 行数阈值命中才显式传 true（supercluster）；否则不传 → 按重合点检测决定「聚合显示」默认值 / Pass true explicitly (supercluster) only when the row-count threshold is met; otherwise omit it so the default "aggregated display" is derived from coincident-point detection.
         ...(cluster ? { cluster } : {}),
         totalCount: rowCount,
       })
@@ -79,7 +83,7 @@ export function registerDbTools(
     return { pushResult }
   }
 
-  // ---- 库结构 ----
+  // ---- 库结构 ---- / ---- Schema ----
   ctx.tools.register(defineTool({
     name: 'webgis_db_schema',
     description:
@@ -197,8 +201,8 @@ export function registerDbTools(
     },
   }))
 
-  // ---- 只读查询 → 图层 ----
-  // 描述里内插阈值（注册时快照；行为上 execute 内实时读当前配置）
+  // ---- 只读查询 → 图层 ---- / ---- Read-only query -> layer ----
+  // 描述里内插阈值（注册时快照；行为上 execute 内实时读当前配置） / Thresholds are interpolated into the description (snapshot at registration time; execute reads the current config live).
   const thrDesc = effectiveCluster(db.getConfig().cluster)
   ctx.tools.register(defineTool({
     name: 'webgis_db_query',
@@ -276,7 +280,7 @@ export function registerDbTools(
       }
       try {
         const result = await runQuery(customPool ?? db.getPool(), sql, { maxLoad: thr.maxLoad })
-        // 超过上限：不加载，返回建议（模型转述给用户）
+        // 超过上限：不加载，返回建议（模型转述给用户） / Over the limit: do not load, return a suggestion (relayed by the model to the user).
         if (result.status === 'too_many') {
           return {
             ok: true,
@@ -298,7 +302,7 @@ export function registerDbTools(
           }
           return out
         })
-        // 无几何列 → 返回行预览，不建图层
+        // 无几何列 → 返回行预览，不建图层 / No geometry column -> return a row preview instead of creating a layer.
         if (!result.geometry || !result.features || result.features.features.length === 0) {
           const why = result.geometry ? '查询有几何列但无有效几何要素' : '结果无几何列'
           return {
@@ -311,7 +315,7 @@ export function registerDbTools(
             message: `${why}，未建图层。返回前 ${preview.length} 行预览${result.note ? `；${result.note}` : ''}。`,
           }
         }
-        // cluster 决策（仅点要素可聚合）
+        // cluster 决策（仅点要素可聚合） / Clustering decision (only point features can be clustered).
         const isPoint = result.features.features.every((f) => f?.geometry?.type === 'Point')
         const decision = resolveClusterMode({
           count: result.count,
@@ -337,7 +341,7 @@ export function registerDbTools(
           .slice(0, 2)
           .map((f) => f.name)
           .join('+')
-        const clustered = decision.mode === 'cluster' && result.count <= DECK_FROM // >10 万走 deck 原始点
+        const clustered = decision.mode === 'cluster' && result.count <= DECK_FROM // >10 万走 deck 原始点 / >100k features use deck raw points.
         const color = normalizeColor(args.color)
         const push = pushResult(label || 'query', result.features, result.rowCount, clustered, color)
         return {

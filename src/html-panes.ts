@@ -1,5 +1,6 @@
 /**
  * 地图 iframe panes 分屏视图：宿主机安全只读静态文件服务 + 会话状态管理 + AI 工具。
+ * Map iframe split-pane view: secure host read-only static file server, session state management, and AI tools.
  *
  * 安全设计：
  * - 注册接口（POST /webgis/html-pane/open 与 AI 工具）受信任围栏或宿主上下文保护，签发 128-bit 随机 token；
@@ -7,6 +8,12 @@
  *   不透明源（Origin: null），严格用 realpath 限制在已注册 HTML 文件所在父目录内（防 .. 与符号链接逃逸）；
  * - 客户端 <iframe sandbox="allow-scripts allow-forms allow-downloads allow-popups"> 不授 allow-same-origin，
  *   因此页面内脚本既能加载同目录 ./data.json / ./app.js 与外部 CDN，又完全无法调用 /webgis/* 或 DSH API。
+ * Security design:
+ * - Registration endpoints (POST /webgis/html-pane/open & AI tool) are protected by trust boundary or host context and issue 128-bit random tokens;
+ * - Static read routes (GET/HEAD /webgis/html-pane/<token>/...) enforce loopback Host, allow sandboxed iframe opaque Origin (Origin: null),
+ *   and strictly confine resolved realpath within the registered HTML file's parent directory (preventing `..` and symlink escape);
+ * - Client `<iframe sandbox="allow-scripts allow-forms allow-downloads allow-popups">` omits `allow-same-origin`,
+ *   allowing scripts to load sibling `./data.json` / `./app.js` and external CDNs while blocking access to `/webgis/*` or DSH APIs.
  */
 import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
@@ -39,7 +46,7 @@ interface RegisteredHtmlToken {
   entryFile: string
 }
 
-/** 进程级只读 HTML 静态目录令牌表（按会话销毁自动回收）。 */
+/** 进程级只读 HTML 静态目录令牌表（按会话销毁自动回收）。 / Process-wide read-only HTML static directory token registry (auto-revoked on session disposal). */
 const htmlTokens = new Map<string, RegisteredHtmlToken>()
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -77,20 +84,20 @@ function mimeForFile(filePath: string): string {
   return MIME_BY_EXT[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
 }
 
-/** 释放指定会话关联的全部 HTML 静态令牌。 */
+/** 释放指定会话关联的全部 HTML 静态令牌。 / Revoke all HTML static tokens associated with a session. */
 export function revokeHtmlPaneTokensForSession(sessionId: string): void {
   for (const [token, rec] of htmlTokens.entries()) {
     if (rec.sessionKey === sessionId) htmlTokens.delete(token)
   }
 }
 
-/** 释放单个 pane URL 对应的令牌。 */
+/** 释放单个 pane URL 对应的令牌。 / Revoke the token extracted from a single pane URL. */
 function revokeTokenByUrl(url: string): void {
   const m = /^\/webgis\/html-pane\/([a-f0-9]{16,64})\//.exec(url)
   if (m?.[1]) htmlTokens.delete(m[1])
 }
 
-/** 解析会话内的本地 HTML 文件路径（优先会话工作区，兜底绝对路径与 process.cwd）。 */
+/** 解析会话内的本地 HTML 文件路径（优先会话工作区，兜底绝对路径与 process.cwd）。 / Resolve local HTML/media file path within a session (prefers session workspace, falling back to absolute path and process.cwd). */
 export async function resolveHtmlFilePath(
   ctx: Context,
   rawPath: string,
@@ -120,7 +127,7 @@ export async function resolveHtmlFilePath(
   throw new Error(`找不到本地 HTML 文件：${cleaned}`)
 }
 
-/** 注册或聚焦一个 HTML 窗格到指定会话状态，返回窗格条目与是否新增。 */
+/** 注册或聚焦一个 HTML 窗格到指定会话状态，返回窗格条目与是否新增。 / Register or focus an HTML pane in session state, returning the pane entry and whether it already existed. */
 export async function openHtmlPaneInState(
   state: WebgisState,
   sessionId: string | undefined,
@@ -161,7 +168,7 @@ export async function openHtmlPaneInState(
   return { pane, existed: false }
 }
 
-/** 从会话状态中关闭一个或全部 HTML 窗格。 */
+/** 从会话状态中关闭一个或全部 HTML 窗格。 / Close one or all HTML panes in session state. */
 export function closeHtmlPanesInState(state: WebgisState, id?: string): number {
   if (!id) {
     const count = state.htmlPanes.length
@@ -182,7 +189,7 @@ export function closeHtmlPanesInState(state: WebgisState, id?: string): number {
   return 1
 }
 
-/** HTTP POST /webgis/html-pane/open：客户端拖入/选择工作区 HTML 文件后注册为分屏窗格。 */
+/** HTTP POST /webgis/html-pane/open：客户端拖入/选择工作区 HTML 文件后注册为分屏窗格。 / HTTP POST /webgis/html-pane/open: register a workspace HTML/media file dragged or selected by client as a split-pane view. */
 export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sessionId, state, api) => {
   return void (async () => {
     try {
@@ -210,7 +217,7 @@ export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sess
   })()
 }
 
-/** HTTP POST /webgis/html-pane/close：关闭单个或全部服务端注册的 HTML 窗格。 */
+/** HTTP POST /webgis/html-pane/close：关闭单个或全部服务端注册的 HTML 窗格。 / HTTP POST /webgis/html-pane/close: close one or all server-registered HTML panes. */
 export const handleHtmlPaneClose: RouteHandler = (req, res, _url, _pathname, _sessionId, state) => {
   return void (async () => {
     try {
@@ -231,7 +238,7 @@ export const handleHtmlPaneClose: RouteHandler = (req, res, _url, _pathname, _se
   })()
 }
 
-/** 校验并读取令牌目录内的静态文件（带符号链接逃逸防护）。 */
+/** 校验并读取令牌目录内的静态文件（带符号链接逃逸防护）。 / Validate and resolve a static file inside a token's root directory (with symlink escape protection). */
 export async function resolveTokenStaticFile(
   rootDir: string,
   rawRelPath: string,
@@ -263,6 +270,7 @@ export async function resolveTokenStaticFile(
 /**
  * HTTP GET/HEAD/OPTIONS /webgis/html-pane/<token>/<relPath...>
  * 为沙箱 iframe 提供受限只读静态资源服务（支持相对路径 JS/CSS/GeoJSON）。
+ * Serve restricted read-only static assets for sandboxed iframes (supports relative JS/CSS/GeoJSON).
  */
 export const handleHtmlPaneAsset: RouteHandler = async (req, res, _url, pathname) => {
   const method = (req.method ?? 'GET').toUpperCase()
@@ -326,7 +334,7 @@ export const handleHtmlPaneAsset: RouteHandler = async (req, res, _url, pathname
   }
 }
 
-/** 注册 AI 工具：允许 Agent 生成可视化 HTML 后一键在地图右侧/底部分屏打开或关闭。 */
+/** 注册 AI 工具：允许 Agent 生成可视化 HTML 后一键在地图右侧/底部分屏打开或关闭。 / Register AI tools allowing the Agent to open or close generated visualization HTML pages in right/bottom map split panes. */
 export function registerHtmlPaneTools(
   ctx: Context,
   deps: {

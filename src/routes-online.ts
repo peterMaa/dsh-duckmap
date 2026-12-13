@@ -1,10 +1,15 @@
 /**
  * 图层模块「添加 ▸ 在线服务」路由：POST /webgis/online/add
+ * Layer module "Add > Online Service" route: POST /webgis/online/add
  *
  * 支持 3 类在线数据源（3D Tiles 仍走 /webgis/tile3d/add）：
  * 1. `raster`（WMS / WMTS / XYZ）：作为当前会话内的栅格图层（mode='raster'）加入地图，支持排序/显隐/透明度；
  * 2. `url`：拉取公开 HTTP(S) 的 GeoJSON / Trips JSON / CSV 地址，解析为矢量图层（若识别出 tileset.json 自动转 Tile3DLayer）；
  * 3. `s3`：公开 S3 桶或预签名 URL（`https://...` 或 `s3://...`），支持 GeoJSON / CSV / GeoParquet（GeoParquet 与 s3:// 经 DuckDB httpfs 读取）。
+ * Supports 3 types of online data sources (3D Tiles still use /webgis/tile3d/add):
+ * 1. `raster` (WMS / WMTS / XYZ): added as a session-scoped raster layer (mode='raster') supporting ordering, visibility, and opacity;
+ * 2. `url`: fetches public HTTP(S) GeoJSON / Trips JSON / CSV URLs into vector layers (auto-converts to Tile3DLayer if tileset.json is detected);
+ * 3. `s3`: public S3 buckets or presigned URLs (`https://...` or `s3://...`), supporting GeoJSON / CSV / GeoParquet (GeoParquet and s3:// read via DuckDB httpfs).
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import { DuckDBInstance } from '@duckdb/node-api'
@@ -143,7 +148,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
 
       if (!url) return void jsonError(res, 400, '请输入服务或数据 URL')
 
-      // 1) 会话级在线栅格服务图层（WMS / WMTS / XYZ）
+      // 1) 会话级在线栅格服务图层（WMS / WMTS / XYZ） / 1) Session-scoped online raster service layer (WMS / WMTS / XYZ)
       if (mode === 'raster') {
         if (!/^https?:\/\/\S+/i.test(url)) {
           return void jsonError(res, 400, '栅格服务 URL 必须以 http:// 或 https:// 开头')
@@ -188,7 +193,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
         })
       }
 
-      // 2) S3 公开桶 / 预签名对象
+      // 2) S3 公开桶 / 预签名对象 / 2) Public S3 bucket or presigned object URL
       if (mode === 's3') {
         if (!/^(s3|https?):\/\/\S+/i.test(url)) {
           return void jsonError(res, 400, 'S3 地址必须以 s3:// 或 https:// 开头')
@@ -238,7 +243,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
         })
       }
 
-      // 3) 公开 HTTP(S) URL（GeoJSON / Trips JSON / CSV / tileset.json）
+      // 3) 公开 HTTP(S) URL（GeoJSON / Trips JSON / CSV / tileset.json） / 3) Public HTTP(S) URL (GeoJSON / Trips JSON / CSV / tileset.json)
       if (!/^https?:\/\/\S+/i.test(url)) {
         return void jsonError(res, 400, '请输入以 http:// 或 https:// 开头的有效 URL')
       }
@@ -298,7 +303,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
         })
       }
 
-      // 兜底按 CSV 解析
+      // 兜底按 CSV 解析 / Fallback: parse as CSV
       const fc = normalizeFC(loadCsvText(bodyText))
       const id = `online_${++onlineLayerSeq}`
       const layer = makeResultLayer({

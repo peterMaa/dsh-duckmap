@@ -13,12 +13,25 @@
  * - 算术：+, -, *, /（及一元 +/-）
  * - 逻辑与分组：AND, OR, NOT, (...)
  * - 安全标量函数白名单：LOWER, UPPER, LENGTH, ABS, ROUND, TRIM, COALESCE
+ *
+ * SQL WHERE expression parser, in-memory evaluator, and safe DuckDB SQL compiler (zero external dependencies, zero eval).
+ * Shared by the "select by attribute" feature:
+ * - Plain GeoJSON layers: parseWhereExpr -> evaluateWhereExpr (follows SQL three-valued logic);
+ * - Unmaterialized large DuckDB layers: parseWhereExpr -> compileWhereToDuckSql (allowlisted-column validation + safe escaping).
+ * Syntax covers the full RustGIS "select by attribute" capabilities:
+ * - Identifiers (ASCII / Chinese column names / double-quoted "field name")
+ * - Literals (integer/decimal/scientific/negative, single-quoted strings with '' escaping, TRUE/FALSE/NULL)
+ * - Comparisons: =, <>, !=, >, <, >=, <=
+ * - Pattern/set/null/range: LIKE, NOT LIKE, ILIKE, NOT ILIKE, IN (...), NOT IN (...), IS NULL, IS NOT NULL, BETWEEN ... AND ...
+ * - Arithmetic: +, -, *, / (and unary +/-)
+ * - Logic and grouping: AND, OR, NOT, (...)
+ * - Safe scalar function allowlist: LOWER, UPPER, LENGTH, ABS, ROUND, TRIM, COALESCE
  */
 
 const MAX_EXPR_LENGTH = 4096
 const MAX_AST_DEPTH = 64
 
-/** 允许的标量函数白名单及其参数个数范围。 */
+/** 允许的标量函数白名单及其参数个数范围。 / Allowlisted scalar functions and their argument-count ranges. */
 const ALLOWED_FUNCTIONS: Readonly<Record<string, { min: number; max: number }>> = {
   LOWER: { min: 1, max: 1 },
   UPPER: { min: 1, max: 1 },
@@ -31,7 +44,7 @@ const ALLOWED_FUNCTIONS: Readonly<Record<string, { min: number; max: number }>> 
 
 export const ALLOWED_WHERE_FUNCTIONS = Object.keys(ALLOWED_FUNCTIONS)
 
-/** 禁止作为未加引号标识符出现的 SQL 语句/子查询保留字（防注入与误写）。 */
+/** 禁止作为未加引号标识符出现的 SQL 语句/子查询保留字（防注入与误写）。 / SQL statement/subquery reserved words forbidden as unquoted identifiers (prevents injection and accidental misuse). */
 const FORBIDDEN_SQL_KEYWORDS = new Set([
   'SELECT', 'FROM', 'WHERE', 'UNION', 'INTERSECT', 'EXCEPT',
   'INSERT', 'UPDATE', 'DELETE', 'DROP', 'CREATE', 'ALTER',
@@ -40,7 +53,7 @@ const FORBIDDEN_SQL_KEYWORDS = new Set([
   'SET', 'GRANT', 'REVOKE', 'HAVING', 'GROUP', 'ORDER', 'LIMIT', 'OFFSET',
 ])
 
-// ---- AST 定义 ----
+// ---- AST 定义 ---- / ---- AST definitions ----
 
 export type WhereComparisonOp = '=' | '<>' | '>' | '<' | '>=' | '<='
 export type WhereArithmeticOp = '+' | '-' | '*' | '/'
@@ -58,7 +71,7 @@ export type WhereAstNode =
   | { type: 'between'; operand: WhereAstNode; low: WhereAstNode; high: WhereAstNode; negated: boolean }
   | { type: 'call'; name: string; args: WhereAstNode[] }
 
-/** WHERE 解析/编译错误（包含友好中文提示与可选位置）。 */
+/** WHERE 解析/编译错误（包含友好中文提示与可选位置）。 / WHERE parse/compile error (carries a friendly Chinese message and an optional position). */
 export class WhereExprError extends Error {
   readonly pos?: number
   constructor(message: string, pos?: number) {
@@ -68,7 +81,7 @@ export class WhereExprError extends Error {
   }
 }
 
-// ---- 词法分析器 ----
+// ---- 词法分析器 ---- / ---- Lexer ----
 
 type TokenKind =
   | 'ident'
@@ -89,7 +102,7 @@ interface Token {
 
 function isIdentStart(ch: string): boolean {
   const code = ch.charCodeAt(0)
-  // ASCII 字母 / 下划线 / 非 ASCII（支持中文及 Unicode 列名）
+  // ASCII 字母 / 下划线 / 非 ASCII（支持中文及 Unicode 列名） / ASCII letter / underscore / non-ASCII (supports Chinese and Unicode column names)
   return (code >= 65 && code <= 90)
     || (code >= 97 && code <= 122)
     || code === 95
@@ -123,7 +136,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 显式拒绝分号与 SQL 注释
+    // 显式拒绝分号与 SQL 注释 / Explicitly reject semicolons and SQL comments
     if (ch === ';') {
       throw new WhereExprError('不支持多条语句（禁止使用分号 ";"）', i)
     }
@@ -137,7 +150,7 @@ function tokenize(input: string): Token[] {
       throw new WhereExprError('非法符号 "*/"', i)
     }
 
-    // 单引号字符串字面量（支持 '' 转义）
+    // 单引号字符串字面量（支持 '' 转义） / Single-quoted string literal (supports '' escaping)
     if (ch === "'") {
       const start = i
       i += 1
@@ -165,7 +178,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 双引号标识符（支持 "" 转义）
+    // 双引号标识符（支持 "" 转义） / Double-quoted identifier (supports "" escaping)
     if (ch === '"') {
       const start = i
       i += 1
@@ -196,7 +209,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 括号与逗号
+    // 括号与逗号 / Parentheses and comma
     if (ch === '(') {
       tokens.push({ kind: 'lparen', value: '(', pos: i })
       i += 1
@@ -213,7 +226,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 双字符 / 单字符运算符
+    // 双字符 / 单字符运算符 / Two-character / single-character operators
     const two = input.slice(i, i + 2)
     if (two === '<>' || two === '!=' || two === '>=' || two === '<=') {
       tokens.push({ kind: 'op', value: two, pos: i })
@@ -226,7 +239,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 数字字面量（整数、小数、科学计数法）
+    // 数字字面量（整数、小数、科学计数法） / Numeric literal (integer, decimal, scientific notation)
     if (isDigit(ch) || (ch === '.' && i + 1 < len && isDigit(input[i + 1]!))) {
       const start = i
       let seenDot = false
@@ -259,7 +272,7 @@ function tokenize(input: string): Token[] {
       continue
     }
 
-    // 未加引号标识符 / 关键字（含中文列名）
+    // 未加引号标识符 / 关键字（含中文列名） / Unquoted identifier / keyword (including Chinese column names)
     if (isIdentStart(ch)) {
       const start = i
       i += 1
@@ -276,7 +289,7 @@ function tokenize(input: string): Token[] {
   return tokens
 }
 
-// ---- 递归下降解析器 ----
+// ---- 递归下降解析器 ---- / ---- Recursive-descent parser ----
 
 class WhereParser {
   private idx = 0
@@ -437,7 +450,7 @@ class WhereParser {
         return { type: 'between', operand: left, low, high, negated }
       }
 
-      // 比较运算符：= <> != > < >= <=
+      // 比较运算符：= <> != > < >= <= / Comparison operators: = <> != > < >= <=
       if (tok.kind === 'op' && (
         tok.value === '=' || tok.value === '<>' || tok.value === '!='
         || tok.value === '>' || tok.value === '<' || tok.value === '>=' || tok.value === '<='
@@ -491,7 +504,7 @@ class WhereParser {
       if (tok.kind === 'op' && (tok.value === '-' || tok.value === '+')) {
         this.consume()
         const operand = this.parseUnary()
-        // 折叠一元负/正号到数字字面量，保持 AST 与 SQL 输出紧凑
+        // 折叠一元负/正号到数字字面量，保持 AST 与 SQL 输出紧凑 / Fold unary minus/plus into numeric literals to keep the AST and SQL output compact
         if (operand.type === 'literal' && typeof operand.value === 'number') {
           return { type: 'literal', value: tok.value === '-' ? -operand.value : operand.value }
         }
@@ -555,9 +568,9 @@ class WhereParser {
           return { type: 'literal', value: null }
         }
 
-        // 函数调用：FN(arg1, arg2, ...)
+        // 函数调用：FN(arg1, arg2, ...) / Function call: FN(arg1, arg2, ...)
         if (this.peek(1).kind === 'lparen') {
-          this.consume() // 函数名
+          this.consume() // 函数名 / Function name
           this.consume() // '('
           const spec = ALLOWED_FUNCTIONS[upper]
           if (!spec) {
@@ -586,7 +599,7 @@ class WhereParser {
           return { type: 'call', name: upper, args }
         }
 
-        // 检查独立出现的保留逻辑/谓词词（避免把残缺语句误判为字段名）
+        // 检查独立出现的保留逻辑/谓词词（避免把残缺语句误判为字段名） / Reject standalone reserved logic/predicate words (so malformed statements are not mistaken for field names)
         if (
           upper === 'AND' || upper === 'OR' || upper === 'NOT'
           || upper === 'IS' || upper === 'IN' || upper === 'LIKE' || upper === 'ILIKE' || upper === 'BETWEEN'
@@ -608,7 +621,7 @@ class WhereParser {
   }
 }
 
-/** 解析 SQL WHERE 条件表达式为 AST；语法非法或包含危险结构时抛出 WhereExprError。 */
+/** 解析 SQL WHERE 条件表达式为 AST；语法非法或包含危险结构时抛出 WhereExprError。 / Parses a SQL WHERE expression into an AST; throws WhereExprError on invalid syntax or dangerous constructs. */
 export function parseWhereExpr(input: string): WhereAstNode {
   if (typeof input !== 'string' || input.trim() === '') {
     throw new WhereExprError('条件表达式不能为空', 0)
@@ -620,7 +633,7 @@ export function parseWhereExpr(input: string): WhereAstNode {
   return new WhereParser(tokens).parse()
 }
 
-// ---- 内存求值器（普通 GeoJSON 图层，遵循 SQL 三值逻辑） ----
+// ---- 内存求值器（普通 GeoJSON 图层，遵循 SQL 三值逻辑） ---- / ---- In-memory evaluator (plain GeoJSON layers, following SQL three-valued logic) ----
 
 type EvalValue = string | number | boolean | null
 
@@ -661,13 +674,13 @@ function toBool3(v: EvalValue): boolean | null {
 function compareValues(a: EvalValue, b: EvalValue, op: WhereComparisonOp): boolean | null {
   if (a === null || b === null) return null
 
-  // 布尔相等比较
+  // 布尔相等比较 / Boolean equality comparison
   if (typeof a === 'boolean' && typeof b === 'boolean') {
     const diff = (a ? 1 : 0) - (b ? 1 : 0)
     return applyNumericOrder(diff, op)
   }
 
-  // 若任一侧为数字且另一侧可转有限数字，按数值比较（兼容 CSV 字符串数值列）
+  // 若任一侧为数字且另一侧可转有限数字，按数值比较（兼容 CSV 字符串数值列） / If either side is a number and the other converts to a finite number, compare numerically (supports numeric CSV string columns)
   if (typeof a === 'number' || typeof b === 'number') {
     const na = toFiniteNumber(a)
     const nb = toFiniteNumber(b)
@@ -865,7 +878,7 @@ function evalNode(node: WhereAstNode, props: Record<string, unknown> | null | un
   }
 }
 
-/** 对单个要素属性对象求值 WHERE AST（顶层 SQL 语义：仅 TRUE 命中，FALSE/NULL 均不命中）。 */
+/** 对单个要素属性对象求值 WHERE AST（顶层 SQL 语义：仅 TRUE 命中，FALSE/NULL 均不命中）。 / Evaluates a WHERE AST against a single feature's properties object (top-level SQL semantics: only TRUE matches; FALSE/NULL do not match). */
 export function evaluateWhereExpr(
   ast: WhereAstNode,
   props: Record<string, unknown> | null | undefined,
@@ -873,7 +886,7 @@ export function evaluateWhereExpr(
   return toBool3(evalNode(ast, props)) === true
 }
 
-// ---- DuckDB SQL 安全编译器 ----
+// ---- DuckDB SQL 安全编译器 ---- / ---- Safe DuckDB SQL compiler ----
 
 function quoteSqlIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
@@ -967,6 +980,10 @@ function compileNode(node: WhereAstNode, allowedColumns: ReadonlySet<string>): s
  * 将已解析的 WHERE AST 编译为安全的 DuckDB SQL WHERE 条件子句（不含 WHERE 关键字）。
  * - 所有字段名必须存在于 `allowedColumns` 白名单中，并用双引号严格转义；
  * - 所有字面量重新按 SQL 规则转义，杜绝任何 SQL 注入面。
+ *
+ * Compiles a parsed WHERE AST into a safe DuckDB SQL WHERE clause (without the WHERE keyword).
+ * - Every field name must exist in the `allowedColumns` allowlist and is strictly escaped with double quotes;
+ * - Every literal is re-escaped according to SQL rules, eliminating any SQL injection surface.
  */
 export function compileWhereToDuckSql(
   ast: WhereAstNode,
@@ -977,6 +994,8 @@ export function compileWhereToDuckSql(
 
 /**
  * 提取 AST 中引用的全部字段名（去重、保序），便于上层做存在性检查或预览投影。
+ *
+ * Extracts all field names referenced by the AST (deduplicated, order-preserving) so upper layers can check existence or build a preview projection.
  */
 export function collectWhereIdentifiers(ast: WhereAstNode): string[] {
   const out: string[] = []
@@ -1015,10 +1034,10 @@ export function collectWhereIdentifiers(ast: WhereAstNode): string[] {
   return out
 }
 
-/** 图层「查询条件」的缺省值：全选（不带 WHERE 关键字，只保存条件本身）。 */
+/** 图层「查询条件」的缺省值：全选（不带 WHERE 关键字，只保存条件本身）。 / Default value for a layer's "query condition": select all (no WHERE keyword, only the condition itself is stored). */
 export const DEFAULT_LAYER_WHERE = '1=1'
 
-/** 全选条件：`1=1`（允许空白与大小写变化，可带 WHERE 前缀）。 */
+/** 全选条件：`1=1`（允许空白与大小写变化，可带 WHERE 前缀）。 / Select-all condition: `1=1` (allows whitespace and case variations, optionally prefixed with WHERE). */
 const ALL_ROWS_WHERE_RE = /^(?:where\s+)?1\s*=\s*1$/i
 
 /**
@@ -1026,6 +1045,11 @@ const ALL_ROWS_WHERE_RE = /^(?:where\s+)?1\s*=\s*1$/i
  * - 入参为空（null / 空串）或等于全选条件 `1=1`：返回 null，表示「全选」，图层上不保存查询条件；
  * - 其余字符串：去掉开头的 WHERE 关键字并返回条件本身（字段校验、语法校验由调用方负责）；
  * - 入参不是字符串：返回 undefined，表示本次不修改。
+ *
+ * Normalizes the value written to a layer's "query condition".
+ * - Empty input (null / empty string) or the select-all condition `1=1`: returns null, meaning "select all", with no condition stored on the layer;
+ * - Any other string: strips a leading WHERE keyword and returns the condition itself (field and syntax validation are the caller's responsibility);
+ * - Non-string input: returns undefined, meaning no change this time.
  */
 export function normalizeLayerWhere(raw: unknown): string | null | undefined {
   if (raw === null) return null
@@ -1038,6 +1062,10 @@ export function normalizeLayerWhere(raw: unknown): string | null | undefined {
 /**
  * 解析图层的定义查询表达式：未设置或等于全选条件（1=1）返回 undefined；语法错误返回 null，调用方按「退回全集」处理；
  * 其余返回 AST。保存时已校验过语法，这里的失败只会来自工程文件等外部写入的表达式。
+ *
+ * Parses a layer's definition-query expression: undefined when unset or equal to the select-all condition (1=1); null on syntax errors, which the caller
+ * handles by "falling back to the full set";
+ * otherwise returns the AST. Syntax was validated on save, so failures here only come from externally written expressions such as project files.
  */
 export function parseLayerWhere(where: string | undefined): WhereAstNode | null | undefined {
   if (!where || !where.trim() || ALL_ROWS_WHERE_RE.test(where.trim())) return undefined
@@ -1048,7 +1076,7 @@ export function parseLayerWhere(where: string | undefined): WhereAstNode | null 
   }
 }
 
-/** 图层定义查询的求值器：需要过滤时返回判断函数，无需过滤（未设置或语法错误）返回 null。 */
+/** 图层定义查询的求值器：需要过滤时返回判断函数，无需过滤（未设置或语法错误）返回 null。 / Evaluates a layer's definition query: returns a predicate when filtering is needed, or null when no filtering is required (unset or syntax error). */
 export function layerWherePredicate(where: string | undefined): ((props: Record<string, unknown> | null | undefined) => boolean) | null {
   const ast = parseLayerWhere(where)
   if (!ast) return null

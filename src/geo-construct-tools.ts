@@ -2,6 +2,10 @@
  * dsh-duckmap GIS 工具层 · 构造类域：buffer / centroids / convex_hull / bounding_box /
  * dissolve / simplify / explode。注册逻辑与工具行为与拆分前 geo-tools.ts 完全一致，
  * 仅把 sess/schema/文案等共享件来源从大闭包改为 runtime 参数 rt。
+ *
+ * dsh-duckmap GIS tool layer · constructive domain: buffer / centroids / convex_hull / bounding_box /
+ * dissolve / simplify / explode. Registration logic and tool behavior are identical to pre-split geo-tools.ts,
+ * sourcing shared session/schema/copy helpers from the runtime parameter rt instead of a monolithic closure.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -29,14 +33,15 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
     description: COMMON + '对指定图层做缓冲区分析（buffer），结果生成新的面图层。distance 为缓冲区半径，unit 为半径单位。'
       + '⚠ **必须显式传 unit**：缺省是 kilometers，用户说「缓冲 500 米」而漏传 unit 会得到 500 公里（差 1000 倍）。'
       + '用户用中文口语说「米/公里」时对应传 meters / kilometers，不要依赖默认值。'
-      + ISOLATED_NOTE,
+      + ISOLATED_NOTE
+      + ' / English: Generate a buffer polygon layer around features of the target layer. Always pass unit explicitly (default is kilometers; pass meters/kilometers matching user intent). Runs in an isolated worker task.',
     parameters: {
       layer: LAYER_PARAM,
-      distance: { type: 'number', required: true, description: '缓冲区半径（大于 0）' },
+      distance: { type: 'number', required: true, description: '缓冲区半径（大于 0） / English: Buffer radius (> 0)' },
       unit: {
         type: 'string',
         enum: ['miles', 'kilometers', 'meters', 'feet', 'yards', 'degrees'],
-        description: '半径单位，默认 kilometers',
+        description: '半径单位，默认 kilometers / English: Radius unit, defaults to kilometers',
       },
     },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
@@ -69,7 +74,7 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_centroids',
-    description: COMMON + '求图层每个要素的几何质心，输出点图层（保留原属性）。',
+    description: COMMON + '求图层每个要素的几何质心，输出点图层（保留原属性）。 / English: Compute geometric centroids for each feature in the layer and output a point layer preserving attributes.',
     parameters: { layer: LAYER_PARAM },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     isConcurrencySafe: () => false,
@@ -87,7 +92,7 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_convex_hull',
-    description: COMMON + '计算图层全部要素的最小凸包，输出面图层。',
+    description: COMMON + '计算图层全部要素的最小凸包，输出面图层。 / English: Compute the minimum convex hull enclosing all features in the layer and output a polygon layer.',
     parameters: { layer: LAYER_PARAM },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     isConcurrencySafe: () => false,
@@ -105,7 +110,7 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_bounding_box',
-    description: COMMON + '生成包裹图层全部要素的外接矩形面。',
+    description: COMMON + '生成包裹图层全部要素的外接矩形面。 / English: Generate an axis-aligned bounding-box polygon enclosing all features in the layer.',
     parameters: { layer: LAYER_PARAM },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     isConcurrencySafe: () => false,
@@ -122,10 +127,11 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
   ctx.tools.register(defineTool({
     name: 'webgis_dissolve',
     description: COMMON + '按属性字段合并相邻面要素（溶解）；不传 field 则把全部要素合并为一个。仅支持面要素。'
-      + ISOLATED_NOTE,
+      + ISOLATED_NOTE
+      + ' / English: Dissolve polygon features by merging them per attribute field (or merge all into one if field is omitted). Polygon layers only; runs in an isolated worker task.',
     parameters: {
       layer: LAYER_PARAM,
-      field: { type: 'string', description: '按该属性字段分组溶解；省略则全图溶解为一个要素' },
+      field: { type: 'string', description: '按该属性字段分组溶解；省略则全图溶解为一个要素 / English: Optional attribute field to group by; omit to dissolve all features into one' },
     },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     timeoutMs: GEO_TOOL_TIMEOUTS.op,
@@ -160,11 +166,12 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
   ctx.tools.register(defineTool({
     name: 'webgis_simplify',
     description: COMMON + '用 Douglas-Peucker 算法简化图层几何。tolerance 单位为坐标度数（WGS84，非米），建议从 0.001 起试。'
-    + ISOLATED_NOTE,
+    + ISOLATED_NOTE
+    + ' / English: Simplify layer geometries using Douglas-Peucker. Tolerance is in WGS84 degrees (not meters; start around 0.001). Runs in an isolated worker task.',
     parameters: {
       layer: LAYER_PARAM,
-      tolerance: { type: 'number', required: true, description: '简化容差（坐标度数，大于 0）' },
-      highQuality: { type: 'boolean', description: '是否高质量算法（更慢），默认 false' },
+      tolerance: { type: 'number', required: true, description: '简化容差（坐标度数，大于 0） / English: Simplification tolerance in coordinate degrees (> 0)' },
+      highQuality: { type: 'boolean', description: '是否高质量算法（更慢），默认 false / English: Use higher-quality (slower) algorithm, defaults to false' },
     },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     timeoutMs: GEO_TOOL_TIMEOUTS.op,
@@ -195,7 +202,7 @@ export function registerConstructTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_explode',
-    description: COMMON + '把多部件要素拆分为单部件要素（MultiPolygon→Polygon 等），输出拆分后的新图层。',
+    description: COMMON + '把多部件要素拆分为单部件要素（MultiPolygon→Polygon 等），输出拆分后的新图层。 / English: Explode multi-part features into single-part features (e.g. MultiPolygon to Polygon) as a new layer.',
     parameters: { layer: LAYER_PARAM },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     isConcurrencySafe: () => false,

@@ -3,6 +3,11 @@
  * 1. `registerGisAssistantSkill`：向 DSH `ctx.skills` 嵌入式注册 `gis-assistant` 与中文名 `GIS小助手`；
  * 2. `inspectFileForGis`：毫秒级零副作用探查本地 `.xlsx` / `.csv` / `.geojson` 结构；
  * 3. `geocodeItemsToLayer`：将地址/省市区条目数组空间化为点图层（Point）或行政区面图层（Polygon）。
+ *
+ * GIS-Assistant pure logic and skill definitions (no @deepseek-ai/dsh-tools runtime dependency, shared by unit tests and the tool registration layer):
+ * 1. `registerGisAssistantSkill`: registers `gis-assistant` with the Chinese name `GIS小助手` into DSH `ctx.skills`;
+ * 2. `inspectFileForGis`: sub-millisecond, side-effect-free inspection of local `.xlsx` / `.csv` / `.geojson` structure;
+ * 3. `geocodeItemsToLayer`: turns an array of address/province-city-district entries into a point layer (Point) or an admin-boundary polygon layer (Polygon).
  */
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -84,7 +89,7 @@ interface SkillRegistryLike {
   }) => (() => void) | void
 }
 
-/** 向 DSH `ctx.skills` 动态注册 `gis-assistant` 与 `GIS小助手`（兼容无 skill 插件的裁剪环境）。 */
+/** 向 DSH `ctx.skills` 动态注册 `gis-assistant` 与 `GIS小助手`（兼容无 skill 插件的裁剪环境）。 / Dynamically register `gis-assistant` and `GIS小助手` into DSH `ctx.skills` (works in trimmed environments without the skill plugin). */
 export function registerGisAssistantSkill(ctx: Context): void {
   const mount = (registry: SkillRegistryLike | undefined): (() => void) => {
     if (!registry || typeof registry.register !== 'function') return () => {}
@@ -114,7 +119,7 @@ export function registerGisAssistantSkill(ctx: Context): void {
         const dispose = registry.register(item)
         if (typeof dispose === 'function') disposers.push(dispose)
       } catch {
-        // 严格 kebab-case 校验时跳过中文名注册，保留主名 `gis-assistant`
+        // 严格 kebab-case 校验时跳过中文名注册，保留主名 `gis-assistant` / Under strict kebab-case validation skip the Chinese name and keep the primary name `gis-assistant`
       }
     }
     return () => {
@@ -145,7 +150,7 @@ export function registerGisAssistantSkill(ctx: Context): void {
         }
       })
     } catch {
-      // 宿主未启用 @deepseek-ai/dsh-skill 时静默跳过
+      // 宿主未启用 @deepseek-ai/dsh-skill 时静默跳过 / Silently skip when the host has not enabled @deepseek-ai/dsh-skill
     }
   }
 }
@@ -196,7 +201,7 @@ export interface InspectFileResult {
   message?: string
 }
 
-/** 零副作用预检本地文件结构。 */
+/** 零副作用预检本地文件结构。 / Side-effect-free pre-check of local file structure. */
 export async function inspectFileForGis(
   args: { url: string; sheet?: string },
   agentId?: string,
@@ -282,7 +287,7 @@ export interface GeocodeItemsResult {
   message?: string
 }
 
-/** 批量地址/政区条目转新图层，并触发客户端打开左侧 GIS 窗口。 */
+/** 批量地址/政区条目转新图层，并触发客户端打开左侧 GIS 窗口。 / Convert address/admin-area entries into a new layer in bulk and open the client's left-hand GIS window. */
 export async function geocodeItemsToLayer(
   args: { layerName: string; items: unknown; geometryMode?: string },
   agentId: string | undefined,

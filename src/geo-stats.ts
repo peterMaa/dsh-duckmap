@@ -1,6 +1,10 @@
 /**
  * 空间统计（纯 TS / turf）：核密度、平均最近邻、全局 Moran's I。
  * 全部为纯函数、返回结构化结果（ok:false + 中文消息或 ok:true + 统计量），供 geo-tools 包装。
+ *
+ * Spatial statistics (pure TS / turf): kernel density, average nearest neighbor, global Moran's I.
+ * All are pure functions returning structured results (ok:false + message, or ok:true + statistics)
+ * for geo-tools to wrap.
  */
 import type { BBox, Feature, FeatureCollection, Point } from 'geojson'
 import { bbox as turfBbox } from '@turf/bbox'
@@ -14,6 +18,11 @@ import { booleanIntersects } from '@turf/boolean-intersects'
  * ⚠ **不要用 `Math.min(...xs)` / `Math.max(...xs)`**：展开成实参受 V8 实参上限限制
  * （实测 10 万 OK、12.5 万 RangeError），
  * 大图层（本项目实测过 65 万行）会直接崩。凡是对「要素数量级」的数组求极值一律走这里。
+ *
+ * Array min/max.
+ * WARNING: **never use `Math.min(...xs)` / `Math.max(...xs)`** — spreading into arguments hits V8's argument
+ * limit (100k works, 125k throws RangeError in tests) and large layers (650k rows measured in this project)
+ * crash outright. Always go through this helper when taking extremes of feature-scale arrays.
  */
 export function minMax(xs: readonly number[]): { min: number; max: number } {
   let min = Number.POSITIVE_INFINITY
@@ -27,9 +36,9 @@ export function minMax(xs: readonly number[]): { min: number; max: number } {
 import { intersect as turfIntersect } from '@turf/intersect'
 import { bboxOf, geometryTypesOf } from './geo-processing.js'
 
-// 规模上限已收进 geo-limits.ts（零 import 的纯常量模块，避免跨模块依赖绕成环）。
-// 这里 import + 再导出：import 供本文件自己用，export 让既有
-// `import { MAX_GRID_CELLS } from './geo-stats.js'` 保持可用（`export ... from` 不会引入本地绑定）。
+// 规模上限已收进 geo-limits.ts（零 import 的纯常量模块，避免跨模块依赖绕成环）。 / Size limits now live in geo-limits.ts, a pure constants module with zero imports, so cross-module dependencies cannot cycle.
+// 这里 import + 再导出：import 供本文件自己用，export 让既有 / Import and re-export here: import for this file's own use, export so existing
+// `import { MAX_GRID_CELLS } from './geo-stats.js'` 保持可用（`export ... from` 不会引入本地绑定）。 / `import { MAX_GRID_CELLS } from './geo-stats.js'` keeps working (`export ... from` introduces no local binding).
 import { KNN_MAX_N, MAX_GRID_CELLS } from './geo-limits.js'
 export { KNN_MAX_N, MAX_GRID_CELLS }
 
@@ -54,35 +63,35 @@ export type MoranResult =
       expected: number
       variance: number
       z: number
-      /** p 值：permutations>0 时为置换检验，否则正态解析近似。 */
+      /** p 值：permutations>0 时为置换检验，否则正态解析近似。 / p-value: permutation test when permutations>0, otherwise the normal analytic approximation. */
       p: number
       n: number
       neighbors: number
       weightType: WeightType
-      /** 实际使用的检验方式（置换次数 / 'normal'）。 */
+      /** 实际使用的检验方式（置换次数 / 'normal'）。 / Test actually used (permutation count / 'normal'). */
       test: string
       note?: string
     }
 
-/** 空间权重矩阵类型。 */
+/** 空间权重矩阵类型。 / Spatial weight matrix type. */
 export type WeightType = 'queen' | 'rook' | 'distance' | 'knn'
 
-/** 权重构造参数。 */
+/** 权重构造参数。 / Weight construction options. */
 export interface WeightOptions {
-  /** 权重方式；缺省按几何自动选（面 → queen，点/线 → knn）。 */
+  /** 权重方式；缺省按几何自动选（面 → queen，点/线 → knn）。 / Weight type; defaults to one chosen from the geometry (polygons -> queen, points/lines -> knn). */
   type?: WeightType
-  /** distance 方式的距离阈值（米）。 */
+  /** distance 方式的距离阈值（米）。 / Distance threshold in meters for the distance type. */
   distanceMeters?: number
-  /** knn 的邻居数（默认 5，钳制 1..50）。 */
+  /** knn 的邻居数（默认 5，钳制 1..50）。 / Neighbor count for knn (default 5, clamped to 1..50). */
   k?: number
 }
 
-/** 权重矩阵（对称 0/1）。 */
+/** 权重矩阵（对称 0/1）。 / Weight matrix (symmetric 0/1). */
 export interface WeightMatrix {
   w: number[][]
-  /** Σ w_ij（含对称两份）。 */
+  /** Σ w_ij（含对称两份）。 / Sum of w_ij (counting both symmetric entries). */
   S0: number
-  /** 相邻对数（无向，不含对称重复）。 */
+  /** 相邻对数（无向，不含对称重复）。 / Number of neighbor pairs (undirected, without symmetric duplicates). */
   neighborPairs: number
   type: WeightType
   note?: string
@@ -90,7 +99,7 @@ export interface WeightMatrix {
 
 export type WeightResult = { ok: true; matrix: WeightMatrix } | { ok: false; message: string }
 
-/** 仅点要素检查，返回点数组或错误消息。 */
+/** 仅点要素检查，返回点数组或错误消息。 / Point-only check: returns the point array or an error message. */
 function pointsOnly(fc: FeatureCollection, what: string): Feature<Point>[] | string {
   const types = geometryTypesOf(fc)
   if (types.length === 0) return '没有可处理的要素'
@@ -103,6 +112,10 @@ function pointsOnly(fc: FeatureCollection, what: string): Feature<Point>[] | str
 /**
  * quartic 核密度：对点要素生成规则网格，每格中心计算核密度（带宽 radiusMeters）。
  * 默认半径 5000m、格距 500m；格数超 MAX_GRID_CELLS 报错。
+ *
+ * Quartic kernel density: build a regular grid over the point features and evaluate kernel density at each
+ * cell center (bandwidth radiusMeters). Defaults: radius 5000m, cell size 500m; more than MAX_GRID_CELLS
+ * cells is an error.
  */
 export function opKernelDensity(
   input: FeatureCollection,
@@ -144,6 +157,9 @@ export function opKernelDensity(
 
 /**
  * 平均最近邻指数（ANN）：实测最近邻均距 / CSR 期望均距（0.5·√(A/n)）。r<1 聚集、>1 分散。
+ *
+ * Average nearest neighbor index (ANN): observed mean nearest-neighbor distance / CSR expected distance
+ * (0.5 * sqrt(A/n)). r<1 indicates clustering, r>1 dispersion.
  */
 export function opAverageNearestNeighbor(input: FeatureCollection): AnnResult {
   const points = pointsOnly(input, '平均最近邻')
@@ -176,7 +192,7 @@ function bboxOverlap(a: BBox, b: BBox): boolean {
   return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 }
 
-/** erf（Abramowitz–Stegun 7.1.26 近似，±1.5e-7）。 */
+/** erf（Abramowitz–Stegun 7.1.26 近似，±1.5e-7）。 / erf (Abramowitz-Stegun 7.1.26 approximation, +/-1.5e-7). */
 function erf(x: number): number {
   const sign = x < 0 ? -1 : 1
   const ax = Math.abs(x)
@@ -185,7 +201,7 @@ function erf(x: number): number {
   return sign * y
 }
 
-/** 固定种子 PRNG（mulberry32）：置换检验可复现。 */
+/** 固定种子 PRNG（mulberry32）：置换检验可复现。 / Seeded PRNG (mulberry32) so permutation tests are reproducible. */
 function makeRng(seed: number): () => number {
   let a = (seed >>> 0) || 1
   return () => {
@@ -197,7 +213,7 @@ function makeRng(seed: number): () => number {
   }
 }
 
-/** 要素的代表点（点取坐标，面/线取质心）；取不到返回 null。 */
+/** 要素的代表点（点取坐标，面/线取质心）；取不到返回 null。 / Representative point of a feature (coordinates for points, centroid for polygons/lines); null when unavailable. */
 function representativeCoord(f: Feature): [number, number] | null {
   const g = f.geometry
   if (!g) return null
@@ -217,7 +233,7 @@ function representativeCoord(f: Feature): [number, number] | null {
   }
 }
 
-/** 取要素的全部边界顶点（Polygon/MultiPolygon 环上的点）。 */
+/** 取要素的全部边界顶点（Polygon/MultiPolygon 环上的点）。 / All boundary vertices of a feature (points on Polygon/MultiPolygon rings). */
 function ringVertices(f: Feature): number[][] {
   const g = f.geometry
   if (!g) return []
@@ -236,7 +252,7 @@ function ringVertices(f: Feature): number[][] {
   return out
 }
 
-/** 两要素共享的边界顶点数（容差 1e-9，用于 rook 判定）。 */
+/** 两要素共享的边界顶点数（容差 1e-9，用于 rook 判定）。 / Number of boundary vertices two features share (tolerance 1e-9, used for the rook test). */
 function sharedVertexCount(a: Feature, b: Feature): number {
   const va = ringVertices(a)
   const vb = ringVertices(b)
@@ -249,12 +265,12 @@ function sharedVertexCount(a: Feature, b: Feature): number {
   return count
 }
 
-/** 按几何类型给出默认权重方式：面 → queen；点/线 → knn。 */
+/** 按几何类型给出默认权重方式：面 → queen；点/线 → knn。 / Default weight type from geometry: polygons -> queen; points/lines -> knn. */
 export function defaultWeightFor(types: string[]): WeightType {
   return types.length > 0 && types.every((t) => t === 'Polygon' || t === 'MultiPolygon') ? 'queen' : 'knn'
 }
 
-/** 置换检验默认/上限次数。 */
+/** 置换检验默认/上限次数。 / Default and maximum permutation counts. */
 export const PERMUTATIONS_DEFAULT = 999
 export const PERMUTATIONS_MAX = 9999
 
@@ -265,6 +281,13 @@ export const PERMUTATIONS_MAX = 9999
  * - distance：代表点 haversine 距离 ≤ distanceMeters（bbox 预过滤）
  * - knn：每要素最近 k 个邻居（代表点距离）
  * 面方式要求全为面要素；distance/knn 点/线/面都支持。
+ *
+ * Build a spatial weight matrix (symmetric 0/1):
+ * - queen: polygon features share an edge or a vertex (booleanIntersects).
+ * - rook: polygon features share an edge (intersection yields a line; sharing only a vertex does not count).
+ * - distance: haversine distance between representative points <= distanceMeters (bbox pre-filter).
+ * - knn: the k nearest neighbors of each feature (representative point distance).
+ * The polygon-based types require all features to be polygons; distance/knn support points, lines and polygons.
  */
 export function makeWeightMatrix(feats: Feature[], opts: WeightOptions = {}): WeightResult {
   const types = geometryTypesOf({ type: 'FeatureCollection', features: feats } as FeatureCollection)
@@ -295,12 +318,12 @@ export function makeWeightMatrix(feats: Feature[], opts: WeightOptions = {}): We
           if (type === 'queen') {
             if (booleanIntersects(feats[i]!, feats[j]!)) link(i, j)
           } else if (sharedVertexCount(feats[i]!, feats[j]!) >= 2) {
-            // rook：共享 ≥2 个边界顶点 = 共边；仅共点（1 个顶点）不算。
-            // （@turf/intersect 对「仅共享边」返回 null——零面积，故用顶点判定。）
+            // rook：共享 ≥2 个边界顶点 = 共边；仅共点（1 个顶点）不算。 / rook: sharing >=2 boundary vertices means a shared edge; sharing only one vertex does not count.
+            // （@turf/intersect 对「仅共享边」返回 null——零面积，故用顶点判定。） / (@turf/intersect returns null for "edge only" — zero area — hence the vertex test.)
             link(i, j)
           }
         } catch {
-          // 几何异常视为不相邻
+          // 几何异常视为不相邻 / Geometry errors are treated as non-adjacent
         }
       }
     }
@@ -316,7 +339,7 @@ export function makeWeightMatrix(feats: Feature[], opts: WeightOptions = {}): We
     const bboxes: BBox[] = feats.map((f) => {
       try { return turfBbox(f) } catch { return [Infinity, Infinity, -Infinity, -Infinity] as BBox }
     })
-    // 按阈值换算的度数扩张做 bbox 预过滤，避免全量 haversine
+    // 按阈值换算的度数扩张做 bbox 预过滤，避免全量 haversine / Pre-filter with a bbox expanded by the threshold converted to degrees, avoiding a full haversine pass
     for (let i = 0; i < n; i++) {
       const ci = coords[i]!
       const dLat = threshold / 110540
@@ -331,7 +354,7 @@ export function makeWeightMatrix(feats: Feature[], opts: WeightOptions = {}): We
     return { ok: true, matrix: { w, S0, neighborPairs, type, note: `distance 阈值 ${threshold}m` } }
   }
 
-  // knn：每要素最近 k 个邻居
+  // knn：每要素最近 k 个邻居 / knn: the k nearest neighbors of each feature
   const k = Math.max(1, Math.min(50, Math.round(opts.k ?? 5)))
   if (n < k + 1) return { ok: false, message: `knn 需要至少 k+1=${k + 1} 个要素（当前 ${n} 个）` }
   if (n > KNN_MAX_N) {
@@ -350,13 +373,13 @@ export function makeWeightMatrix(feats: Feature[], opts: WeightOptions = {}): We
   return { ok: true, matrix: { w, S0, neighborPairs, type, note: `knn k=${k}` } }
 }
 
-/** 数值字段标准化：返回观测值、z 值与 Σz²；非法/常量返回错误消息。 */
+/** 数值字段标准化：返回观测值、z 值与 Σz²；非法/常量返回错误消息。 / Standardize a numeric field: returns observations, z values and sum of z^2; invalid or constant fields return an error message. */
 function standardize(
   feats: Feature[],
   field: string,
 ): { ok: true; xs: number[]; z: number[]; s2: number; mean: number } | { ok: false; message: string } {
-  // ⚠ 不能直接 Number(v)：Number(null) / Number('') / Number(false) 都是 0，
-  // 会让空值、空串、布尔悄悄当成 0 参与计算，得出「看起来正常但错」的结果。
+  // ⚠ 不能直接 Number(v)：Number(null) / Number('') / Number(false) 都是 0， / WARNING: do not call Number(v) directly — Number(null) / Number('') / Number(false) are all 0,
+  // 会让空值、空串、布尔悄悄当成 0 参与计算，得出「看起来正常但错」的结果。 / which would silently treat nulls, empty strings and booleans as 0 and produce plausible-looking but wrong results.
   const xs: number[] = []
   let missing = 0
   for (const f of feats) {
@@ -380,7 +403,7 @@ function standardize(
   return { ok: true, xs, z, s2, mean }
 }
 
-/** 全局 I 及其解析期望/方差（给定权重与 z）。 */
+/** 全局 I 及其解析期望/方差（给定权重与 z）。 / Global I with its analytic expectation/variance (given weights and z). */
 function moranStats(w: number[][], z: number[], s2: number, S0: number): { I: number; expected: number; variance: number } {
   const n = z.length
   let wzz = 0
@@ -389,7 +412,7 @@ function moranStats(w: number[][], z: number[], s2: number, S0: number): { I: nu
   }
   const I = (n / S0) * (wzz / s2)
   const expected = -1 / (n - 1)
-  // S1 = Σ w²（二值对称 → S0）；S2 = Σ (row_i + col_i)²
+  // S1 = Σ w²（二值对称 → S0）；S2 = Σ (row_i + col_i)² / S1 = sum of w^2 (binary symmetric, so S0); S2 = sum of (row_i + col_i)^2
   let S2 = 0
   for (let i = 0; i < n; i++) {
     let row = 0
@@ -406,7 +429,7 @@ function moranStats(w: number[][], z: number[], s2: number, S0: number): { I: nu
   return { I, expected, variance }
 }
 
-/** 重排观测值后按权重算全局 I（置换检验用）。 */
+/** 重排观测值后按权重算全局 I（置换检验用）。 / Global I computed from shuffled observations (for the permutation test). */
 function permutedI(w: number[][], S0: number, vals: number[]): number {
   let m = 0
   for (const v of vals) m += v
@@ -424,6 +447,10 @@ function permutedI(w: number[][], S0: number, vals: number[]): number {
 /**
  * 全局 Moran's I。权重默认按几何自动选（面 queen / 点线 knn），可用 weight/distance/k 指定；
  * permutations>0 时用置换检验（固定 seed → 可复现），否则正态解析近似。
+ *
+ * Global Moran's I. Weights default to a geometry-based choice (polygons queen / points-lines knn) and can be
+ * set via weight/distance/k; with permutations>0 a permutation test is used (fixed seed, reproducible),
+ * otherwise the normal analytic approximation.
  */
 export function opMoranI(
   input: FeatureCollection,
@@ -471,7 +498,7 @@ export function opMoranI(
   }
 }
 
-/** LISA 局部莫兰结果。 */
+/** LISA 局部莫兰结果。 / LISA local Moran result. */
 export type LocalMoranResult =
   | { ok: false; message: string }
   | {
@@ -490,6 +517,10 @@ export type LocalMoranResult =
 /**
  * LISA 局部莫兰：每个要素输出 lisa_I / lisa_lag / lisa_p / lisa_class（HH/LL/HL/LH/nonsig）。
  * 显著性用置换检验（对全部观测值重排，固定 seed 可复现；>1 万要素自动退化为正态近似）。
+ *
+ * LISA local Moran: emits lisa_I / lisa_lag / lisa_p / lisa_class (HH/LL/HL/LH/nonsig) per feature.
+ * Significance uses a permutation test over all observations (fixed seed, reproducible; above 10k features it
+ * degrades to the normal approximation).
  */
 export function opLocalMoranI(
   input: FeatureCollection,
@@ -512,7 +543,7 @@ export function opLocalMoranI(
   const alpha = typeof opts.alpha === 'number' && opts.alpha > 0 && opts.alpha < 1 ? opts.alpha : 0.05
   const seed = opts.seed ?? 42
 
-  // 观测的局部 I 与空间滞后
+  // 观测的局部 I 与空间滞后 / Observed local I and spatial lag
   const lag = new Array<number>(n).fill(0)
   const Ii = new Array<number>(n).fill(0)
   for (let i = 0; i < n; i++) {
@@ -525,15 +556,15 @@ export function opLocalMoranI(
   const perms = Math.max(0, Math.min(PERMUTATIONS_MAX, Math.round(opts.permutations ?? PERMUTATIONS_DEFAULT)))
   const ge = new Array<number>(n).fill(0)
   if (perms > 0) {
-    // 条件置换（Anselin）：对每个要素固定其自身 z_i，重排其余要素的观测值，
-    // 看该要素局部 I 在零假设下的分布 → 伪 p。全局重排会明显偏保守（小样本几乎都不显著）。
+    // 条件置换（Anselin）：对每个要素固定其自身 z_i，重排其余要素的观测值， / Conditional permutation (Anselin): fix each feature's own z_i and shuffle the other observations,
+    // 看该要素局部 I 在零假设下的分布 → 伪 p。全局重排会明显偏保守（小样本几乎都不显著）。 / reading the null distribution of its local I as a pseudo p-value. Global reshuffling is far more conservative (small samples are almost never significant).
     const rng = makeRng(seed)
     for (let i = 0; i < n; i++) {
       const zi = st.z[i]!
       const absIi = Math.abs(Ii[i]!)
-      // 除 i 之外的 z 值（顺序与「非 i 位置」一一对应）
+      // 除 i 之外的 z 值（顺序与「非 i 位置」一一对应） / z values excluding i (ordered to match the "non-i positions" one to one)
       const pool = st.z.filter((_, k) => k !== i)
-      const idxOf = (j: number): number => (j < i ? j : j - 1) // pool 中的下标
+      const idxOf = (j: number): number => (j < i ? j : j - 1) // pool 中的下标 / Index into `pool`
       for (let b = 0; b < perms; b++) {
         for (let q = pool.length - 1; q > 0; q--) {
           const r = Math.floor(rng() * (q + 1))

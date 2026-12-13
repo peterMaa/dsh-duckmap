@@ -4,6 +4,12 @@
  * - 选择类型（创建新选择内容 / 添加到当前选择 / 从当前选择中移除 / 从当前选择中选择子集）
  * - SQL WHERE 条件表达式输入框 + 点击插入的字段胶囊 + 运算符胶囊 + 函数 ▾ + 唯一值 ▾
  * - 后端调用 GET /webgis/layer-fields 与 POST /webgis/select-attr
+ *
+ * "Select by Attributes" modal (aligned with RustGIS interaction):
+ * - Input layer (target layer)
+ * - Selection method (New selection / Add to current / Remove from current / Select subset)
+ * - SQL WHERE expression input + clickable field chips + operator chips + Functions ▾ + Unique Values ▾
+ * - Calls GET /webgis/layer-fields and POST /webgis/select-attr on backend
  */
 import { useEffect, useRef, useState } from 'react'
 import type { Feature } from 'geojson'
@@ -42,23 +48,23 @@ interface FieldInfo {
 
 const OPERATORS = ['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IN', 'IS NULL', 'AND', 'OR', 'NOT'] as const
 
-const FUNCTIONS: Array<{ label: string; snippet: string; desc: string }> = [
-  { label: 'LOWER(x)', snippet: 'LOWER()', desc: '转小写' },
-  { label: 'UPPER(x)', snippet: 'UPPER()', desc: '转大写' },
-  { label: 'LENGTH(x)', snippet: 'LENGTH()', desc: '字符串长度' },
-  { label: 'ABS(x)', snippet: 'ABS()', desc: '绝对值' },
-  { label: 'ROUND(x, n)', snippet: 'ROUND(, 0)', desc: '四舍五入' },
-  { label: 'TRIM(x)', snippet: 'TRIM()', desc: '去首尾空格' },
-  { label: 'COALESCE(x, y)', snippet: "COALESCE(, '')", desc: '空值回退' },
+const FUNCTIONS: Array<{ label: string; snippet: string; descZh: string; descEn: string }> = [
+  { label: 'LOWER(x)', snippet: 'LOWER()', descZh: '转小写', descEn: 'lowercase' },
+  { label: 'UPPER(x)', snippet: 'UPPER()', descZh: '转大写', descEn: 'uppercase' },
+  { label: 'LENGTH(x)', snippet: 'LENGTH()', descZh: '字符串长度', descEn: 'string length' },
+  { label: 'ABS(x)', snippet: 'ABS()', descZh: '绝对值', descEn: 'absolute value' },
+  { label: 'ROUND(x, n)', snippet: 'ROUND(, 0)', descZh: '四舍五入', descEn: 'round' },
+  { label: 'TRIM(x)', snippet: 'TRIM()', descZh: '去首尾空格', descEn: 'trim spaces' },
+  { label: 'COALESCE(x, y)', snippet: "COALESCE(, '')", descZh: '空值回退', descEn: 'fallback if null' },
 ]
 
-/** 列名包含空格/特殊符号或数字开头时加双引号，普通英文/中文标识符保持原样更易读。 */
+/** 列名包含空格/特殊符号或数字开头时加双引号，普通英文/中文标识符保持原样更易读。 / Quote column identifiers containing spaces/special chars or starting with digits; keep plain identifiers unquoted. */
 function formatFieldIdent(name: string): string {
   if (/^[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]*$/.test(name)) return name
   return `"${name.replace(/"/g, '""')}"`
 }
 
-/** 唯一值格式化为 SQL 字面量。 */
+/** 唯一值格式化为 SQL 字面量。 / Format a unique sample value as a SQL literal. */
 function formatSampleLiteral(v: string | number): string {
   if (typeof v === 'number' && Number.isFinite(v)) return String(v)
   return `'${String(v).replace(/'/g, "''")}'`
@@ -86,7 +92,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
   const sampleSeqRef = useRef(0)
   const wasOpenRef = useRef(false)
 
-  // 仅在弹窗从关 → 开时初始化默认目标图层与提示状态，避免切换下拉或后台轮询重刷把用户选择弹回
+  // 仅在弹窗从关 → 开时初始化默认目标图层与提示状态，避免切换下拉或后台轮询重刷把用户选择弹回 / Initialize default target layer and status only on closed -> open transition so polling doesn't reset user choice
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
@@ -106,7 +112,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     setLayerId(fallback?.id ?? '')
   }, [open, defaultLayerId, layers])
 
-  // 打开期间若当前选中图层被删除，仅作兜底回退（使用函数式更新读取最新 queued layerId，避免首次打开覆盖 defaultLayerId）
+  // 打开期间若当前选中图层被删除，仅作兜底回退（使用函数式更新读取最新 queued layerId，避免首次打开覆盖 defaultLayerId） / Fall back if current target layer is removed while open (functional update preserves queued defaultLayerId)
   useEffect(() => {
     if (!open) return
     setLayerId((prev) => {
@@ -117,7 +123,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     })
   }, [open, layers])
 
-  // 切换图层时拉取字段清单
+  // 切换图层时拉取字段清单 / Fetch field list when target layer changes
   useEffect(() => {
     if (!open || !layerId) {
       setFields([])
@@ -147,7 +153,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
       })
   }, [open, layerId, sessionId])
 
-  // Esc 关闭弹窗
+  // Esc 关闭弹窗 / Press Esc to close menu or modal
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
@@ -317,11 +323,11 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
       >
         <div className={styles.modalHead}>
           <span className={styles.modalTitle}>{isEn ? 'Select by Attributes' : '按属性选择'}</span>
-          <button type="button" className={styles.modalClose} onClick={onClose} aria-label="Close">×</button>
+          <button type="button" className={styles.modalClose} onClick={onClose} aria-label={isEn ? 'Close' : '关闭'}>×</button>
         </div>
 
         <div className={styles.modalBody}>
-          {/* 输入行（目标图层） */}
+          {/* 输入行（目标图层） / Input layer (target layer) */}
           <div className={styles.formRow}>
             <label className={styles.formLabel} htmlFor="dsh-sel-attr-layer">
               {isEn ? 'Input Layer' : '输入行'}
@@ -347,7 +353,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
             </select>
           </div>
 
-          {/* 选择类型 */}
+          {/* 选择类型 / Selection method */}
           <div className={styles.formRow}>
             <label className={styles.formLabel} htmlFor="dsh-sel-attr-type">
               {isEn ? 'Method' : '选择类型'}
@@ -364,7 +370,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
             </select>
           </div>
 
-          {/* 条件（SQL WHERE 表达式） */}
+          {/* 条件（SQL WHERE 表达式） / Condition (SQL WHERE expression) */}
           <div className={styles.whereBlock}>
             <label className={styles.formLabel} htmlFor="dsh-sel-attr-where">
               {isEn ? 'Condition (WHERE)' : '条件'}
@@ -388,7 +394,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
             />
           </div>
 
-          {/* 字段胶囊 */}
+          {/* 字段胶囊 / Field chips */}
           <div className={styles.pillGroup}>
             <span className={styles.pillGroupLabel}>{isEn ? 'Fields:' : '字段：'}</span>
             {fieldsLoading && (
@@ -413,7 +419,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
             ))}
           </div>
 
-          {/* 运算符胶囊 + 函数 ▾ + 唯一值 ▾ */}
+          {/* 运算符胶囊 + 函数 ▾ + 唯一值 ▾ / Operator chips + Functions ▾ + Unique Values ▾ */}
           <div className={styles.pillGroup}>
             {OPERATORS.map((op) => (
               <button
@@ -426,7 +432,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
               </button>
             ))}
 
-            {/* 函数 ▾ */}
+            {/* 函数 ▾ / Functions ▾ */}
             <div className={styles.chipDropdownWrap} onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -451,14 +457,14 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
                       }}
                     >
                       <span>{fn.label}</span>
-                      <span style={{ color: '#94a3b8', fontSize: 11 }}>{fn.desc}</span>
+                      <span style={{ color: '#94a3b8', fontSize: 11 }}>{isEn ? fn.descEn : fn.descZh}</span>
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            {/* 唯一值 ▾ */}
+            {/* 唯一值 ▾ / Unique Values ▾ */}
             <div className={styles.chipDropdownWrap} onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"

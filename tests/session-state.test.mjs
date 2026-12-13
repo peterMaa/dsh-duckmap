@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SessionStateStore, emptyWebgisState } from '../lib/session-state.js'
 
-test('SessionStateStore: 不同会话独立副本，互不串扰', () => {
+test('SessionStateStore: 不同会话独立副本，互不串扰 / Separate independent state copies per session without cross-talk', () => {
   const store = new SessionStateStore()
   const a = store.get('sessA')
   const b = store.get('sessB')
@@ -13,14 +13,14 @@ test('SessionStateStore: 不同会话独立副本，互不串扰', () => {
   assert.equal(b.layers.length, 0)
 })
 
-test('SessionStateStore: 同会话多次 get 返回同一实例；空/缺失会话落 anon 桶', () => {
+test('SessionStateStore: 同会话多次 get 返回同一实例；空/缺失会话落 anon 桶 / Multiple gets for same session return identical instance; empty/missing session IDs map to anon bucket', () => {
   const store = new SessionStateStore()
   assert.equal(store.get('s'), store.get('s'))
   assert.equal(store.get(undefined), store.get(''))
   assert.equal(store.get(' '), store.get(undefined))
 })
 
-test('SessionStateStore: dispose 回收真实会话，anon 桶不回收', () => {
+test('SessionStateStore: dispose 回收真实会话，anon 桶不回收 / dispose evicts named sessions while keeping anon bucket', () => {
   const store = new SessionStateStore()
   store.get('sessA')
   store.get(undefined)
@@ -31,7 +31,7 @@ test('SessionStateStore: dispose 回收真实会话，anon 桶不回收', () => 
   assert.equal(store.has(undefined), true)
 })
 
-test('SessionStateStore: seed 每次新建会话调用一次并返回新副本', () => {
+test('SessionStateStore: seed 每次新建会话调用一次并返回新副本 / Invoke seed factory once per new session to return a fresh copy', () => {
   let calls = 0
   const store = new SessionStateStore(() => {
     calls += 1

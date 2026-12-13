@@ -18,7 +18,7 @@ import {
 
 const fixed = new Date('2026-09-03T00:00:00Z')
 
-test('legendItemsFromLayers：可见性/ids 过滤 + 面/线/点取色', () => {
+test('legendItemsFromLayers：可见性/ids 过滤 + 面/线/点取色 / legendItemsFromLayers: visibility/ids filtering + polygon/line/point color picking', () => {
   const layers = [
     { id: 'ds_1', name: '建筑', visible: true, color: '#ef4444', fillColor: '#f97316', geometryTypes: ['Polygon'], materialized: false, featureCount: 50000, totalCount: 130176 },
     { id: 'ds_2', name: '路网', visible: true, color: '#22c55e', geometryTypes: ['LineString'], materialized: true, featureCount: 5, totalCount: 5 },
@@ -37,7 +37,7 @@ test('legendItemsFromLayers：可见性/ids 过滤 + 面/线/点取色', () => {
   assert.deepEqual(only.map((i) => i.name), ['建筑', 'POI'])
 })
 
-test('legendItemsFromLayers：showLegend === false 从图例排除', () => {
+test('legendItemsFromLayers：showLegend === false 从图例排除 / legendItemsFromLayers: showLegend === false excludes a layer from the legend', () => {
   const layers = [
     { id: 'a', name: '图层A', visible: true, color: '#ef4444', geometryTypes: ['Polygon'], materialized: true, featureCount: 10, totalCount: 10 },
     { id: 'b', name: '图层B', visible: true, color: '#22c55e', showLegend: false, geometryTypes: ['Point'], materialized: true, featureCount: 5, totalCount: 5 },
@@ -47,7 +47,7 @@ test('legendItemsFromLayers：showLegend === false 从图例排除', () => {
   assert.deepEqual(items.map((i) => i.name), ['图层A', '图层C'])
 })
 
-test('northArrowPath：8 点、关于 cx 左右对称、顶部是尖端', () => {
+test('northArrowPath：8 点、关于 cx 左右对称、顶部是尖端 / northArrowPath: 8 points, symmetric about cx, tip at the top', () => {
   const p = northArrowPath(100, 100, 20)
   assert.equal(p.length, 8)
   assert.ok(p.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)))
@@ -72,14 +72,14 @@ test('formatMeters / scalebarBar', () => {
   assert.ok([1, 2, 5].some((d) => Math.abs(mant - d) < 1e-9), `mantissa ${mant} 属 1/2/5`)
 })
 
-test('exportFilename：非法字符清洗 / 中文保留 / 空标题兜底', () => {
+test('exportFilename：非法字符清洗 / 中文保留 / 空标题兜底 / exportFilename: scrubs invalid characters, keeps Chinese, falls back for an empty title', () => {
   assert.equal(exportFilename('a:b*c?.d', fixed), 'a_b_c_.d-2026-09-03.png')
   assert.equal(exportFilename('广州-建筑', fixed), '广州-建筑-2026-09-03.png')
   assert.equal(exportFilename('', fixed), 'webgis-map-2026-09-03.png')
   assert.equal(exportFilename('   ', fixed), 'webgis-map-2026-09-03.png')
 })
 
-test('layoutBoxes：矩形都在画布内，标题在最上，图例/比例尺/指北针不越界', () => {
+test('layoutBoxes：矩形都在画布内，标题在最上，图例/比例尺/指北针不越界 / layoutBoxes: all rectangles stay on the canvas, title on top, legend/scale bar/north arrow in bounds', () => {
   const w = 1200
   const h = 800
   const items = legendItemsFromLayers([
@@ -98,7 +98,7 @@ test('layoutBoxes：矩形都在画布内，标题在最上，图例/比例尺/�
   }
 })
 
-test('legendItemsFromLayers：优先读取 visualStyle 填充色与描边色', () => {
+test('legendItemsFromLayers：优先读取 visualStyle 填充色与描边色 / legendItemsFromLayers: prefers visualStyle fill and stroke colors', () => {
   const items = legendItemsFromLayers([
     {
       id: 'styled_1',
@@ -124,7 +124,7 @@ test('legendItemsFromLayers：优先读取 visualStyle 填充色与描边色', (
   assert.equal(items[1].stroke, '#4ade80')
 })
 
-test('exportOutputSize：纸张按毫米和 DPI 换算，方向决定长短边，屏幕尺寸固定，超过上限等比缩小', () => {
+test('exportOutputSize：纸张按毫米和 DPI 换算，方向决定长短边，屏幕尺寸固定，超过上限等比缩小 / exportOutputSize: paper converted from mm and DPI, orientation decides long/short sides, fixed screen size, proportional downscale above the cap', () => {
   assert.deepEqual(exportOutputSize('A4', 'landscape', 150, { w: 800, h: 600 }), { w: 1754, h: 1240 })
   assert.deepEqual(exportOutputSize('A4', 'portrait', 150, { w: 800, h: 600 }), { w: 1240, h: 1754 })
   assert.deepEqual(exportOutputSize('A4', 'landscape', 300, { w: 800, h: 600 }), { w: 3508, h: 2480 })
@@ -136,7 +136,7 @@ test('exportOutputSize：纸张按毫米和 DPI 换算，方向决定长短边�
   assert.ok(Math.abs(a0.w / a0.h - 1189 / 841) < 0.01, '缩小后保持纸张比例')
 })
 
-test('出图参数归一：未知纸张回到 A4，方向只有两种，分辨率只有三档，样式只有四种', () => {
+test('出图参数归一：未知纸张回到 A4，方向只有两种，分辨率只有三档，样式只有四种 / Export option normalization: unknown paper falls back to A4, only two orientations, three resolutions and four styles', () => {
   assert.equal(normalizeExportPaper('A3'), 'A3')
   assert.equal(normalizeExportPaper('nope'), 'A4')
   assert.equal(normalizeExportPaper(undefined), 'A4')
@@ -169,7 +169,7 @@ function assertInside(rect, w, h, label) {
 
 for (const style of ['classic', 'editorial', 'mapRight', 'mapLeft']) {
   for (const [w, h] of [[1240, 1754], [1754, 1240]]) {
-    test(`layoutPage ${style} ${w}×${h}：文字与地图分开摆放，各元素在画布内且互不重叠`, () => {
+    test(`layoutPage ${style} ${w}×${h}：文字与地图分开摆放，各元素在画布内且互不重叠 / layoutPage ${style} ${w}x${h}: text and map placed separately, every element on the canvas and non-overlapping`, () => {
       const ly = layoutPage(w, h, pageItems, {
         style, title: '峰值分区分析图', subtitle: '2026 年 12 月', legend: true, north: true, scale: true, note: '© 高德地图', locator: true,
       })
@@ -209,7 +209,7 @@ for (const style of ['classic', 'editorial', 'mapRight', 'mapLeft']) {
   }
 }
 
-test('layoutPage：取消勾选的元素不占位置；图例图层多时模块化样式截掉放不下的行', () => {
+test('layoutPage：取消勾选的元素不占位置；图例图层多时模块化样式截掉放不下的行 / layoutPage: unchecked elements take no space; with many legend layers the modular style drops rows that do not fit', () => {
   const none = layoutPage(1754, 1240, pageItems, { style: 'classic' })
   assert.equal(none.title, undefined)
   assert.equal(none.legend, undefined)

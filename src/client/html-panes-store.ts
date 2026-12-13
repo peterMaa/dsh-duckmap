@@ -7,6 +7,15 @@
  * - 按页翻页（page-by-page：1-2 → 3-4），切页时仅挂载当前页 iframe（切页即卸载，保护 WebGL 上下文上限）；
  * - 同时融合服务端会话窗格（AI 工具 webgis_open_html_pane 或工作区拖拽注册）与本地浏览器 File srcdoc 窗格；
  * - 共享全局 fileDragging 标记：拖入新文件经过已有 iframe 时自动置 pointer-events:none 防止事件被吞。
+ *
+ * Cross-chunk shared state store for map iframe panes (a globalThis singleton shared by the shell and the gis chunk).
+ *
+ * Features:
+ * - dock position (right / bottom, default right) and max panes on screen (1 / 2 / 3, default 1) persist to localStorage;
+ * - dock width/height persist to localStorage;
+ * - page-by-page paging (1-2 -> 3-4): only the current page's iframes are mounted (leaving a page unmounts it, protecting the WebGL context limit);
+ * - merges server session panes (AI tool webgis_open_html_pane or workspace drag registration) with local browser File srcdoc panes;
+ * - shares the global fileDragging flag: dragging a new file over an existing iframe sets pointer-events:none so events are not swallowed.
  */
 import { useSyncExternalStore } from 'react'
 
@@ -33,11 +42,11 @@ export interface ServerHtmlPaneEntry {
 export interface ClientHtmlPane {
   id: string
   title: string
-  /** 服务端令牌静态地址（/webgis/html-pane/<token>/...）。 */
+  /** 服务端令牌静态地址（/webgis/html-pane/<token>/...）。 / Server token-based static URL (/webgis/html-pane/<token>/...). */
   url?: string
-  /** 浏览器本地 File 拖入无宿主机路径时回退 srcdoc 渲染（仅 HTML）。 */
+  /** 浏览器本地 File 拖入无宿主机路径时回退 srcdoc 渲染（仅 HTML）。 / Falls back to srcdoc rendering for a local browser File with no host path (HTML only). */
   srcDoc?: string
-  /** 浏览器本地图片 / MP4 文件 ObjectURL（关闭时自动 revoke）。 */
+  /** 浏览器本地图片 / MP4 文件 ObjectURL（关闭时自动 revoke）。 / ObjectURL for local browser image / MP4 files (revoked automatically on close). */
   blobUrl?: string
   mediaKind: PaneMediaKind
   sourcePath?: string
@@ -53,7 +62,7 @@ export interface IframePanesSnapshot {
   dockHeightPx: number
   page: number
   collapsed: boolean
-  /** 用户主动通过「打开 ▸ 网页HTML/多媒体」展开的空面板标记。 */
+  /** 用户主动通过「打开 ▸ 网页HTML/多媒体」展开的空面板标记。 / Marks an empty panel opened by the user via "Open > Web HTML/Media". */
   panelOpen: boolean
   maximizedId: string | null
   fileDragging: boolean
@@ -168,7 +177,7 @@ function getStore(): InternalStore {
   return g[KEY_STORE]!
 }
 
-/** 跳转到包含指定 paneId 的那一页（按页翻页）。 */
+/** 跳转到包含指定 paneId 的那一页（按页翻页）。 / Jump to the page containing the given paneId (page-by-page paging). */
 function focusPaneById(s: InternalStore, paneId: string | null | undefined): void {
   if (!paneId) return
   const all = [...s.serverPanes, ...s.localPanes]
@@ -189,7 +198,7 @@ export const iframePanesStore = {
   getSnapshot(): IframePanesSnapshot {
     return getStore().snapshot
   },
-  /** 从 /webgis/state 同步服务端注册的 HTML 窗格清单。 */
+  /** 从 /webgis/state 同步服务端注册的 HTML 窗格清单。 / Sync the server-registered HTML pane list from /webgis/state. */
   syncFromServer(
     panes: ServerHtmlPaneEntry[],
     seq: number,
@@ -214,7 +223,7 @@ export const iframePanesStore = {
     }
     emit(s)
   },
-  /** 会话切换时清空当前视图并重置序号，等待新会话 /webgis/state 回填。 */
+  /** 会话切换时清空当前视图并重置序号，等待新会话 /webgis/state 回填。 / On session switch, clear the current view and reset the sequence, then wait for the new session's /webgis/state. */
   resetForSessionSwitch(): void {
     const s = getStore()
     for (const p of s.localPanes) {
@@ -230,14 +239,14 @@ export const iframePanesStore = {
     s.maximizedId = null
     emit(s)
   },
-  /** 用户通过「打开 ▸ 网页HTML/多媒体」主动打开面板（即使当前尚无文件）。 */
+  /** 用户通过「打开 ▸ 网页HTML/多媒体」主动打开面板（即使当前尚无文件）。 / The user opens the panel via "Open > Web HTML/Media" (even before any file exists). */
   openPanel(): void {
     const s = getStore()
     s.panelOpen = true
     s.collapsed = false
     emit(s)
   },
-  /** 添加一个纯浏览器本地 srcDoc HTML 窗格（无宿主机路径时的兜底）。 */
+  /** 添加一个纯浏览器本地 srcDoc HTML 窗格（无宿主机路径时的兜底）。 / Add a browser-local srcDoc HTML pane (fallback when there is no host path). */
   addLocalPane(title: string, srcDoc: string): ClientHtmlPane {
     const s = getStore()
     const id = `local_pane_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
@@ -255,7 +264,7 @@ export const iframePanesStore = {
     emit(s)
     return pane
   },
-  /** 添加浏览器本地图片或 MP4 视频窗格（无宿主机路径时用 ObjectURL）。 */
+  /** 添加浏览器本地图片或 MP4 视频窗格（无宿主机路径时用 ObjectURL）。 / Add a browser-local image or MP4 video pane (uses an ObjectURL when there is no host path). */
   addLocalMediaPane(title: string, blobUrl: string, mediaKind: 'image' | 'video'): ClientHtmlPane {
     const s = getStore()
     const id = `local_media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
@@ -273,7 +282,7 @@ export const iframePanesStore = {
     emit(s)
     return pane
   },
-  /** 移除本地 srcDoc / 媒体窗格（服务端窗格走 POST /webgis/html-pane/close 并乐观移除）。 */
+  /** 移除本地 srcDoc / 媒体窗格（服务端窗格走 POST /webgis/html-pane/close 并乐观移除）。 / Remove a local srcDoc / media pane (server panes go through POST /webgis/html-pane/close and are removed optimistically). */
   removePaneOptimistic(id: string): ClientHtmlPane | null {
     const s = getStore()
     const hitServer = s.serverPanes.find((p) => p.id === id)
@@ -317,7 +326,7 @@ export const iframePanesStore = {
   setMaxVisible(maxVisible: IframeMaxVisible): void {
     const s = getStore()
     if (s.maxVisible === maxVisible) return
-    // 保持当前页首项尽可能仍在可视页内
+    // 保持当前页首项尽可能仍在可视页内 / Keep the current page's first item within the visible page where possible
     const firstVisibleIdx = s.page * s.maxVisible
     s.maxVisible = maxVisible
     s.page = Math.floor(firstVisibleIdx / maxVisible)
@@ -373,7 +382,7 @@ export function useIframePanes(): IframePanesSnapshot {
   return useSyncExternalStore(iframePanesStore.subscribe, iframePanesStore.getSnapshot)
 }
 
-/** 计算按页切片后的当前页窗格与分页元数据（纯函数，便于单测）。 */
+/** 计算按页切片后的当前页窗格与分页元数据（纯函数，便于单测）。 / Compute the current page's panes and pagination metadata after slicing by page (pure function, easy to unit test). */
 export function computeIframePageSlice<T extends { id: string }>(
   panes: readonly T[],
   page: number,

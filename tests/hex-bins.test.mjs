@@ -14,7 +14,7 @@ function grid(n, start = 0, span = 0.2) {
   return featureCollection(feats)
 }
 
-test('hexbinFC: 原始点（无 density）→ 蜂窝面，count 总和 = 点数', () => {
+test('hexbinFC: 原始点（无 density）→ 蜂窝面，count 总和 = 点数 / raw points without density become hex cells whose counts sum to the point count', () => {
   const fc = grid(12)
   const hex = hexbinFC(fc)
   assert.equal(hex.type, 'FeatureCollection')
@@ -28,7 +28,7 @@ test('hexbinFC: 原始点（无 density）→ 蜂窝面，count 总和 = 点数'
   }
 })
 
-test('hexbinFC: 带 density → 每格 density 求和，总密度 ≈ 输入总密度', () => {
+test('hexbinFC: 带 density → 每格 density 求和，总密度 ≈ 输入总密度 / with density each cell sums its density and the total matches the input total', () => {
   const feats = []
   for (let i = 0; i < 8; i++) {
     for (let j = 0; j < 8; j++) {
@@ -46,12 +46,12 @@ test('hexbinFC: 带 density → 每格 density 求和，总密度 ≈ 输入总�
   }
 })
 
-test('hexbinFC: 空输入 → 空 FeatureCollection', () => {
+test('hexbinFC: 空输入 → 空 FeatureCollection / empty input yields an empty FeatureCollection', () => {
   const hex = hexbinFC(featureCollection([]))
   assert.equal(hex.features.length, 0)
 })
 
-test('hexbinFC: 每个六边形是闭合的 6 顶点 Polygon', () => {
+test('hexbinFC: 每个六边形是闭合的 6 顶点 Polygon / every hexagon is a closed 6-vertex Polygon', () => {
   const hex = hexbinFC(grid(10))
   for (const f of hex.features) {
     const ring = f.geometry.coordinates[0]
@@ -62,19 +62,19 @@ test('hexbinFC: 每个六边形是闭合的 6 顶点 Polygon', () => {
   }
 })
 
-test('hexbinFC: 确定性（同输入两次结果一致）', () => {
+test('hexbinFC: 确定性（同输入两次结果一致） / output is deterministic for the same input', () => {
   const fc = grid(10)
   assert.deepEqual(hexbinFC(fc), hexbinFC(fc))
 })
 
-test('hexbinFC: MultiPoint 展开归并', () => {
+test('hexbinFC: MultiPoint 展开归并 / MultiPoint geometries are expanded and merged', () => {
   const mp = feature({ type: 'MultiPoint', coordinates: [[0, 0], [0.5, 0.5]] })
   const hex = hexbinFC(featureCollection([mp]))
   const total = hex.features.reduce((s, f) => s + (f.properties.count ?? 0), 0)
   assert.equal(total, 2)
 })
 
-test('pickHexSizeMeters: 面积越大格距越大，且预测格数不超上限', () => {
+test('pickHexSizeMeters: 面积越大格距越大，且预测格数不超上限 / larger extents get larger cells while the predicted cell count stays under the cap', () => {
   const small = pickHexSizeMeters(10000, 5000)
   const large = pickHexSizeMeters(100000, 50000)
   assert.ok(large >= small, '大面积 → 更大格距')

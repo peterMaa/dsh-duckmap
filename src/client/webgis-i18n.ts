@@ -1,27 +1,33 @@
 /**
  * WebGIS 插件 i18n：DSH 官方 locale 框架（@deepseek-ai/dsh-client-locale）的 zh/en 双语词典。
+ * WebGIS plugin i18n: zh/en bilingual dictionary for the official DSH locale framework (@deepseek-ai/dsh-client-locale).
  *
- * 规则：
+ * 规则 / Rules:
  * - 本文件只允许 shell 引用（index.tsx 的 apply 里 installWebgisLocale）。懒 chunk（gis/deck/draw/export）
  *   一律不 value-import 本文件（会复制词典进 chunk 漂移），组件通过 props 收到 `t`，只用 `import type`。
+ *   Only the shell entry (installWebgisLocale in index.tsx apply) may value-import this file. Lazy chunks
+ *   (gis/deck/draw/export) must never value-import it (which would duplicate the dictionary); components receive `t` via props and only use `import type`.
  * - 键集由 zh 驱动（`WebgisKey = keyof typeof zh`），en 必须逐键成对——缺键/多余键是编译错误。
+ *   Keys are driven by `zh` (`WebgisKey = keyof typeof zh`), and `en` must match 1:1 — missing or extra keys fail compilation.
  * - 值支持 `{name}` 占位符（框架在 t(key, params) 时替换）；`{z}/{x}/{y}` 之类不在 params 里的
  *   `{...}` 保持字面量，可安全放词典值。
+ *   Values support `{name}` placeholders replaced by `t(key, params)`; unmatched `{...}` tokens like `{z}/{x}/{y}` remain literal.
  * - 命名空间在 LocaleNamespaceMap 增补后，DSH 渲染器会给声明了 `locale:'webgis'` 的 slot 入口注入
  *   `t` prop（语言切换时新引用 → 组件自动重渲染）。
+ *   Augmenting `LocaleNamespaceMap` instructs the DSH renderer to inject `t` into slot entries declaring `locale: 'webgis'` (new reference on locale switch triggers re-render).
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-// 仅类型副作用：把 ctx.locale / LocaleRuntime / LocaleId 等类型并入程序（值 import 会被 tsdown purity 拒绝）。
+// 仅类型副作用：把 ctx.locale / LocaleRuntime / LocaleId 等类型并入程序（值 import 会被 tsdown purity 拒绝）。 / Type-only side effect: merge ctx.locale / LocaleRuntime / LocaleId types into the program (value imports are rejected by tsdown purity).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
 export const WEBGIS_NS = 'webgis'
 
-/** 词典键集的中文权威表（键 = 英文点分名；值 = 中文文案）。en 与之逐键对齐。 */
+/** 词典键集的中文权威表（键 = 英文点分名；值 = 中文文案）。en 与之逐键对齐。 / Authoritative Chinese dictionary (dot-separated keys -> Chinese copy); `en` aligns 1:1 with every key. */
 const zh = {
-  // ---- 通用 / 格式化 ----
+  // ---- 通用 / 格式化 | Common / Formatting ----
   'meta.lang': 'zh',
-  // ---- GIS surface：地图懒加载占位 / 模式切换按钮 ----
+  // ---- GIS surface：地图懒加载占位 / 模式切换按钮 | GIS surface: map lazy-load placeholder & mode toggle ----
   'layout.resizeHint': '拖动调整对话栏宽度（地图随之变宽/变窄）',
   'gis.mapLoading': '加载地图中…',
   'gis.mapLoadFailed': '地图加载失败（点击重进 Web地图模式重试）',
@@ -29,14 +35,14 @@ const zh = {
   'mode.toGis': '切换到 Web地图模式',
   'mode.shortGis': 'Web地图模式',
   'mode.shortTraditional': '常规模式',
-  // ---- 新对话模式选择器 ----
+  // ---- 新对话模式选择器 | New conversation mode selector ----
   'mode.chooseTitle': '选择对话模式',
   'mode.chooseSub': 'Web地图模式下，DuckMap 地图将填满对话页面',
   'mode.traditional': '常规模式',
   'mode.traditionalDesc': '普通对话界面',
   'mode.gis': 'Web地图模式',
   'mode.gisDesc': 'DuckMap 地图 + 对话',
-  // ---- gis chunk：图层面板（LayerPanel） ----
+  // ---- gis chunk：图层面板（LayerPanel） | gis chunk: LayerPanel ----
   'layer.panelIconTitle': '展开图层列表（按住可拖动）',
   'layer.panelDragTitle': '按住可拖动面板',
   'layer.collapseIconTitle': '点击收起为悬浮图标',
@@ -175,7 +181,7 @@ const zh = {
   'layerProps.colName': '字段名',
   'layerProps.colType': '类型',
   'layerProps.colSample': '样例值',
-  // ---- gis chunk：属性抽屉 / 底图切换器 ----
+  // ---- gis chunk：属性抽屉 / 底图切换器 | gis chunk: attribute drawer & basemap switcher ----
   'attr.loadError': '属性加载失败',
   'attr.title': '{name} · {total} 要素',
   'attr.close': '关闭',
@@ -185,7 +191,7 @@ const zh = {
   'attr.next': '下一页',
   'attr.loading': '加载中…',
   'attr.empty': '该图层无属性字段',
-  // ---- gis chunk：地图样式抽屉（StyleDrawer） ----
+  // ---- gis chunk：地图样式抽屉（StyleDrawer） | gis chunk: map style drawer (StyleDrawer) ----
   'style.drawerTitle': '符号系统',
   'style.headerTitle': '符号系统 · {name}',
   'style.symbologyTitle': '主要符号系统',
@@ -254,12 +260,12 @@ const zh = {
   'style.colorFill': '填充',
   'style.colorLabel': '地名',
   'style.resetDefault': '恢复默认',
-  // ---- gis chunk：点击属性浮窗 ----
+  // ---- gis chunk：点击属性浮窗 | gis chunk: feature click attribute popup ----
   'popup.empty': '（该要素无属性字段）',
   'popup.viewAll': '查看全部 {n} 个属性',
   'popup.clusterTitle': '{n} 个点重合在这里',
   'popup.clusterShown': '已显示前 {n} 条（共 {total} 条），完整数据可在属性表查看',
-  // ---- draw chunk：绘图工具条 ----
+  // ---- draw chunk：绘图工具条 | draw chunk: drawing toolbar ----
   'draw.point': '点',
   'draw.line': '线',
   'draw.polygon': '面',
@@ -271,7 +277,7 @@ const zh = {
   'draw.save': '保存',
   'draw.done': '完成',
   'draw.defaultLayerName': '绘制图层',
-  // ---- export chunk：出图弹窗 + 图例抽样注记 ----
+  // ---- export chunk：出图弹窗 + 图例抽样注记 | export chunk: map export dialog & legend sampling note ----
   'legend.sampled': '（共 {total}，抽样 {count}）',
   'export.title': '出图',
   'export.close': '关闭',
@@ -336,7 +342,7 @@ const zh = {
   'basemap.tiandituImg': '天地图影像',
   'basemap.osmLiberty': 'OSM Liberty',
   'basemap.needTiandituKey': '需先在插件配置的「天地图」中填写密钥（console.tianditu.gov.cn 申请）',
-  // ---- 对话文件一键上图（右键菜单 / 拖拽 / 左侧唤醒热区） ----
+  // ---- 对话文件一键上图（右键菜单 / 拖拽 / 左侧唤醒热区） | One-step file mapping from chat (context menu / drag-and-drop / left wake zone) ----
   'entry.openInGis': '用 GIS 窗口打开',
   'entry.wakeTitle': '松手开启 GIS 窗口并上图',
   'entry.wakeSub': '支持 .rgis/.rgispkg 工程、Excel (.xlsx/.xls)、CSV、GeoJSON、Shapefile · 自动识别经纬度或省市区/地址',
@@ -345,7 +351,7 @@ const zh = {
   'entry.loading': '正在解析并上图：{name}…',
   'entry.loadOk': '已上图：{msg}',
   'entry.loadFail': '上图失败：{msg}',
-  // ---- RustGIS 工程导入 / 导出 ----
+  // ---- RustGIS 工程导入 / 导出 | RustGIS project import / export ----
   'project.saveBtn': '保存',
   'project.saveTitle': '一键保存到当前工作目录，或另存为 .rgis 工程文件',
   'project.saveDialogTitle': '保存项目',
@@ -362,14 +368,14 @@ const zh = {
   'project.cancelBtn': '取消',
   'project.referencePrefilled': '已把「引用原会话」填入输入框，确认后点发送即可',
   'project.referencePrefillFailed': '已识别到原会话引用，但未能自动填入输入框',
-  // ---- 地图底部状态条（当前缩放 / 视窗范围）----
+  // ---- 地图底部状态条（当前缩放 / 视窗范围） | Bottom map status bar (current zoom & viewport center) ----
   'mapinfo.title': '当前缩放级别与中心点坐标',
   'mapinfo.editHint': '双击编辑缩放级别与中心经纬度；回车应用，Esc 取消',
   'mapinfo.invalid': '请输入有效的数字',
   'mapinfo.zoom': '缩放',
   'mapinfo.lng': '经度',
   'mapinfo.lat': '纬度',
-  // ---- 测量（GIS 地图内：线长 / 闭合面周长+面积 / 吸附）----
+  // ---- 测量（GIS 地图内：线长 / 闭合面周长+面积 / 吸附） | Measurement (line length / closed polygon perimeter + area / point snapping) ----
   'toolbar.title': '地图工具',
   'toolbar.collapse': '收起地图工具',
   'measure.title': '测量',
@@ -380,7 +386,7 @@ const zh = {
   'measure.total': '合计',
   'measure.perimeter': '周长',
   'measure.area': '面积',
-  // ---- DSH 设置 → 插件 → WebGIS：卡片通用 ----
+  // ---- DSH 设置 → 插件 → WebGIS：卡片通用 | DSH Settings -> Plugins -> WebGIS: common card strings ----
   'settings.collapse': '收起设置',
   'settings.expand': '展开设置',
   'settings.unsaved': '未保存',
@@ -398,7 +404,7 @@ const zh = {
   'settings.pluginAriaEnable': '开启 DuckMap 插件',
   'settings.author': '作者：{name}',
   'settings.feedback': '欢迎交流咩~：{email}',
-  // ---- 高德开放平台子区 ----
+  // ---- 高德开放平台子区 | AMap Open Platform subsection ----
   'amap.cardName': '高德开放平台',
   'amap.cardDesc': 'Web 服务 API Key（用于 Excel/文档详细地址地理编码与行政区边界上图；底图浏览免 Key）',
   'amap.keyLabel': 'Web 服务密钥（Key）',
@@ -406,7 +412,7 @@ const zh = {
   'amap.keyHintSet': '已加密存入 DSH 凭据库（仅回显前 4 位与后 4 位）；已启用街道/POI 级地址自动转点与精确行政区转面。',
   'amap.keyHintEmpty': '高德底图无需填 Key 即可正常使用。在 lbs.amap.com 创建「Web服务」Key 并填入后，无经纬度表格中的详细门牌/POI 地址也可精确编码上图（未填时使用内置中国省市区县离线库匹配）。',
   'amap.clearBtn': '清除密钥',
-  // ---- 天地图子区 ----
+  // ---- 天地图子区 | Tianditu subsection ----
   'tianditu.cardName': '天地图',
   'tianditu.cardDesc': '影像 / 矢量地图服务与访问密钥（console.tianditu.gov.cn 申请）',
   'tianditu.vectorLabel': '矢量地图服务（vec_w / cva_w 注记）',
@@ -417,7 +423,7 @@ const zh = {
   'tianditu.keyPh': '粘贴天地图 key',
   'tianditu.keyHintSet': '已保存密钥，再次查看只显示前 4 位和后 4 位；留空或保持掩码保存 = 不修改密钥。',
   'tianditu.keyHintEmpty': '在 console.tianditu.gov.cn 申请 key；填写后所选服务才会在底图切换器中启用。',
-  // ---- 数据库源子区 ----
+  // ---- 数据库源子区 | Database sources subsection ----
   'postgis.cardName': '数据库源',
   'postgis.cardDesc': 'PostgreSQL / PostGIS 与 DuckDB 文件数据源，地图图层与 AI 查库共用',
   'postgis.pgHostHint': '数据库主机地址。',
@@ -445,7 +451,7 @@ const zh = {
   'postgis.actionClear': '清除库结构',
   'postgis.actionDone': '{name} 完成',
   'postgis.footerHint': '「重新读取库结构」= AI 参考的数据库结构 prompt 更新；「清除」= 删除，AI 下次查库前会自动重新扫描。',
-  // ---- 视觉模型子区 ----
+  // ---- 视觉模型子区 | Vision model subsection ----
   'vision.cardName': '视觉模型',
   'vision.cardDesc': '文本模型在地图对话中委托分析的视觉模型',
   'vision.providerLabel': 'Provider 路由',
@@ -454,7 +460,7 @@ const zh = {
   'vision.modelLabel': '模型 id',
   'vision.modelPh': '如 qwen-vl-max',
   'vision.modelHint': '视觉模型 id。主模型为文本模型时，由它分析地图截图。',
-  // ---- 叠加地图服务子区 ----
+  // ---- 叠加地图服务子区 | Overlay map services subsection ----
   'overlay.cardName': '叠加地图服务',
   'overlay.cardDesc': 'WMTS / WMS / XYZ 光栅叠加层，铺在底图之上',
   'overlay.ariaHide': '隐藏',
@@ -469,7 +475,7 @@ const zh = {
   'overlay.urlPh': 'URL 模板',
   'overlay.tileSizePh': 'tileSize（可选，128–512）',
   'overlay.add': '添加',
-  // ---- 帮助改进 ----
+  // ---- 帮助改进 | Help Improve (Telemetry & Feedback) ----
   'telemetry.cardName': '帮助改进',
   'telemetry.cardDesc': '匿名最小化方式帮助DuckMap进步',
   'telemetry.enableLabel': '开启帮助改进',
@@ -507,7 +513,7 @@ const zh = {
   'telemetry.bannerDesc': '是否愿意开启匿名使用统计（仅收集版本号、模型名与功能耗时，绝不收集对话、路径、坐标或密钥）？随时可在插件设置中关闭。',
   'telemetry.bannerAccept': '同意开启',
   'telemetry.bannerDecline': '暂不开启',
-  // ---- V-0.2.3: 地图分屏 HTML 视图（iframe panes） ----
+  // ---- V-0.2.3: 地图分屏 HTML 视图（iframe panes） | V-0.2.3: Split-screen HTML views (iframe panes) ----
   'iframe.menuOpenHtml': '分屏打开 HTML 文件…',
   'iframe.title': '网页 / 多媒体',
   'iframe.emptyTitle': '网页 HTML / 多媒体面板',
@@ -532,7 +538,7 @@ const zh = {
   'iframe.restorePane': '退出单屏放大',
   'iframe.maximizePane': '单屏放大查看',
   'iframe.closePane': '关闭此视图',
-  // ---- V-0.2.3: TripsLayer 轨迹动画控制条 ----
+  // ---- V-0.2.3: TripsLayer 轨迹动画控制条 | V-0.2.3: TripsLayer trajectory animation controls ----
   'trips.barLabel': '轨迹动画播放控制',
   'trips.play': '播放轨迹动画',
   'trips.pause': '暂停轨迹动画',
@@ -548,7 +554,7 @@ const zh = {
   'trips.basePathTip': '叠加/隐藏半透明全路径底线',
   'trips.loopOn': '循环播放已开启（点击关闭）',
   'trips.loopOff': '循环播放已关闭（点击开启）',
-  // ---- V-0.2.3: Tile3DLayer 配置与图层弹窗 ----
+  // ---- V-0.2.3: Tile3DLayer 配置与图层弹窗 | V-0.2.3: Tile3DLayer credentials & layer dialog ----
   'tile3d.cardName': '3D Tiles 密钥',
   'tile3d.cardDesc': 'Cesium Ion Access Token 与 Google Photorealistic 3D Tiles API Key',
   'tile3d.cesiumLabel': 'Cesium Ion Access Token',
@@ -577,7 +583,7 @@ const zh = {
   'tile3d.addedOk': '已添加 3D Tiles 图层',
   'tile3d.loadFailed': '3D Tiles 加载失败：{msg}',
   'tile3d.gcj02Warn': '提示：3D Tiles 使用 WGS-84 坐标，与当前高德底图可能存在百米级偏移，建议切换为 OSM Liberty 或 Esri 影像底图',
-  // ---- V-0.3.1: 全局资源配置中心（在线地图服务 + 基础底图方案） ----
+  // ---- V-0.3.1: 全局资源配置中心（在线地图服务 + 基础底图方案） | V-0.3.1: Global resource center (online map services & basemap schemes) ----
   'onlineSvc.cardName': '在线地图服务',
   'onlineSvc.cardDesc': '统一管理高德、天地图、Esri、3D Tiles 密钥与自定义在线地图服务',
   'onlineSvc.providerLabel': '发布源',
@@ -683,7 +689,7 @@ const zh = {
 
 export type WebgisKey = keyof typeof zh
 
-/** 跨组件共享的翻译函数类型（值 = 'webgis' 命名空间的词典键 union + 通用 common 键）。 */
+/** 跨组件共享的翻译函数类型（值 = 'webgis' 命名空间的词典键 union + 通用 common 键）。 / Shared translation function type across components (union of 'webgis' namespace keys + common keys). */
 export type WebgisT = TranslateNS<'webgis'>
 
 const en: Record<WebgisKey, string> = {
@@ -1325,14 +1331,14 @@ const en: Record<WebgisKey, string> = {
   'addDb.fnBtn': 'Functions',
 }
 
-/** 把本命名空间并入 DSH 官方 LocaleNamespaceMap：register 处的 typed 约束与 `t` seat 都依赖它。 */
+/** 把本命名空间并入 DSH 官方 LocaleNamespaceMap：register 处的 typed 约束与 `t` seat 都依赖它。 / Merge this namespace into DSH's LocaleNamespaceMap for typed `register` constraints and `t` prop injection. */
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     webgis: WebgisKey
   }
 }
 
-/** 在 shell apply 时注册词典（须在 slots.register 之前，且包 ctx.effect 随作用域回收；重复注册会抛错）。 */
+/** 在 shell apply 时注册词典（须在 slots.register 之前，且包 ctx.effect 随作用域回收；重复注册会抛错）。 / Register the locale dictionary during shell `apply` (must run before `slots.register` inside `ctx.effect` for automatic disposal; duplicate registration throws). */
 export function installWebgisLocale(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(WEBGIS_NS, { zh, en }))
 }

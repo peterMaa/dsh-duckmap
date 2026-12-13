@@ -9,22 +9,33 @@
  *
  * 只做归并、不重算核密度——切换展示方式不触发任何服务端计算。
  * 全部用局部米制坐标，规避球面经纬度直接取样的形变。
+ *
+ * Hexagonal binning for heatmaps (pure function, testable in both browser and Node).
+ *
+ * Assigns point features to hexagonal cells (pointy-top axial coordinates, same as Red Blob Games)
+ * and outputs hexagonal Polygon features covering the whole extent:
+ * - Features carrying a `density` property → sum density per cell (reuses kernel-density results);
+ * - No `density` → count points per cell (count).
+ * Empty cells are emitted too (density:0 / count:0) so the honeycomb surface stays complete.
+ *
+ * Binning only — kernel density is never recomputed, so switching display modes triggers no server-side computation.
+ * Uses local metric coordinates throughout to avoid distortion from sampling spherical lon/lat directly.
  */
 
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 
-/** 蜂窝格数上限（超出会放大格距，控制渲染成本）。 */
+/** 蜂窝格数上限（超出会放大格距，控制渲染成本）。 / Max number of hex cells (beyond this the cell size is enlarged to bound rendering cost). */
 export const MAX_HEX_CELLS = 12000
-/** 目标：bbox 短边约分成 40 个六边形。 */
+/** 目标：bbox 短边约分成 40 个六边形。 / Target: split the shorter bbox side into about 40 hexagons. */
 export const TARGET_DIVISIONS = 40
-/** 最小格距（米）。 */
+/** 最小格距（米）。 / Minimum cell size (meters). */
 export const MIN_HEX_METERS = 30
 
 const DEG_LAT_PER_M = 1 / 110540
 const degLonPerM = (lat: number): number => 1 / (111320 * Math.cos((lat * Math.PI) / 180))
 const SQRT3 = Math.sqrt(3)
 
-/** 依据 bbox 尺寸（米）选一个合适的六边形格距（米）：短边 /40，超格数上限再放大。 */
+/** 依据 bbox 尺寸（米）选一个合适的六边形格距（米）：短边 /40，超格数上限再放大。 / Pick a suitable hex cell size in meters from the bbox dimensions (meters): shorter side / 40, enlarged again if it exceeds the cell cap. */
 export function pickHexSizeMeters(widthM: number, heightM: number): number {
   let cell = Math.min(widthM, heightM) / TARGET_DIVISIONS
   const predicted = (widthM * heightM * 1.1547) / (cell * cell)
@@ -34,7 +45,7 @@ export function pickHexSizeMeters(widthM: number, heightM: number): number {
   return Math.max(MIN_HEX_METERS, cell)
 }
 
-/** 轴向坐标取整（标准 hexRound：三轴取整后把偏差最大的轴用另外两轴修正）。 */
+/** 轴向坐标取整（标准 hexRound：三轴取整后把偏差最大的轴用另外两轴修正）。 / Axial-coordinate rounding (standard hexRound: round all three axes, then fix the axis with the largest error using the other two). */
 function hexRound(q: number, r: number): [number, number] {
   const s = -q - r
   let rq = Math.round(q)
@@ -55,7 +66,7 @@ interface HexAcc {
   count: number
 }
 
-/** 点要素 → 蜂窝 Polygon 要素。cellSizeMeters 缺省时按输入 bbox 自动选。 */
+/** 点要素 → 蜂窝 Polygon 要素。cellSizeMeters 缺省时按输入 bbox 自动选。 / Point features → hexagonal Polygon features. When cellSizeMeters is omitted, it is chosen automatically from the input bbox. */
 export function hexbinFC(input: FeatureCollection, cellSizeMeters?: number): FeatureCollection<Polygon> {
   const pts: Array<{ lng: number; lat: number; density: number }> = []
   let hasDensity = false
@@ -89,7 +100,7 @@ export function hexbinFC(input: FeatureCollection, cellSizeMeters?: number): Fea
   const heightM = (n - s) / DEG_LAT_PER_M
   let cell = cellSizeMeters ?? pickHexSizeMeters(widthM, heightM)
 
-  // 归并 + 超格保护（一次）：轴向菱形格数超上限 → 放大格距重跑。
+  // 归并 + 超格保护（一次）：轴向菱形格数超上限 → 放大格距重跑。 / Merge + oversize protection (single pass): if the axial diamond cell count exceeds the cap, enlarge the cell size and rerun.
   const hexes = new Map<string, HexAcc>()
   for (let attempt = 0; attempt < 2; attempt++) {
     hexes.clear()
@@ -119,7 +130,7 @@ export function hexbinFC(input: FeatureCollection, cellSizeMeters?: number): Fea
       continue
     }
 
-    // 生成整片蜂窝（qmin-1..qmax+1 × rmin-1..rmax+1，含空格子）。
+    // 生成整片蜂窝（qmin-1..qmax+1 × rmin-1..rmax+1，含空格子）。 / Generate the whole honeycomb (qmin-1..qmax+1 × rmin-1..rmax+1, including empty cells).
     const out: Feature<Polygon>[] = []
     for (let q = qmin - 1; q <= qmax + 1; q++) {
       for (let r = rmin - 1; r <= rmax + 1; r++) {

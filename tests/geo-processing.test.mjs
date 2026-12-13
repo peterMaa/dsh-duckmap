@@ -52,7 +52,7 @@ const layerB = makeResultLayer({
   source: 'gis-result',
 })
 
-test('normalizeFC 支持 FC / Feature / Geometry，非法输入抛错', () => {
+test('normalizeFC 支持 FC / Feature / Geometry，非法输入抛错 / normalizeFC accepts FC / Feature / Geometry and throws on invalid input', () => {
   const fcInput = featureCollection([square(0, 0, 1, 1)])
   assert.equal(normalizeFC(fcInput).type, 'FeatureCollection')
   const feat = square(0, 0, 1, 1)
@@ -63,7 +63,7 @@ test('normalizeFC 支持 FC / Feature / Geometry，非法输入抛错', () => {
   assert.throws(() => normalizeFC(null))
 })
 
-test('cleanFeatureCollection 丢弃 null/缺失几何', () => {
+test('cleanFeatureCollection 丢弃 null/缺失几何 / cleanFeatureCollection drops null or missing geometries', () => {
   const dirty = featureCollection([
     square(0, 0, 1, 1),
     { type: 'Feature', properties: {}, geometry: null },
@@ -83,7 +83,7 @@ test('bboxOf / geometryTypesOf', () => {
   ])), ['Point'])
 })
 
-test('makeResultLayer 计算汇总字段，summarize 摘掉 geojson，mode 默认 points 且透传', () => {
+test('makeResultLayer 计算汇总字段，summarize 摘掉 geojson，mode 默认 points 且透传 / makeResultLayer computes summary fields, summarize strips geojson, mode defaults to points and is passed through', () => {
   assert.equal(layerA.featureCount, 1)
   assert.deepEqual(layerA.bbox, [0, 0, 10, 10])
   assert.deepEqual(layerA.geometryTypes, ['Polygon'])
@@ -98,7 +98,7 @@ test('makeResultLayer 计算汇总字段，summarize 摘掉 geojson，mode 默�
   assert.equal(heat.mode, 'hex', '显式 mode 生效')
 })
 
-test('守卫函数', () => {
+test('守卫函数 / guard functions', () => {
   assert.equal(requireLayer([layerA], 'a').id, 'a')
   assert.match(requireLayer([layerA], 'nope'), /找不到图层/)
   assert.equal(requireFeatures(layerA), null)
@@ -115,7 +115,7 @@ test('守卫函数', () => {
   assert.match(requireField(layerA, 'nope'), /没有字段/)
 })
 
-test('opBuffer 生成扩大的面', () => {
+test('opBuffer 生成扩大的面 / opBuffer generates expanded polygons', () => {
   const out = opBuffer(layerA, 0.5, 'degrees')
   assert.equal(out.type, 'FeatureCollection')
   assert.equal(out.features.length, 1)
@@ -123,7 +123,7 @@ test('opBuffer 生成扩大的面', () => {
   assert.ok(b[0] < 0 && b[1] < 0 && b[2] > 10 && b[3] > 10, `bbox 应外扩: ${b}`)
 })
 
-test('opCentroids 逐要素产出点', () => {
+test('opCentroids 逐要素产出点 / opCentroids produces one point per feature', () => {
   const two = makeResultLayer({
     id: 't', name: '两个面',
     geojson: featureCollection([square(0, 0, 5, 5), square(6, 6, 9, 9)]),
@@ -134,7 +134,7 @@ test('opCentroids 逐要素产出点', () => {
   assert.equal(out.features[0].geometry.type, 'Point')
 })
 
-test('opConvexHull 点集凸包', () => {
+test('opConvexHull 点集凸包 / opConvexHull computes the convex hull of a point set', () => {
   const pts = makeResultLayer({
     id: 'p', name: '点',
     geojson: featureCollection([
@@ -149,12 +149,12 @@ test('opConvexHull 点集凸包', () => {
   assert.match(out.features[0].geometry.type, /Polygon/)
 })
 
-test('opBBoxPolygon 外接矩形', () => {
+test('opBBoxPolygon 外接矩形 / opBBoxPolygon builds the bounding rectangle', () => {
   const out = opBBoxPolygon(layerA)
   assert.deepEqual(out.features[0].geometry.coordinates[0][0], [0, 0])
 })
 
-test('opDissolve 按字段合并 / 全图合并', () => {
+test('opDissolve 按字段合并 / 全图合并 / opDissolve merges by field / merges the whole layer', () => {
   const two = makeResultLayer({
     id: 'd', name: '两地块',
     geojson: featureCollection([
@@ -172,7 +172,7 @@ test('opDissolve 按字段合并 / 全图合并', () => {
   assert.deepEqual(bboxOf(all), [0, 0, 25, 25])
 })
 
-test('opSimplify 减少坐标数量', () => {
+test('opSimplify 减少坐标数量 / opSimplify reduces the number of coordinates', () => {
   const wavy = polygon([[
     [0, 0], [1, 0.01], [2, 0], [3, 0.01], [4, 0], [5, 0.01], [6, 0], [7, 0.01],
     [7, 1], [6, 1.01], [5, 1], [4, 1.01], [3, 1], [2, 1.01], [1, 1], [0, 1], [0, 0],
@@ -184,7 +184,7 @@ test('opSimplify 减少坐标数量', () => {
   assert.ok(after < before)
 })
 
-test('opExplode 拆分多部件', () => {
+test('opExplode 拆分多部件 / opExplode splits multi-part geometries', () => {
   const multi = feature({
     type: 'MultiPolygon',
     coordinates: [[[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], [[[3, 3], [4, 3], [4, 4], [3, 4], [3, 3]]]],
@@ -195,7 +195,7 @@ test('opExplode 拆分多部件', () => {
   assert.equal(out.features[0].geometry.type, 'Polygon')
 })
 
-test('opIntersect / opClip 得到 5×5 重叠区', () => {
+test('opIntersect / opClip 得到 5×5 重叠区 / opIntersect / opClip yields the 5x5 overlap area', () => {
   const inter = opIntersect(layerA, layerB)
   assert.equal(inter.features.length, 1)
   assert.deepEqual(bboxOf(inter), [5, 5, 10, 10])
@@ -203,7 +203,7 @@ test('opIntersect / opClip 得到 5×5 重叠区', () => {
   assert.deepEqual(bboxOf(clip), [5, 5, 10, 10])
 })
 
-test('opDifference 得到 L 形（A 减重叠区）', () => {
+test('opDifference 得到 L 形（A 减重叠区） / opDifference yields an L shape (A minus the overlap)', () => {
   const diff = opDifference(layerA, layerB)
   assert.equal(diff.features.length, 1)
   const b = bboxOf(diff)
@@ -215,13 +215,13 @@ test('opDifference 得到 L 形（A 减重叠区）', () => {
   assert.ok(area > 0)
 })
 
-test('opUnion 合并两图层', () => {
+test('opUnion 合并两图层 / opUnion merges two layers', () => {
   const u = opUnion(layerA, layerB)
   assert.equal(u.features.length, 1)
   assert.deepEqual(bboxOf(u), [0, 0, 15, 15])
 })
 
-test('opSelectByValue 各种运算符', () => {
+test('opSelectByValue 各种运算符 / opSelectByValue with various operators', () => {
   const pts = makeResultLayer({
     id: 'sel', name: '选择',
     geojson: featureCollection([
@@ -241,7 +241,7 @@ test('opSelectByValue 各种运算符', () => {
   assert.equal(opSelectByValue(pts, 'city', 'contains', '海').features.length, 1)
 })
 
-test('opSpatialJoin within：点在面内计数', () => {
+test('opSpatialJoin within：点在面内计数 / opSpatialJoin within: counts points inside polygons', () => {
   const target = makeResultLayer({
     id: 't', name: '目标点',
     geojson: featureCollection([
@@ -257,7 +257,7 @@ test('opSpatialJoin within：点在面内计数', () => {
   assert.equal(out.features[1].properties._joinCount, 0)
 })
 
-test('opSpatialJoin contains：面包含小块计数', () => {
+test('opSpatialJoin contains：面包含小块计数 / opSpatialJoin contains: counts polygons containing smaller blocks', () => {
   const target = makeResultLayer({
     id: 't', name: '大正方形',
     geojson: featureCollection([square(0, 0, 20, 20)]),
@@ -275,7 +275,7 @@ test('opSpatialJoin contains：面包含小块计数', () => {
 
 // ---- 功能 4：矢量扩展 ----
 
-test('opSmooth: 三角环 1 次迭代 2m+1 点、端点闭合；开线保端点；Point 原样', () => {
+test('opSmooth: 三角环 1 次迭代 2m+1 点、端点闭合；开线保端点；Point 原样 / opSmooth: one iteration on a triangle ring gives 2m+1 points with a closing vertex; open lines keep endpoints; Points stay unchanged', () => {
   const tri = makeResultLayer({
     id: 's', name: '三角',
     geojson: featureCollection([polygon([[[0, 0], [10, 0], [5, 8], [0, 0]]])]),
@@ -304,7 +304,7 @@ test('opSmooth: 三角环 1 次迭代 2m+1 点、端点闭合；开线保端点�
   assert.deepEqual(opSmooth(pts, 2).features[0].geometry.coordinates, [1, 2])
 })
 
-test('opReproject: WGS84 点 → Web Mercator，再转回近似原值', () => {
+test('opReproject: WGS84 点 → Web Mercator，再转回近似原值 / opReproject: WGS84 point to Web Mercator and back to approximately the original value', () => {
   const layer = makeResultLayer({
     id: 'r', name: '点',
     geojson: featureCollection([point([116.4, 39.9])]),
@@ -319,7 +319,7 @@ test('opReproject: WGS84 点 → Web Mercator，再转回近似原值', () => {
   assert.ok(Math.abs(ll[1] - 39.9) < 1e-6)
 })
 
-test('opRegularGrid: 合法 bbox 出格网；非法 bbox / cellSize 抛错', () => {
+test('opRegularGrid: 合法 bbox 出格网；非法 bbox / cellSize 抛错 / opRegularGrid: a valid bbox produces a grid; invalid bbox / cellSize throws', () => {
   const grid = opRegularGrid([0, 0, 10, 10], 200, 'kilometers')
   assert.ok(grid.features.length >= 1)
   assert.match(grid.features[0].geometry.type, /Polygon/)
@@ -327,7 +327,7 @@ test('opRegularGrid: 合法 bbox 出格网；非法 bbox / cellSize 抛错', () 
   assert.throws(() => opRegularGrid([0, 0, 10, 10], 0, 'kilometers'), /cellSize/)
 })
 
-test('opVoronoi: ≥3 点出泰森多边形；<3 点抛错', () => {
+test('opVoronoi: ≥3 点出泰森多边形；<3 点抛错 / opVoronoi: at least 3 points produce voronoi polygons; fewer than 3 throws', () => {
   const layer = makeResultLayer({
     id: 'v', name: '点',
     geojson: featureCollection([
@@ -346,7 +346,7 @@ test('opVoronoi: ≥3 点出泰森多边形；<3 点抛错', () => {
   assert.throws(() => opVoronoi(two), /至少需要 3 个点/)
 })
 
-test('opAttributeJoin: inner join 合并属性、无命中丢弃、缺字段抛错', () => {
+test('opAttributeJoin: inner join 合并属性、无命中丢弃、缺字段抛错 / opAttributeJoin: inner join merges attributes, drops unmatched features, throws on a missing field', () => {
   const target = makeResultLayer({
     id: 't', name: '目标',
     geojson: featureCollection([
@@ -371,7 +371,7 @@ test('opAttributeJoin: inner join 合并属性、无命中丢弃、缺字段抛�
   assert.throws(() => opAttributeJoin(target, join, 'nope'), /没有字段/)
 })
 
-test('opSelectByLocation: overlay within 筛选 / bbox intersects / 二选一校验', () => {
+test('opSelectByLocation: overlay within 筛选 / bbox intersects / 二选一校验 / opSelectByLocation: overlay within filter / bbox intersects / exactly one of the two required', () => {
   const layer = makeResultLayer({
     id: 's', name: '点',
     geojson: featureCollection([
@@ -394,7 +394,7 @@ test('opSelectByLocation: overlay within 筛选 / bbox intersects / 二选一校
   assert.throws(() => opSelectByLocation(layer, 'intersects', zone, [0, 0, 1, 1]), /必须且只能提供一个/)
 })
 
-test('makeResultLayer：多几何族（families>1）禁 Arrow，即使带 duckTable 也 dataFormat=geojson', () => {
+test('makeResultLayer：多几何族（families>1）禁 Arrow，即使带 duckTable 也 dataFormat=geojson / makeResultLayer: multiple geometry families (families>1) disable Arrow, dataFormat=geojson even with a duckTable', () => {
   const big = makeResultLayer({
     id: 'ds_1', name: '混合', source: 'dataset',
     geojson: featureCollection([square(0, 0, 1, 1)]),
@@ -414,7 +414,7 @@ test('makeResultLayer：多几何族（families>1）禁 Arrow，即使带 duckTa
   assert.equal(single.dataFormat, 'arrow')
 })
 
-test('P0-1 回归：duck 大图层 bbox 用 fullBbox（全量真实范围），不用抽样 geojson 的 bbox', () => {
+test('P0-1 回归：duck 大图层 bbox 用 fullBbox（全量真实范围），不用抽样 geojson 的 bbox / P0-1 regression: duckDB large layers use fullBbox (true full extent) rather than the sampled geojson bbox', () => {
   // 模拟：真实数据双簇（美国+中国），但上图抽样只落在 [0,0,10,10] 的抽样窗内。
   const sampleOnly = featureCollection([square(0, 0, 10, 10)])
   const full = [-130, -10, 135, 60]
@@ -446,7 +446,7 @@ test('P0-1 回归：duck 大图层 bbox 用 fullBbox（全量真实范围），�
   assert.deepEqual(nullFull.bbox, [0, 0, 10, 10])
 })
 
-test('新增图层与已有图层同名时自动追加递增序号', () => {
+test('新增图层与已有图层同名时自动追加递增序号 / new layers with an existing name automatically get an incrementing suffix', () => {
   const fc = featureCollection([point([1, 1])])
   const mk = (id, name) => makeResultLayer({ id, name, geojson: fc, source: 'import' })
 

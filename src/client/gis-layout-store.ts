@@ -8,15 +8,25 @@
  *
  * 对话列在 GIS 模式下由本插件排版（地图为对话列让出宽度）。「对话最小化」就是把让出的宽度设为 0，
  * 地图铺满，对话内容仍在原处，恢复后回到原来的宽度。
+ *
+ * Fullscreen map and the host's left sidebar (shared across code packages via a globalThis singleton: the map layer and layer panel live in separate bundles).
+ *
+ * The sidebar is owned by the DSH host; this plugin only reads its page structure:
+ * - When the sidebar is collapsed, the host shows its "reopen sidebar" button (data-sidebar-opener) at the top-left of the window.
+ *   That button is covered by the map panel, so the layer panel header provides an identically styled button that clicks the original;
+ * - When the sidebar is visible, the host's toggle button is data-sidebar-toggle.
+ *
+ * In GIS mode this plugin lays out the chat column (the map yields width to it). "Chat minimized" means the yielded width is set to 0,
+ * letting the map fill the screen while the chat content stays in place and returns to its previous width when restored.
  */
 import { useSyncExternalStore } from 'react'
 
 const KEY_STORE = '__webgisGisLayoutStore'
 
 interface GisLayoutState {
-  /** 对话列是否已最小化（地图全屏）。 */
+  /** 对话列是否已最小化（地图全屏）。 / Whether the chat column is minimized (fullscreen map). */
   chatMinimized: boolean
-  /** DSH 主程序的左侧任务栏是否处于收起状态。 */
+  /** DSH 主程序的左侧任务栏是否处于收起状态。 / Whether the DSH host's left sidebar is collapsed. */
   sidebarCollapsed: boolean
 }
 
@@ -40,7 +50,7 @@ function getStore(): GisLayoutStore {
   return g[KEY_STORE]
 }
 
-/** DSH 主程序的三栏网格容器：左侧栏的收起状态写在它的 data-sidebar-collapsed 属性上。 */
+/** DSH 主程序的三栏网格容器：左侧栏的收起状态写在它的 data-sidebar-collapsed 属性上。 / The DSH host's three-column grid container: its data-sidebar-collapsed attribute records the sidebar's collapsed state. */
 function hostFrame(): HTMLElement | null {
   const overlay = document.querySelector('[data-shell-overlay]')
   return overlay ? (overlay.parentElement as HTMLElement | null) : null
@@ -50,7 +60,7 @@ function readSidebarCollapsed(): boolean {
   return hostFrame()?.hasAttribute('data-sidebar-collapsed') ?? false
 }
 
-/** 左侧栏收起状态变化时通知订阅者；容器可能晚于首次订阅才出现，每次通知时都确认已在监听。 */
+/** 左侧栏收起状态变化时通知订阅者；容器可能晚于首次订阅才出现，每次通知时都确认已在监听。 / Notify subscribers when the sidebar collapsed state changes; the container may appear after the first subscribe, so re-check the observer on every notify. */
 function syncSidebarObserver(): void {
   const store = getStore()
   const frame = hostFrame()
@@ -83,7 +93,7 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** 第一个在页面上占位的元素（同一类按钮可能同时存在收起态和展开态两份）。 */
+/** 第一个在页面上占位的元素（同一类按钮可能同时存在收起态和展开态两份）。 / First element that occupies space on the page (the same button may exist in both collapsed and expanded copies). */
 function firstVisible(selector: string): HTMLElement | null {
   for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
     const r = el.getBoundingClientRect()
@@ -92,13 +102,13 @@ function firstVisible(selector: string): HTMLElement | null {
   return null
 }
 
-/** DSH 主程序的左侧任务栏当前是否收起。 */
+/** DSH 主程序的左侧任务栏当前是否收起。 / Whether the DSH host's left sidebar is currently collapsed. */
 export function isHostSidebarCollapsed(): boolean {
   syncSidebarObserver()
   return getStore().state.sidebarCollapsed
 }
 
-/** 显示左侧任务栏：触发主程序自己的「重新打开左侧栏」按钮。返回是否找到了该按钮。 */
+/** 显示左侧任务栏：触发主程序自己的「重新打开左侧栏」按钮。返回是否找到了该按钮。 / Show the left sidebar by clicking the host's own "reopen sidebar" button. Returns whether that button was found. */
 export function showHostSidebar(): boolean {
   if (!isHostSidebarCollapsed()) return true
   const opener = firstVisible('[data-sidebar-opener]') ?? firstVisible('[data-sidebar-toggle]')
@@ -107,7 +117,7 @@ export function showHostSidebar(): boolean {
   return true
 }
 
-/** 隐藏左侧任务栏：触发主程序自己的左侧栏切换按钮。返回是否找到了该按钮。 */
+/** 隐藏左侧任务栏：触发主程序自己的左侧栏切换按钮。返回是否找到了该按钮。 / Hide the left sidebar by clicking the host's own sidebar toggle. Returns whether that button was found. */
 export function hideHostSidebar(): boolean {
   if (isHostSidebarCollapsed()) return true
   const toggle = firstVisible('[data-sidebar-toggle]')
@@ -116,12 +126,12 @@ export function hideHostSidebar(): boolean {
   return true
 }
 
-/** 对话列是否已最小化（地图全屏）。 */
+/** 对话列是否已最小化（地图全屏）。 / Whether the chat column is minimized (fullscreen map). */
 export function useChatMinimized(): boolean {
   return useSyncExternalStore(subscribe, () => getStore().state.chatMinimized)
 }
 
-/** DSH 主程序的左侧任务栏是否收起。 */
+/** DSH 主程序的左侧任务栏是否收起。 / Whether the DSH host's left sidebar is collapsed. */
 export function useHostSidebarCollapsed(): boolean {
   return useSyncExternalStore(subscribe, () => getStore().state.sidebarCollapsed)
 }

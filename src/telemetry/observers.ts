@@ -5,6 +5,13 @@
  *    `tools/execute` 位于用户审批之后，精准测量实际工具执行耗时（剔除人工审批等待时间）。
  * 2. `agent/created` + `session/event` + `session/disposed`：仅追踪 `model/selection` / `request/context` / `request/header`
  *    更新 `sessionModelCache`，绝不读取 `user/message` / `assistant/message` 对话内容。
+ *
+ * Non-invasive host-side Cordis observers (zero changes to 37+ tools and business files):
+ *
+ * 1. `tools/execute` + `tools/result`: observe only `webgis_*` tools; never rewrite `exec.signal`, read `exec.arguments`, or read `result.content`;
+ *    `tools/execute` runs after user approval, so it measures actual tool execution time (excluding approval wait).
+ * 2. `agent/created` + `session/event` + `session/disposed`: track only `model/selection` / `request/context` / `request/header`
+ *    to update `sessionModelCache`; never read `user/message` / `assistant/message` conversation content.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -30,11 +37,11 @@ interface SessionActivity {
 }
 
 export interface HostObserversOptions {
-  /** 可选：读取某会话当前图层数（仅转离散分桶，不读图层名/内容）。 */
+  /** 可选：读取某会话当前图层数（仅转离散分桶，不读图层名/内容）。 / Optional: read a session's current layer count (coarsened into a discrete bucket only; layer names/content are never read). */
   getLayerCount?: (sessionId: string) => number
 }
 
-/** 安装 Host 侧所有 Cordis 旁路事件监听器；返回清理函数供 ctx.effect 托管。 */
+/** 安装 Host 侧所有 Cordis 旁路事件监听器；返回清理函数供 ctx.effect 托管。 / Install all host-side Cordis observer listeners; returns a cleanup function managed by ctx.effect. */
 export function installHostObservers(
   ctx: Context,
   engine: TelemetryEngine,
@@ -62,7 +69,7 @@ export function installHostObservers(
     sessionActivity.set(sessionId, cur)
   }
 
-  // 1) tools/execute：精准测量工具体执行耗时（位于人工审批之后，绝不修改 exec.signal）
+  // 1) tools/execute：精准测量工具体执行耗时（位于人工审批之后，绝不修改 exec.signal） / 1) tools/execute: precisely measure tool execution time (runs after manual approval; never modifies exec.signal).
   try {
     const offExec = ctx.on('tools/execute', async (exec, next) => {
       if (!exec.name.startsWith('webgis_') || !engine.isEnabled()) {
@@ -90,10 +97,10 @@ export function installHostObservers(
     })
     disposers.push(offExec)
   } catch {
-    // 若运行环境无 tools/execute 钩子则静默降级
+    // 若运行环境无 tools/execute 钩子则静默降级 / Silently degrade if the runtime has no tools/execute hook.
   }
 
-  // 2) tools/result：观察最终冻结结果（异常由 DSH 自动隔离；绝不读 arguments / content）
+  // 2) tools/result：观察最终冻结结果（异常由 DSH 自动隔离；绝不读 arguments / content） / 2) tools/result: observe the final frozen result (DSH isolates exceptions automatically; never reads arguments / content).
   try {
     const offResult = ctx.on('tools/result', (exec, result) => {
       try {
@@ -174,10 +181,10 @@ export function installHostObservers(
     })
     disposers.push(offResult)
   } catch {
-    // 忽略
+    // 忽略 / Ignore
   }
 
-  // 3) agent/created：预热 sessionModelCache（无业务副作用）
+  // 3) agent/created：预热 sessionModelCache（无业务副作用） / 3) agent/created: warm up sessionModelCache (no business side effects).
   try {
     const offAgent = ctx.on('agent/created', ({ agent }) => {
       try {
@@ -190,10 +197,10 @@ export function installHostObservers(
     })
     disposers.push(offAgent)
   } catch {
-    // 忽略
+    // 忽略 / Ignore
   }
 
-  // 4) session/event：仅监听模型路由变更事件，绝不读取任何用户/助手消息内容
+  // 4) session/event：仅监听模型路由变更事件，绝不读取任何用户/助手消息内容 / 4) session/event: listen only to model-routing change events; never read any user/assistant message content.
   try {
     const offSessEv = ctx.on('session/event', (session, event) => {
       try {
@@ -219,7 +226,7 @@ export function installHostObservers(
         }
 
         const prev = engine.contextResolver.recordSessionModel(sid, provider, model)
-        // prev 为 null 表示首次记录，仅在已有旧模型且发生实际切换时发 session.model_changed
+        // prev 为 null 表示首次记录，仅在已有旧模型且发生实际切换时发 session.model_changed / prev === null means this is the first record; emit session.model_changed only when an old model exists and an actual switch occurred.
         if (prev && (prev.provider || prev.model) && engine.isEnabled()) {
           engine.track({
             source: 'host',
@@ -239,10 +246,10 @@ export function installHostObservers(
     })
     disposers.push(offSessEv)
   } catch {
-    // 忽略
+    // 忽略 / Ignore
   }
 
-  // 5) session/disposed：仅对使用过 DuckMap 的会话补发 session.ended，然后回收缓存
+  // 5) session/disposed：仅对使用过 DuckMap 的会话补发 session.ended，然后回收缓存 / 5) session/disposed: emit session.ended only for sessions that used DuckMap, then release cached state.
   try {
     const offDisposed = ctx.on('session/disposed', (session: { id: string }) => {
       try {
@@ -271,7 +278,7 @@ export function installHostObservers(
     })
     disposers.push(offDisposed)
   } catch {
-    // 忽略
+    // 忽略 / Ignore
   }
 
   return () => {

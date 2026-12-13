@@ -15,7 +15,7 @@ import {
 const DATA_PATHS = ['/webgis/state', '/webgis/dataset', '/webgis/gis-result', '/webgis/layer-action', '/webgis/import', '/webgis/export', '/webgis/pick']
 const ALLOWED_PATHS = ['/webgis/status', '/webgis/plugin-config', '/webgis/vision-config', '/webgis/tianditu-config', '/webgis/postgis-config', '/webgis/postgis-action', '/webgis/maplibre-gl.css', '/webgis/maplibre-gl-csp-worker.js']
 
-test('parseEnabled: 合法/非法/缺字段 各分支', () => {
+test('parseEnabled: 合法/非法/缺字段 各分支 / parseEnabled: valid, invalid and missing-field branches', () => {
   assert.equal(parseEnabled('{"enabled":false}'), false)
   assert.equal(parseEnabled('{"enabled":true}'), true)
   assert.equal(parseEnabled('not json'), true)
@@ -23,7 +23,7 @@ test('parseEnabled: 合法/非法/缺字段 各分支', () => {
   assert.equal(parseEnabled('{"enabled":"yes"}'), true)
 })
 
-test('isPluginEnabled / setPluginEnabled 内存开关（结束恢复 true）', () => {
+test('isPluginEnabled / setPluginEnabled 内存开关（结束恢复 true） / isPluginEnabled / setPluginEnabled in-memory switches (restored to true on teardown)', () => {
   assert.equal(isPluginEnabled(), true, '默认启用（不破坏既有行为）')
   setPluginEnabled(false)
   assert.equal(isPluginEnabled(), false)
@@ -31,7 +31,7 @@ test('isPluginEnabled / setPluginEnabled 内存开关（结束恢复 true）', (
   assert.equal(isPluginEnabled(), true)
 })
 
-test('文件往返：save 后 read 一致；缺文件默认启用', async () => {
+test('文件往返：save 后 read 一致；缺文件默认启用 / File round trip: read matches after save; missing file defaults to enabled', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'webgis-enabled-'))
   const file = join(dir, 'enabled.json')
   try {
@@ -48,7 +48,7 @@ test('文件往返：save 后 read 一致；缺文件默认启用', async () => 
   }
 })
 
-test('isWebgisRouteBlocked: 启用时全放行；关闭时数据路径挡、白名单放行', async () => {
+test('isWebgisRouteBlocked: 启用时全放行；关闭时数据路径挡、白名单放行 / isWebgisRouteBlocked: everything allowed when enabled; data paths blocked and whitelist allowed when disabled', async () => {
   setPluginEnabled(true)
   for (const p of [...DATA_PATHS, ...ALLOWED_PATHS]) {
     assert.equal(isWebgisRouteBlocked(p), false, `启用时 ${p} 不应被挡`)

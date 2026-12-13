@@ -1,6 +1,6 @@
-/* ============ 地图工具栏 / 属性选择弹窗 / 底部属性表 / 导出要素弹窗 ============ */
-/* macOS Sonoma / Sequoia Vibrancy 玻璃设计语言（浅色 & 深色双主题，与 webgis.module.css 1px 对齐） */
-/* 独立 CSS Module（tsdown makeCssInlinePlugin 自动以 dsh-duckmap/selection.module.css 注入） */
+/* ============ 地图工具栏 / 属性选择弹窗 / 底部属性表 / 导出要素弹窗 / Map toolbar / selection popups / bottom attribute table / export-features dialog ============ */
+/* macOS Sonoma / Sequoia Vibrancy 玻璃设计语言（浅色 & 深色双主题，与 webgis.module.css 1px 对齐） / macOS Sonoma / Sequoia Vibrancy glass design language (light & dark themes, pixel-aligned with webgis.module.css) */
+/* 独立 CSS Module（tsdown makeCssInlinePlugin 自动以 dsh-duckmap/selection.module.css 注入） / Standalone CSS Module (tsdown makeCssInlinePlugin injects it as dsh-duckmap/selection.module.css) */
 
 :global(:root) {
   --dm-sel-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -133,7 +133,7 @@
   --dm-sel-export-checked-bg: rgba(0, 122, 255, 0.06);
 }
 
-/* ---- 1. 左侧常驻地图工具栏（严格 36px 宽 / 10px 圆角，与上方 NavigationControl 1:1 像素对齐） ---- */
+/* ---- 1. 左侧常驻地图工具栏（严格 36px 宽 / 10px 圆角，与上方 NavigationControl 1:1 像素对齐） / ---- 1. Persistent left map toolbar (strict 36px width / 10px radius, 1:1 pixel-aligned with the NavigationControl above) ---- */
 
 .ctrlWrap {
   position: relative;
@@ -219,7 +219,7 @@
   color: var(--dm-sel-danger-text);
 }
 
-/* 顶部折叠/展开主按钮底部极细 macOS 风格小箭头（平滑旋转） */
+/* 顶部折叠/展开主按钮底部极细 macOS 风格小箭头（平滑旋转） / Hairline macOS-style chevron under the top collapse/expand button (smooth rotation) */
 .ctrlToggleChevron {
   position: absolute;
   right: 2px;
@@ -236,7 +236,7 @@
   transform: rotate(180deg);
 }
 
-/* 收起态激活非平移工具（空间选择 / 测量）时的右上角状态提示点 */
+/* 收起态激活非平移工具（空间选择 / 测量）时的右上角状态提示点 / Top-right status dot when a non-pan tool (spatial selection / measure) is active in the collapsed state */
 .ctrlStatusDot {
   position: absolute;
   top: 2px;
@@ -253,7 +253,7 @@
   background: #f59e0b;
 }
 
-/* 平滑下拉展开/收起容器（展开动画完成后切换为 overflow:visible，防止右侧子菜单被裁切） */
+/* 平滑下拉展开/收起容器（展开动画完成后切换为 overflow:visible，防止右侧子菜单被裁切） / Smooth dropdown expand/collapse container (switches to overflow:visible after the open animation so the right submenu is not clipped) */
 .ctrlDrawer {
   display: flex;
   flex-direction: column;
@@ -292,7 +292,7 @@
   flex: none;
 }
 
-/* 空间选择按钮右下角展开三角指示器 */
+/* 空间选择按钮右下角展开三角指示器 / Expand-triangle indicator at the bottom-right of the spatial-selection button */
 .ctrlCornerArrow {
   position: absolute;
   right: 2px;
@@ -310,7 +310,7 @@
   border-color: transparent transparent var(--dm-sel-active-text) transparent;
 }
 
-/* 选中要素总数精致角标 */
+/* 选中要素总数精致角标 / Refined badge showing the total number of selected features */
 .ctrlBadge {
   position: absolute;
   top: -4px;
@@ -330,7 +330,7 @@
   pointer-events: none;
 }
 
-/* 空间选择右侧弹出子菜单（macOS 菜单风格：点选 / 拉框 / 套索） */
+/* 空间选择右侧弹出子菜单（macOS 菜单风格：点选 / 拉框 / 套索） / Right-side popup submenu for spatial selection (macOS menu style: click / box / lasso) */
 .spatialAnchor {
   position: relative;
   display: flex;
@@ -390,7 +390,7 @@
   font-weight: 600;
 }
 
-/* ---- 2. SVG 拉框 / 套索实时绘制覆层 + 底部手势提示胶囊 ---- */
+/* ---- 2. SVG 拉框 / 套索实时绘制覆层 + 底部手势提示胶囊 / ---- 2. SVG live-drawing overlay for box/lasso selection + bottom gesture hint pill ---- */
 
 .dragSvgOverlay {
   position: absolute;
@@ -421,7 +421,7 @@
   }
 }
 
-/* 隐藏测量节点：精确测算当前语言/模式提示条的真实像素宽，供窄屏动态收起与拉宽自动恢复 */
+/* 隐藏测量节点：精确测算当前语言/模式提示条的真实像素宽，供窄屏动态收起与拉宽自动恢复 / Hidden measuring node: precisely measures the real pixel width of the current language/mode hint bar for narrow-screen auto-collapse and widening auto-restore */
 .gestureHintMeasure {
   position: absolute;
   top: -9999px;
@@ -436,7 +436,7 @@
   white-space: nowrap;
 }
 
-/* 地图底部手势提示胶囊（默认留足底图切换器与经纬度条安全距） */
+/* 地图底部手势提示胶囊（默认留足底图切换器与经纬度条安全距） / Bottom map gesture hint pill (leaves a safe distance for the basemap switcher and the lon/lat bar by default) */
 .gestureHintPill {
   position: absolute;
   left: 50%;
@@ -464,7 +464,7 @@
   bottom: 278px;
 }
 
-/* 窄地图下提示条自动收起为 28×28 精致 ⓘ 毛玻璃图标胶囊，不溢出地图边界 */
+/* 窄地图下提示条自动收起为 28×28 精致 ⓘ 毛玻璃图标胶囊，不溢出地图边界 / On narrow maps the hint bar auto-collapses into a refined 28×28 ⓘ frosted-glass icon pill that never overflows the map bounds */
 .gestureHintCollapsedWrap {
   position: absolute;
   left: 12px;
@@ -531,7 +531,7 @@
   pointer-events: auto;
 }
 
-/* ---- 3. 通用浮窗 / 模态框骨架（macOS 14px 圆角 Vibrancy 弹窗） ---- */
+/* ---- 3. 通用浮窗 / 模态框骨架（macOS 14px 圆角 Vibrancy 弹窗） / ---- 3. Generic floating window / modal skeleton (macOS 14px radius Vibrancy dialog) ---- */
 
 .modalBackdrop {
   position: absolute;
@@ -673,7 +673,7 @@
   cursor: default;
 }
 
-/* ---- 4. 按属性选择弹窗（macOS 风格 SQL WHERE 构建器） ---- */
+/* ---- 4. 按属性选择弹窗（macOS 风格 SQL WHERE 构建器） / ---- 4. Select-by-attribute dialog (macOS-style SQL WHERE builder) ---- */
 
 .formRow {
   display: grid;
@@ -877,7 +877,7 @@
   white-space: nowrap;
 }
 
-/* ---- 5. 底部属性查询浮窗（macOS Finder / Numbers 精致质感） ---- */
+/* ---- 5. 底部属性查询浮窗（macOS Finder / Numbers 精致质感） / ---- 5. Bottom attribute-query floating window (refined macOS Finder / Numbers look) ---- */
 
 .bottomDrawer {
   position: absolute;
@@ -1145,7 +1145,7 @@
   gap: 6px;
 }
 
-/* ---- 6. 导出要素弹窗（多图层列表 + 单一主按钮「导出 GeoJSON 并上图」） ---- */
+/* ---- 6. 导出要素弹窗（多图层列表 + 单一主按钮「导出 GeoJSON 并上图」） / ---- 6. Export-features dialog (multi-layer list + a single primary button "Export GeoJSON and add to map") ---- */
 
 .exportSummaryBar {
   display: flex;

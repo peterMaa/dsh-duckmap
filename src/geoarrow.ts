@@ -7,6 +7,15 @@
  *
  * 最后统一 apache-arrow tableToIPC 出二进制流（保留 ARROW:extension:name 几何扩展元数据，
  * 客户端 tableFromIPC 还原出同样的 GeoArrow Table，可直接喂给 @geoarrow/deck.gl-geoarrow 图层）。
+ *
+ * Host-side GeoArrow conversion: DuckDB large-file layers -> Arrow IPC binary consumed directly by client @geoarrow/deck.gl-geoarrow.
+ *
+ * Two paths:
+ * - Lon/lat point layers: build a GeoArrow Point table directly from an interleaved Float64Array (no spatial, no WKB, fastest).
+ * - Geometry-column layers: DuckDB spatial ST_AsWKB -> @walkthru-earth/objex-utils buildGeoArrowTables.
+ *
+ * Finally emit a binary stream via apache-arrow tableToIPC (preserving the ARROW:extension:name geometry metadata so the
+ * client's tableFromIPC reconstructs the same GeoArrow Table, ready for @geoarrow/deck.gl-geoarrow layers).
  */
 import {
   Field,
@@ -25,15 +34,18 @@ import {
 } from 'apache-arrow'
 import { buildGeoArrowTables } from '@walkthru-earth/objex-utils'
 
-/** WGS84 坐标的 GeoArrow 扩展元数据（deck.gl-geoarrow 靠 ARROW:extension:name 定位几何列）。 */
+/** WGS84 坐标的 GeoArrow 扩展元数据（deck.gl-geoarrow 靠 ARROW:extension:name 定位几何列）。 / GeoArrow extension metadata for WGS84 coordinates (deck.gl-geoarrow locates the geometry column via ARROW:extension:name). */
 const POINT_EXT = new Map<string, string>([['ARROW:extension:name', 'geoarrow.point']])
 
-/** 点图层的几何列名（避免与属性列撞名）。 */
+/** 点图层的几何列名（避免与属性列撞名）。 / Geometry column name for point layers (avoids collisions with attribute columns). */
 export const GEOMETRY_COL = '__geometry'
 
 /**
  * 经纬度点行 → GeoArrow Point 表（interleaved FixedSizeList<Float64>(2)，字段元数据 geoarrow.point）。
  * 非法/越界坐标行跳过（与 rowsToGeoJSON 一致）；属性列：数值→Float64（null→NaN）、其余→Utf8。
+ *
+ * Lon/lat point rows -> GeoArrow Point table (interleaved FixedSizeList<Float64>(2), field metadata geoarrow.point).
+ * Rows with invalid/out-of-range coordinates are skipped (consistent with rowsToGeoJSON); attributes: numeric -> Float64 (null -> NaN), others -> Utf8.
  */
 export function pointsToGeoArrowTable(
   rows: Array<Record<string, unknown>>,
@@ -78,6 +90,9 @@ export function pointsToGeoArrowTable(
 /**
  * 已校验的 interleaved lon/lat Float64Array → GeoArrow Point 表。
  * 大 DuckDB 点图层的列式分块读取直接调用此函数，避免先构造百万个 JS 行对象。
+ *
+ * Convert a validated interleaved lon/lat Float64Array into a GeoArrow Point table.
+ * Columnar chunked reads of large DuckDB point layers call this directly, avoiding a million intermediate JS row objects.
  */
 export function pointCoordinatesToGeoArrowTable(positions: Float64Array): Table {
   const n = Math.floor(positions.length / 2)
@@ -93,7 +108,7 @@ export function pointCoordinatesToGeoArrowTable(positions: Float64Array): Table 
   return new Table(new RecordBatch(schema, structData))
 }
 
-/** 属性列 → Field + Data（数值→Float64，否则 Utf8 字符串）。 */
+/** 属性列 → Field + Data（数值→Float64，否则 Utf8 字符串）。 / Attribute column -> Field + Data (numeric -> Float64, otherwise Utf8 string). */
 function attrData(name: string, values: unknown[]): { field: Field; data: Data } {
   const allNumeric = values.every((v) => v == null || typeof v === 'number' || typeof v === 'bigint')
   if (allNumeric) {
@@ -107,7 +122,7 @@ function attrData(name: string, values: unknown[]): { field: Field; data: Data }
     const v = values[i]
     arr.push(v == null ? '' : String(v))
   }
-  // Utf8 的 makeData 不接受 data prop（类型约束），走 vectorFromArray 强制 Utf8 编码。
+  // Utf8 的 makeData 不接受 data prop（类型约束），走 vectorFromArray 强制 Utf8 编码。 / makeData for Utf8 does not accept a data prop (type constraint), so use vectorFromArray to force Utf8 encoding.
   const vec = vectorFromArray(arr, new Utf8())
   return { field: new Field(name, vec.type, true), data: vec.data[0]! }
 }
@@ -115,6 +130,9 @@ function attrData(name: string, values: unknown[]): { field: Field; data: Data }
 /**
  * WKB 几何行 → GeoArrow 表（经 objex-utils buildGeoArrowTables）。多几何类型混合时取要素最多的主类型
  * （首版按主类型；多类型分图层渲染留作后续）。wkbCol 行的值为 Buffer/Uint8Array。无有效几何返回 null。
+ *
+ * WKB geometry rows -> GeoArrow table (via objex-utils buildGeoArrowTables). When geometry types are mixed, use the dominant type
+ * (first version keeps the dominant type; per-type layer rendering is future work). Values in wkbCol are Buffer/Uint8Array. Returns null when no valid geometry exists.
  */
 export function wkbRowsToGeoArrowTable(
   rows: Array<Record<string, unknown>>,
@@ -147,7 +165,7 @@ export function wkbRowsToGeoArrowTable(
   return [...results].sort((a, b) => b.table.numRows - a.table.numRows)[0]!.table
 }
 
-/** Table → Arrow IPC 二进制流（application/vnd.apache.arrow.stream）。 */
+/** Table → Arrow IPC 二进制流（application/vnd.apache.arrow.stream）。 / Table -> Arrow IPC binary stream (application/vnd.apache.arrow.stream). */
 export function tableToIpc(table: Table): Uint8Array {
   return tableToIPC(table, 'stream')
 }
@@ -156,6 +174,10 @@ export function tableToIpc(table: Table): Uint8Array {
  * 从「DuckDB 原生 Arrow IPC（两列 DOUBLE lon/lat）」直构 GeoArrow Point 表（无属性列）。
  * 为 Node Neo 将来的 Arrow IPC 快路径保留；当前引擎会回退到 JS 行转换。
  * 非法/越界/空值行跳过（与 pointsToGeoArrowTable 同一校验）。无有效点返回 null。
+ *
+ * Build a GeoArrow Point table directly from native DuckDB Arrow IPC (two DOUBLE columns lon/lat, no attribute columns).
+ * Kept for a future Node Neo Arrow IPC fast path; the current engine falls back to JS row conversion.
+ * Invalid/out-of-range/null rows are skipped (same validation as pointsToGeoArrowTable). Returns null when no valid points exist.
  */
 export function pointsToGeoArrowFromIpc(ipc: Uint8Array, lonCol: string, latCol: string): Table | null {
   const table = tableFromIPC(ipc)

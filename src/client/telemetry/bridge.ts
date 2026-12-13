@@ -5,6 +5,13 @@
  * - `lib/client.js` 与懒 chunk `assets/{gis,deck,draw,export}.js` 是独立打包的 5 个 bundle；
  * - 懒 chunk 严禁 value-import 本文件，统一经 `globalThis.__dshDuckmapTelemetry` 读取由 shell 注册的唯一实例；
  * - 即使旧副本误发，Host `/webgis/telemetry/ingest` 也会在 `enabled===false` 时静默丢弃双重兜底。
+ *
+ * Browser / Electron Renderer-side ultra-light telemetry bridge singleton (resident in the main shell bundle `lib/client.js`).
+ *
+ * Key architectural constraint (prevents tsdown multi-chunk splitting from bypassing the Kill Switch):
+ * - `lib/client.js` and the lazy chunks `assets/{gis,deck,draw,export}.js` are five independently bundled artifacts;
+ * - Lazy chunks must never value-import this file; they read the single instance registered by the shell through `globalThis.__dshDuckmapTelemetry`;
+ * - Even if a stale copy reports, the host `/webgis/telemetry/ingest` route silently drops events when `enabled===false` as a second safeguard.
  */
 
 export type ClientEventType =
@@ -146,7 +153,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
   syncEnabled(enabled: boolean): void {
     this.enabled = enabled
     if (!enabled) {
-      // Kill Switch 前端侧同步清队列并停定时器
+      // Kill Switch 前端侧同步清队列并停定时器 / Kill switch: clear the client queue and stop the timer immediately
       this.buffer = []
       this.stopTimer()
       return
@@ -186,7 +193,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
         if (navigator.sendBeacon('/webgis/telemetry/ingest', blob)) return
       }
     } catch {
-      // 回落 keepalive fetch
+      // 回落 keepalive fetch / Fall back to a keepalive fetch
     }
     try {
       void fetch('/webgis/telemetry/ingest', {
@@ -226,7 +233,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
         }),
       })
     } catch {
-      // 前端为本机回环传输，失败直接静默忽略不堆积浏览器内存
+      // 前端为本机回环传输，失败直接静默忽略不堆积浏览器内存 / Client-to-loopback transport; silently ignore failures instead of buffering in browser memory
     }
   }
 
@@ -263,7 +270,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
   }
 }
 
-/** 由主 shell 初始化并挂载全局唯一单例（确保所有 chunk 共享同一状态与 Kill Switch）。 */
+/** 由主 shell 初始化并挂载全局唯一单例（确保所有 chunk 共享同一状态与 Kill Switch）。 / Initialize and install the single global singleton from the main shell (so every chunk shares the same state and Kill Switch). */
 export function ensureClientTelemetrySingleton(): ClientTelemetryBridge {
   const g = globalThis as Record<string, unknown>
   const existing = g[SINGLETON_KEY] as ClientTelemetryBridge | undefined
@@ -273,7 +280,7 @@ export function ensureClientTelemetrySingleton(): ClientTelemetryBridge {
   return created
 }
 
-/** 读取全局唯一桥接实例（未初始化时返回 undefined）。 */
+/** 读取全局唯一桥接实例（未初始化时返回 undefined）。 / Read the single global bridge instance (returns undefined before initialization). */
 export function getClientTelemetry(): ClientTelemetryBridge | undefined {
   return (globalThis as Record<string, unknown>)[SINGLETON_KEY] as ClientTelemetryBridge | undefined
 }

@@ -3,9 +3,9 @@ import styles from './webgis.module.css'
 import { sessionUrl } from './sessionUrl.js'
 import type { WebgisT } from './webgis-i18n.js'
 
-/** 属性抽屉每页行数（与服务端 /webgis/layer-attrs 默认页对齐）。 */
+/** 属性抽屉每页行数（与服务端 /webgis/layer-attrs 默认页对齐）。 / Rows per page in attribute drawer (aligned with server /webgis/layer-attrs default page size). */
 const PAGE = 200
-/** 单元格最大字符数。 */
+/** 单元格最大字符数。 / Max characters displayed per cell. */
 const MAX_CELL = 80
 
 function cellText(v: unknown): string {
@@ -23,6 +23,10 @@ function cellText(v: unknown): string {
  * 由「图层 → 表」按钮打开，与点击属性浮窗互补（这是图层视角）。
  * 用 /webgis/layer-attrs 而非 /webgis/gis-result 整层 GeoJSON——几万行图层整层下载 + JSON.parse 会卡数秒，
  * 表格其实每屏只看一页，服务端只切 offset/limit 一页返回。
+ *
+ * Attribute drawer: fetches paginated attributes for a layer (columns = union of fields, PAGE rows per page, prev/next pagination).
+ * Opened via "Layer -> Table", complementing click popups from a layer-wide perspective.
+ * Uses /webgis/layer-attrs (server-sliced offset/limit) instead of downloading & parsing full-layer GeoJSON.
  */
 export function AttributeDrawer(props: {
   layer: { id: string; name: string; featureCount: number }
@@ -38,7 +42,7 @@ export function AttributeDrawer(props: {
   const [error, setError] = useState('')
   const seqRef = useRef(0)
 
-  // 切图层回到第一页
+  // 切图层回到第一页 / Reset to first page when switching layers
   useEffect(() => {
     setPage(0)
   }, [props.layer.id])
@@ -56,7 +60,7 @@ export function AttributeDrawer(props: {
         return res.json()
       })
       .then((d) => {
-        if (seqRef.current !== mySeq) return // 已翻页/换层，丢弃过期响应
+        if (seqRef.current !== mySeq) return // 已翻页/换层，丢弃过期响应 / Page or layer changed; discard stale response
         setTotal(typeof d.total === 'number' ? d.total : props.layer.featureCount)
         setKeys(Array.isArray(d.keys) ? d.keys : [])
         setRows(Array.isArray(d.rows) ? d.rows : [])

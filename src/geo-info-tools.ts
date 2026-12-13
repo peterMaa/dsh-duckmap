@@ -1,6 +1,9 @@
 /**
  * dsh-duckmap GIS 工具层 · 信息类域：layer_info / feature_summary。注册逻辑与工具行为
  * 与拆分前 geo-tools.ts 完全一致，仅把 sess/schema/文案等共享件来源从大闭包改为 runtime 参数 rt。
+ *
+ * dsh-duckmap GIS tool layer · metadata & summary domain: layer_info / feature_summary.
+ * Registration logic and behavior match pre-split geo-tools.ts, using shared runtime parameter rt.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -15,7 +18,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_layer_info',
-    description: '返回图层的完整元信息：id、名称、要素数、bbox、几何类型、可见性、来源、属性字段列表、定义查询、可选性、图例与可见范围。',
+    description: '返回图层的完整元信息：id、名称、要素数、bbox、几何类型、可见性、来源、属性字段列表、定义查询、可选性、图例与可见范围。 / English: Return full metadata of a layer: id, name, feature count, bbox, geometry types, visibility, source, attribute fields, definition query (where), selectability, legend visibility, and zoom range.',
     parameters: { layer: LAYER_PARAM },
     output: {
       schema: {
@@ -41,6 +44,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           name: layer.name,
           // ⚠ 大图层上 featureCount 只是**上图抽样行数**，真数据行数在 totalCount；
           // 两个都给出，避免模型把 featureCount 当成"这层只有这么多要素"。
+          // English: On large unmaterialized layers, featureCount is only the displayed sample count while totalCount is the true row count; return both so the model does not mistake sample size for total count.
           featureCount: layer.featureCount,
           totalCount: layer.totalCount ?? layer.featureCount,
           materialized: layer.materialized,
@@ -50,7 +54,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           source: layer.source,
           mode: layer.mode,
           fields,
-          // 查询条件：图层元数据，缺省值 1=1 表示全选
+          // 查询条件：图层元数据，缺省值 1=1 表示全选 / Definition query metadata; defaults to 1=1 (select all)
           where: layer.where ?? DEFAULT_LAYER_WHERE,
           ...(layer.selectable === false ? { selectable: false } : {}),
           ...(layer.showLegend === false ? { showLegend: false } : {}),
@@ -68,15 +72,15 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_feature_summary',
-    description: '对任意图层完整数据做单字段统计：count 非空数；sum/avg/min/max 数值统计；distinct 去重数；values 前 20 个去重值。自动选择全表或已物化数据，返回统计口径。无需统计体检。',
+    description: '对任意图层完整数据做单字段统计：count 非空数；sum/avg/min/max 数值统计；distinct 去重数；values 前 20 个去重值。自动选择全表或已物化数据，返回统计口径。无需统计体检。 / English: Compute single-field statistics on full layer data (count, sum, avg, min, max, distinct, or top 20 distinct values), automatically using the backing full table or materialized features without requiring webgis_stat_inspect.',
     parameters: {
       layer: LAYER_PARAM,
-      field: { type: 'string', required: true, description: '属性字段名' },
+      field: { type: 'string', required: true, description: '属性字段名 / English: Attribute field name' },
       stat: {
         type: 'string',
         required: true,
         enum: ['count', 'sum', 'avg', 'min', 'max', 'distinct', 'values'],
-        description: '统计方式',
+        description: '统计方式 / English: Aggregation statistic type',
       },
     },
     output: {
@@ -111,7 +115,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
       }
       const fieldErr = requireField(layer, args.field)
       if (fieldErr) return Promise.resolve({ ok: false, message: fieldErr })
-      // 定义查询过滤：仅统计匹配 where 表达式的要素
+      // 定义查询过滤：仅统计匹配 where 表达式的要素 / Definition query filter: only aggregate features matching the `where` expression
       let features = layer.geojson.features
       let scopeLabel = 'materialized'
       if (layer.where && layer.where.trim()) {
@@ -120,7 +124,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           features = features.filter((f) => evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined))
           scopeLabel = 'materialized (定义查询已过滤)'
         } catch {
-          // WHERE 解析失败：统计全集（与渲染路径一致的降级策略）
+          // WHERE 解析失败：统计全集（与渲染路径一致的降级策略） / WHERE parse failure: fall back to full feature set (consistent with rendering fallback)
         }
       }
       const values = features.map((f) => f?.properties?.[args.field])

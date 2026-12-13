@@ -2,13 +2,16 @@
  * DuckDB 几何与行转换（纯函数）：坐标/几何列探测、几何表达式与 CRS 归一、Arrow 视口 WHERE、
  * 行 → GeoJSON 转换、值归一化、错误友好化，以及 SQL 标识符引用与保留行号列常量。
  * 拆分自 src/duckdb.ts；无引擎实例依赖，可被 tools 层与单测直接引用。
+ * DuckDB geometry and row conversion (pure functions): coordinate/geometry column detection, geometry expressions & CRS normalization,
+ * Arrow viewport WHERE, row-to-GeoJSON conversion, value normalization, friendly errors, SQL identifier quoting, and reserved row-ID constant.
+ * Split from `src/duckdb.ts`; independent of engine instances so it can be imported directly by tools and unit tests.
  */
 import type { BBox, Feature, FeatureCollection } from 'geojson'
 import type {
   ArrowBbox, ArrowViewportShape, CoordColumns, DuckColumn, DuckDbRow, DuckGeomFormat,
   DuckGeomSource, DuckGeomSpec,
 } from './types.js'
-// 仅类型引用（编译期擦除）：engine 反向 import 本模块的纯函数，运行时无循环。
+// 仅类型引用（编译期擦除）：engine 反向 import 本模块的纯函数，运行时无循环。 / Type-only import (erased at compile time): engine imports pure functions from this module without runtime circular dependency.
 import type { DuckDbEngine } from './engine.js'
 
 const COORD_PAIRS: Array<[string, string]> = [
@@ -31,7 +34,7 @@ const COORD_PAIRS: Array<[string, string]> = [
   ['横坐标', '纵坐标'],
 ]
 
-/** 根据经纬度列名识别显式声明的国内坐标系（高德 GCJ-02 / 百度 BD-09），便于导入时自动归一至 WGS-84。 */
+/** 根据经纬度列名识别显式声明的国内坐标系（高德 GCJ-02 / 百度 BD-09），便于导入时自动归一至 WGS-84。 / Detect explicitly named domestic CRS (Amap GCJ-02 / Baidu BD-09) from lon/lat column names for automatic normalization to WGS-84 on import. */
 export function coordPairCrsKind(lonCol: string, latCol: string): 'WGS84' | 'GCJ02' | 'BD09' {
   const joined = `${lonCol}|${latCol}`.toLowerCase()
   if (joined.includes('bd09') || joined.includes('百度')) return 'BD09'
@@ -39,35 +42,40 @@ export function coordPairCrsKind(lonCol: string, latCol: string): 'WGS84' | 'GCJ
   return 'WGS84'
 }
 
-// ---------------------------------------------------------------- 源坐标系：检出结论与如实上报
+// ---------------------------------------------------------------- 源坐标系：检出结论与如实上报 / Source CRS: detection outcome & transparent reporting
 
 /**
  * 源坐标系的检出结论。
+ * Detection status of the source CRS.
  *
  * ⚠ **`crs === null` 有三种完全不同的原因，绝不能混为一谈**：
  * 「明确声明了 4326」是事实，「SRID=0 未声明」和「ST_SRID 探不出来」都只是**假设**按 WGS84 解释。
  * 后者若猜错（原数据其实是投影坐标），距离/面积/缓冲会全错，而**结果看上去完全正常** ——
  * 这是本插件最危险的一类静默失败，所以必须把 status 一路带到给模型看的话里。
+ * Warning: **`crs === null` has three completely different causes that must never be conflated**:
+ * "explicitly declared 4326" is a fact, whereas "undeclared (SRID=0)" and "ST_SRID probe failed" merely **assume** WGS84.
+ * If that assumption is wrong (projected coordinates in reality), distances/areas/buffers will all be wrong while **looking plausible**—
+ * the most dangerous class of silent failure in this plugin, so `status` must be surfaced all the way to the LLM message.
  */
 export type SourceCrsStatus =
-  /** 几何列明确声明了 SRID（4326，或已识别出的其他 EPSG） */
+  /** 几何列明确声明了 SRID（4326，或已识别出的其他 EPSG） / Geometry column explicitly declares an SRID (4326 or another recognized EPSG) */
   | 'declared'
-  /** 未声明（SRID=0）→ 按 WGS84 解释，但这是假设 */
+  /** 未声明（SRID=0）→ 按 WGS84 解释，但这是假设 / Undeclared (SRID=0) -> interpreted as WGS84 by assumption */
   | 'assumed-undefined'
-  /** 探测本身失败（ST_SRID 不可用）→ 同样只能假设 WGS84 */
+  /** 探测本身失败（ST_SRID 不可用）→ 同样只能假设 WGS84 / Probe itself failed (ST_SRID unavailable) -> also assumed WGS84 */
   | 'assumed-probe-failed'
-  /** 列内混有多个 SRID → 拒绝自动重投影 */
+  /** 列内混有多个 SRID → 拒绝自动重投影 / Multiple SRIDs mixed in column -> automatic reprojection refused */
   | 'mixed'
 
 export interface SourceCrsInfo {
-  /** 需重投影时用的源 CRS（`EPSG:n`）；null = 无需重投影或未确认，看 status。 */
+  /** 需重投影时用的源 CRS（`EPSG:n`）；null = 无需重投影或未确认，看 status。 / Source CRS (`EPSG:n`) when reprojection is needed; `null` means no reprojection needed or unconfirmed (check `status`). */
   crs: string | null
   mixed: boolean
   srids: number[]
   status: SourceCrsStatus
 }
 
-/** 检出结论 → 给模型看的一句话。**永远不返回空串** —— 沉默正是问题所在。 */
+/** 检出结论 → 给模型看的一句话。**永远不返回空串** —— 沉默正是问题所在。 / Format CRS detection result as a one-line summary for the LLM. **Never returns an empty string**—silence is the exact hazard. */
 export function crsReport(info: Pick<SourceCrsInfo, 'crs' | 'srids' | 'status'>): string {
   switch (info.status) {
     case 'declared':
@@ -86,9 +94,12 @@ export function crsReport(info: Pick<SourceCrsInfo, 'crs' | 'srids' | 'status'>)
 
 /**
  * 经纬度范围自检：真实经纬度必然落在 lon∈[-180,180]、lat∈[-90,90]。
+ * Longitude/latitude range sanity check: valid geographic coordinates must fall within lon in [-180, 180] and lat in [-90, 90].
  *
  * **越界 = 极可能是投影坐标被当成了经纬度。** 这是把上面那种静默错误变成响亮错误的
  * 最便宜抓手 —— 只用一个 bbox，不依赖任何 CRS 元数据。
+ * **Out-of-bounds = very likely projected coordinates misinterpreted as lon/lat.** This is the cheapest way to turn silent CRS errors
+ * into loud warnings using only a bbox without relying on CRS metadata.
  */
 export function looksProjected(bbox: number[] | null | undefined): boolean {
   if (!bbox || bbox.length < 4) return false
@@ -97,7 +108,7 @@ export function looksProjected(bbox: number[] | null | undefined): boolean {
   return Math.abs(w) > 180 || Math.abs(e) > 180 || Math.abs(s) > 90 || Math.abs(n) > 90
 }
 
-/** 坐标越界时的告警（给模型看）。bbox 正常返回空串。 */
+/** 坐标越界时的告警（给模型看）。bbox 正常返回空串。 / Out-of-range coordinate warning for the LLM; returns `''` when bbox is within valid geographic bounds. */
 export function crsRangeWarning(bbox: number[] | null | undefined, status: SourceCrsStatus): string {
   if (!looksProjected(bbox)) return ''
   const [w, s, e, n] = bbox as [number, number, number, number]
@@ -112,6 +123,8 @@ export function crsRangeWarning(bbox: number[] | null | undefined, status: Sourc
 /**
  * 从列名表探测经纬度列：显式传入优先（lonField/latField 必须都在列里，否则返回 null）；
  * 否则按 lon/lat、longitude/latitude、lng/lat、lon_ / lat_ 前缀的优先级找。
+ * Detect lon/lat columns from column names: explicit `lonField`/`latField` take precedence (both must exist, otherwise returns null);
+ * otherwise searches prioritized pairs (`lon`/`lat`, `longitude`/`latitude`, `lng`/`lat`, Chinese equivalents, and prefixes).
  */
 export function detectCoordColumns(columns: string[], lonField?: string, latField?: string): CoordColumns {
   const has = (c?: string): boolean => typeof c === 'string' && c.length > 0 && columns.includes(c)
@@ -134,17 +147,22 @@ export function detectCoordColumns(columns: string[], lonField?: string, latFiel
   const lat = columns.find((c) => /^(lat|纬度)/i.test(c.trim()) || /纬度$/.test(c.trim()))
   return lon && lat ? { lon, lat } : { lon: null, lat: null }
 }
-/** SQL 标识符双引号转义（兼容中文列名）。 */
+/** SQL 标识符双引号转义（兼容中文列名）。 / Double-quote SQL identifier escaping (supports Chinese column names). */
 export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
 }
 /** 保留行号列名：duck 建表时自动首列加稳定行号（源序），arrow 几何列点击回查属性用；
- *  属「内部保留列」——所有用户可见的属性/列清单（popup/导出/图层信息）都要排除它。 */
+ *  属「内部保留列」——所有用户可见的属性/列清单（popup/导出/图层信息）都要排除它。
+ *  Reserved row-ID column name: prepended as a stable source-order row index during DuckDB table creation for Arrow click-picking attribute lookup;
+ *  internal-only—must be excluded from all user-facing attribute/column lists (popups/exports/layer info). */
 export const DUCK_RID = '__rid'
 /**
  * 从列定义打分识别几何列（借鉴 opengeo/maplibre-gl-duckdb 思路，对 DESCRIBE 结果判断）：
  * GEOMETRY 类型 +100 / 列名 geometry|geom +60 / 列名含 wkb|wkt +50 / BLOB|BINARY|WKB 类型 +20 /
  * VARCHAR|TEXT|STRING 类型 +10 / detectGeomFormat 命中 +5。0 分返回 null；requested 显式命中即返回。
+ * Score-based geometry column detection from `DESCRIBE` column definitions (inspired by `opengeo/maplibre-gl-duckdb`):
+ * GEOMETRY type +100 / name `geometry`|`geom` +60 / name contains `wkb`|`wkt` +50 / BLOB|BINARY|WKB type +20 /
+ * VARCHAR|TEXT|STRING type +10 / `detectGeomFormat` match +5. Score 0 returns `null`; explicit `requested` returns immediately if present.
  */
 export function detectGeomColumn(columns: DuckColumn[], requested?: string): string | null {
   if (requested) return columns.some((c) => c.name === requested) ? requested : null
@@ -163,7 +181,7 @@ export function detectGeomColumn(columns: DuckColumn[], requested?: string): str
   return best ? best.name : null
 }
 
-/** 几何列格式判定：GEOMETRY* → geometry；BLOB/BINARY/WKB 类型 → wkb；字符串类型且列名含 wkt/geom → wkt。 */
+/** 几何列格式判定：GEOMETRY* → geometry；BLOB/BINARY/WKB 类型 → wkb；字符串类型且列名含 wkt/geom → wkt。 / Determine geometry column format: `GEOMETRY*` -> `'geometry'`; `BLOB`/`BINARY`/`WKB` -> `'wkb'`; string type with `wkt`/`geom` in name -> `'wkt'`. */
 export function detectGeomFormat(col: DuckColumn): DuckGeomFormat | null {
   const upper = col.type.toUpperCase()
   if (upper.startsWith('GEOMETRY')) return 'geometry'
@@ -176,6 +194,9 @@ export function detectGeomFormat(col: DuckColumn): DuckGeomFormat | null {
  * 几何列 → 可被 ST_* 包裹的几何表达式（ST_Transform 处理 CRS）。
  * sourceCrs 已知且 ≠4326 时包 ST_Transform(..., 'SRC', 'EPSG:4326', true)（make_valid 容错投影数据）。
  * WKT 文本若带 `SRID=...;` 前缀（EWKT）先剥掉——SRID 只信任显式 sourceCrs / ST_SRID 检出。
+ * Build a `ST_*`-composable geometry SQL expression from a geometry column (with `ST_Transform` for CRS normalization).
+ * Wraps with `ST_Transform(..., 'SRC', 'EPSG:4326', true)` when `sourceCrs` is known and != 4326.
+ * Strips any `SRID=...;` EWKT prefix on WKT text—SRID relies solely on explicit `sourceCrs` or `ST_SRID` detection.
  */
 export function buildGeomExpr(col: string, format: DuckGeomFormat, sourceCrs: string | null): string {
   const id = quoteIdent(col)
@@ -189,7 +210,7 @@ export function buildGeomExpr(col: string, format: DuckGeomFormat, sourceCrs: st
   return geom
 }
 
-/** 几何列 → `ST_AsGeoJSON(<geomExpr>) AS __geometry` 的 SELECT 片段（上图用）。 */
+/** 几何列 → `ST_AsGeoJSON(<geomExpr>) AS __geometry` 的 SELECT 片段（上图用）。 / Geometry column -> `ST_AsGeoJSON(<geomExpr>) AS __geometry` SELECT fragment for map display. */
 export function buildGeomSelect(col: string, format: DuckGeomFormat, sourceCrs: string | null): string {
   return `ST_AsGeoJSON(${buildGeomExpr(col, format, sourceCrs)}) AS __geometry`
 }
@@ -199,6 +220,10 @@ export function buildGeomSelect(col: string, format: DuckGeomFormat, sourceCrs: 
  * - duckGeom（几何列表）：`ST_Intersects(<buildGeomExpr>, ST_MakeEnvelope(west,south,east,north))`
  *   （两方都在 4326；sourceCrs≠4326 时 buildGeomExpr 已 ST_Transform 到 4326）。
  * 仅供 handleArrow / 单测使用；bbox 已在路由层校验过（west≤east、south≤north、有限数）。
+ * Viewport clipping -> WHERE predicate text (turns `/webgis/arrow` bbox query params into a DuckDB filter).
+ * - `duckCoords` (lon/lat point table): `lon BETWEEN west AND east AND lat BETWEEN south AND north` (EPSG:4326 range check).
+ * - `duckGeom` (geometry table): `ST_Intersects(<buildGeomExpr>, ST_MakeEnvelope(west,south,east,north))` (both normalized to EPSG:4326).
+ * For `handleArrow` / unit tests only; `bbox` is pre-validated at the route layer (`west <= east`, `south <= north`, finite numbers).
  */
 export function arrowViewportWhere(shape: ArrowViewportShape, bbox: ArrowBbox): string {
   const { west, south, east, north } = bbox
@@ -211,14 +236,14 @@ export function arrowViewportWhere(shape: ArrowViewportShape, bbox: ArrowBbox): 
   const geom = buildGeomExpr(g.column, g.format, g.sourceCrs)
   return `ST_Intersects(${geom}, ST_MakeEnvelope(${west}, ${south}, ${east}, ${north}))`
 }
-/** DuckDB 行 → GeoJSON 点要素（非法/越界坐标行跳过；坐标列不进 properties）。 */
+/** DuckDB 行 → GeoJSON 点要素（非法/越界坐标行跳过；坐标列不进 properties）。 / Convert DuckDB rows to GeoJSON Point features (skipping invalid/out-of-bounds coordinates and omitting coordinate columns from `properties`). */
 export function rowsToGeoJSON(rows: DuckDbRow[], lonCol: string, latCol: string): FeatureCollection {
   const features: Feature[] = []
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue
     const lonRaw = row[lonCol]
     const latRaw = row[latCol]
-    // 空值/空串跳过（Number(null)/Number('') 都会变 0，不能当合法坐标）。
+    // 空值/空串跳过（Number(null)/Number('') 都会变 0，不能当合法坐标）。 / Skip null/empty strings (`Number(null)`/`Number('')` coerce to 0 and must not be treated as valid coordinates).
     if (lonRaw == null || latRaw == null) continue
     if (typeof lonRaw === 'string' && lonRaw.trim() === '') continue
     if (typeof latRaw === 'string' && latRaw.trim() === '') continue
@@ -235,7 +260,7 @@ export function rowsToGeoJSON(rows: DuckDbRow[], lonCol: string, latCol: string)
   return { type: 'FeatureCollection', features }
 }
 
-/** 几何坐标是否全部有限数（防 NaN/undefined 顶点让 deck/maplibre 渲染崩，仿 deck-charts validPos）。 */
+/** 几何坐标是否全部有限数（防 NaN/undefined 顶点让 deck/maplibre 渲染崩，仿 deck-charts validPos）。 / Check that all geometry coordinates are finite numbers (prevents NaN/undefined vertices from crashing deck.gl/MapLibre). */
 function validGeometry(geom: unknown): boolean {
   if (!geom || typeof geom !== 'object') return false
   const g = geom as { type?: unknown; coordinates?: unknown; geometries?: unknown[] }
@@ -249,6 +274,8 @@ function validGeometry(geom: unknown): boolean {
 /**
  * 几何行 → FeatureCollection（`__geometry` 是 ST_AsGeoJSON 字符串）。
  * 非法/空几何行跳过；只采 attrsColumns（几何列本身不进 properties，与 rowsToGeoJSON 剔除坐标列一致）。
+ * Convert geometry rows to a GeoJSON `FeatureCollection` (`__geometry` holds the `ST_AsGeoJSON` string).
+ * Skips invalid/empty geometries and includes only `attrsColumns` in `properties` (excluding the raw geometry column).
  */
 export function geometryRowsToGeoJSON(rows: DuckDbRow[], attrsColumns: string[]): FeatureCollection {
   const features: Feature[] = []
@@ -276,9 +303,11 @@ export function geometryRowsToGeoJSON(rows: DuckDbRow[], attrsColumns: string[])
 /**
  * 把 duckdb 返回值归一化为 JSON 友好值（BigInt/Date/二进制/Interval/List/Struct 等非 JSON 安全类型）。
  * 数组/对象保留形状逐值归一化（避免把合法 JSON 误字符串化），循环引用兜底转 String。
+ * Normalize DuckDB return values into JSON-safe types (BigInt/Date/binary/Interval/List/Struct, etc.).
+ * Preserves array/object structure element-by-element and falls back to `String` on circular references.
  */
 export function normalizeValue(v: unknown): unknown {
-  // BigInt：安全整数范围（Number.isSafeInteger 对 BigInt 恒 false，需显式范围比较）内转 number 保 JSON 数值，超界转字符串保精度。
+  // BigInt：安全整数范围（Number.isSafeInteger 对 BigInt 恒 false，需显式范围比较）内转 number 保 JSON 数值，超界转字符串保精度。 / BigInt: convert to JS number within safe integer bounds, or string beyond safe bounds to preserve precision.
   if (typeof v === 'bigint') {
     if (v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(v)
     return v.toString()
@@ -302,6 +331,8 @@ export function normalizeValue(v: unknown): unknown {
 /**
  * 工具层错误分类（借鉴 opengeo/maplibre-gl-duckdb 的 friendlyError 思路）：按消息正则归类，
  * 返回「原文。建议：...」。只在工具层叠加到返回 message，不改 engine 抛的原始错误。
+ * Tool-layer error classifier (inspired by `opengeo/maplibre-gl-duckdb` `friendlyError`): categorizes errors by message regex
+ * and appends actionable advice at the tool boundary without mutating raw engine errors.
  */
 export function friendlyDuckError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
@@ -318,8 +349,10 @@ export function friendlyDuckError(err: unknown): string {
 /**
  * 几何列 → 可被 ST_* 包裹的解析表达式（只做格式解析，不做 CRS 变换）。
  * 从 duckdb-tools 上移到几何层：抽样/族判定等下游模块共用（避免 tools 内部互相 import）。
+ * Geometry column -> `ST_*`-composable parsing expression (format parsing only, without CRS transformation).
+ * Hoisted from `duckdb-tools` to the geometry layer for reuse across sampling and family detection modules.
  */
-/** 几何列 → 可被 ST_* 包裹的解析表达式（只做格式解析，不做 CRS 变换）。 */
+/** 几何列 → 可被 ST_* 包裹的解析表达式（只做格式解析，不做 CRS 变换）。 / Geometry column -> `ST_*`-composable parsing expression (format parsing only, no CRS transform). */
 export function geomExprOfCol(col: string, format: DuckGeomFormat): string {
   const id = quoteIdent(col)
   if (format === 'geometry') return id
@@ -327,13 +360,13 @@ export function geomExprOfCol(col: string, format: DuckGeomFormat): string {
   return `ST_GeomFromWKB(${id})`
 }
 
-// ---- 图层几何源表达式与表级 bbox（从 duckdb-tools 上移：抽样/筛选/聚合/ingestion 共用） ----
-/** SQL 标识符（列/表）引用：可选表限定（JOIN 消歧）。 */
+// ---- 图层几何源表达式与表级 bbox（从 duckdb-tools 上移：抽样/筛选/聚合/ingestion 共用） / Layer geometry source expressions & table-level bbox (shared across sampling/filtering/aggregation/ingestion) ----
+/** SQL 标识符（列/表）引用：可选表限定（JOIN 消歧）。 / SQL identifier (column/table) reference with optional table qualifier for JOIN disambiguation. */
 export function qref(name: string, qual?: string): string {
   return qual ? `${quoteIdent(qual)}.${quoteIdent(name)}` : quoteIdent(name)
 }
 
-/** 几何列 → ST_* 表达式（含可选表限定 + CRS 归一化到 4326）。与 duckdb.buildGeomExpr 对齐。 */
+/** 几何列 → ST_* 表达式（含可选表限定 + CRS 归一化到 4326）。与 duckdb.buildGeomExpr 对齐。 / Geometry column -> `ST_*` expression (with optional table qualifier and CRS normalization to EPSG:4326), aligned with `buildGeomExpr`. */
 export function geomExprFor(spec: DuckGeomSpec, qual?: string): string {
   const id = qref(spec.column, qual)
   let g: string
@@ -347,14 +380,14 @@ export function geomExprFor(spec: DuckGeomSpec, qual?: string): string {
   return g
 }
 
-/** 图层一行 → 4326 几何表达式（duckCoords → ST_Point(lon,lat)；duckGeom → 几何列）。 */
+/** 图层一行 → 4326 几何表达式（duckCoords → ST_Point(lon,lat)；duckGeom → 几何列）。 / Layer row -> EPSG:4326 geometry expression (`duckCoords` -> `ST_Point(lon,lat)`; `duckGeom` -> geometry column). */
 export function rowGeomExprOf(src: DuckGeomSource, qual?: string): string {
   if (src.coords) return `ST_Point(${qref(src.coords.lon, qual)}, ${qref(src.coords.lat, qual)})`
   if (src.geom) return geomExprFor(src.geom, qual)
   throw new Error('图层没有可用的几何（缺 duckCoords/duckGeom 句柄）')
 }
 
-/** 点化源的行经纬度表达式：duckCoords → 列；duckGeom 点 → ST_X/ST_Y（几何已归一 4326）。 */
+/** 点化源的行经纬度表达式：duckCoords → 列；duckGeom 点 → ST_X/ST_Y（几何已归一 4326）。 / Point-source lon/lat SQL expressions: `duckCoords` -> columns; `duckGeom` point -> `ST_X`/`ST_Y` (normalized to EPSG:4326). */
 export function pointLonLatExprOf(src: DuckGeomSource, qual?: string): { lon: string; lat: string } {
   if (src.coords) return { lon: qref(src.coords.lon, qual), lat: qref(src.coords.lat, qual) }
   if (src.geom) {
@@ -364,18 +397,18 @@ export function pointLonLatExprOf(src: DuckGeomSource, qual?: string): { lon: st
   throw new Error('图层没有可用的几何（缺 duckCoords/duckGeom 句柄）')
 }
 
-/** 拼 WHERE 文本：若干（可空）片段求 AND；空 → ''。 */
+/** 拼 WHERE 文本：若干（可空）片段求 AND；空 → ''。 / Combine non-empty WHERE predicate fragments with `AND`; returns `''` if none. */
 export function combineWhereText(parts: string[]): string {
   const active = parts.filter((p) => p && p.trim() !== '')
   return active.length > 0 ? `WHERE ${active.map((p) => `(${p})`).join(' AND ')}` : ''
 }
 
-/** bbox 经纬度区间谓词。 */
+/** bbox 经纬度区间谓词。 / Lon/lat bounding-box range predicate. */
 export function bboxPredText(lonExpr: string, latExpr: string, bb: { west: number; south: number; east: number; north: number }): string {
   return `${lonExpr} BETWEEN ${bb.west} AND ${bb.east} AND ${latExpr} BETWEEN ${bb.south} AND ${bb.north}`
 }
 
-/** haversine 大圆距离（米）≤ radius 谓词。 */
+/** haversine 大圆距离（米）≤ radius 谓词。 / Haversine great-circle distance (meters) <= `radius` SQL predicate. */
 export function haversinePredText(lonExpr: string, latExpr: string, clon: number, clat: number, radius: number): string {
   return `(6371008.8 * acos(least(1.0, greatest(-1.0, `
     + `sin(radians(${latExpr})) * sin(radians(${clat})) + `
@@ -383,7 +416,7 @@ export function haversinePredText(lonExpr: string, latExpr: string, clon: number
     + `)))) <= ${radius}`
 }
 
-/** 源表 bbox（西/南/东/北；空表返回 null）。等值条件可选（作用于 where 子集）。 */
+/** 源表 bbox（西/南/东/北；空表返回 null）。等值条件可选（作用于 where 子集）。 / Compute source table bbox (west/south/east/north; `null` if empty), optionally scoped by `whereText`. */
 export async function tableBBoxOf(
   engine: DuckDbEngine,
   table: string,
@@ -402,7 +435,10 @@ export async function tableBBoxOf(
 
 /** duck 表全量 bbox（[w,s,e,n]，已归一 4326）；空表/算不出 → null。
  *  duckCoords → 经纬度列 min/max；duckGeom → ST_XMin/XMax/YMin/YMax（几何列按 buildGeomExpr 同款 4326 归一）。
- *  图层 geojson 只是抽样时用它算「全量真实范围」，避免 viewport 裁剪/工具消息/导出被抽样 bbox 误导。 */
+ *  图层 geojson 只是抽样时用它算「全量真实范围」，避免 viewport 裁剪/工具消息/导出被抽样 bbox 误导。
+ *  Compute full-table bbox (`[w, s, e, n]` in EPSG:4326) of a DuckDB table; returns `null` if empty or unavailable.
+ *  `duckCoords` -> min/max of lon/lat columns; `duckGeom` -> `ST_XMin`/`XMax`/`YMin`/`YMax` normalized to EPSG:4326.
+ *  Used when `layer.geojson` is only a sample so viewport clipping, tool messages, and exports reflect the true full extent. */
 export async function duckTableFullBBox(
   engine: DuckDbEngine,
   table: string,
@@ -424,7 +460,7 @@ export async function duckTableFullBBox(
   try {
     rows = await engine.run(sql)
   } catch {
-    // 几何列需 spatial / 个别行几何非法：拿不到全量 bbox 就回退抽样 bbox，不影响加载。
+    // 几何列需 spatial / 个别行几何非法：拿不到全量 bbox 就回退抽样 bbox，不影响加载。 / Geometry requires `spatial` or contains invalid rows: fall back to sampled bbox without failing ingestion.
     return null
   }
   const r = rows[0] ?? {}

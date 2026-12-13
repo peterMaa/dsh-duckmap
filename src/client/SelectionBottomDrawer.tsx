@@ -3,6 +3,11 @@
  * - 多图层 Tab 切换（多图层存在选中要素时显示）
  * - 顶栏：图层名 + `已选择 X 项，共 Y 项` + `按属性选择` + `缩放至选中` + `导出选中要素` + `清空选择` + `[✓] 仅所选` + `筛选行...` + `×`
  * - 表格：要素 ID + 属性列，选中行蓝色高亮，点击行定位/缩放到该要素
+ *
+ * Map bottom attribute table drawer (aligned with RustGIS layout):
+ * - Multi-layer tab switcher (shown when multiple layers have selected features)
+ * - Toolbar: layer name + selected/total counts + Select by Attributes + Zoom + Export + Clear + Selected only + Filter rows + Close
+ * - Table: Feature ID + attribute columns, selected rows highlighted in blue, click row to locate/zoom to feature
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Feature } from 'geojson'
@@ -21,12 +26,12 @@ export interface SelectionBottomDrawerProps {
   layers: LayerSummary[]
   selection: MapSelectionState
   activeLayerId?: string | null
-  /** 外部打开浮窗时强制设置的「仅所选」初态（右键「属性表」传 false 展示全部行）。 */
+  /** 外部打开浮窗时强制设置的「仅所选」初态（右键「属性表」传 false 展示全部行）。 / Forced initial "Selected only" state when opened externally (context menu "Attribute Table" passes false to show all rows). */
   initialOnlySelected?: boolean
-  /** 外部打开请求自增序号：递增时按 initialOnlySelected 重置过滤开关。 */
+  /** 外部打开请求自增序号：递增时按 initialOnlySelected 重置过滤开关。 / Monotonic external open request sequence: resets filter toggle to initialOnlySelected on increment. */
   openRequestSeq?: number
   onActiveLayerChange?: (layerId: string) => void
-  /** 读取客户端已缓存的物化图层要素（用于完整显示属性与点击定位，减少往返请求）。 */
+  /** 读取客户端已缓存的物化图层要素（用于完整显示属性与点击定位，减少往返请求）。 / Read client-cached materialized layer features (for full attributes and row-click zoom without extra round-trips). */
   getCachedFeatures?: (layerId: string) => Feature[] | null
   sessionId?: string
   t?: WebgisT
@@ -123,7 +128,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
 
   const isEn = t?.('meta.lang') === 'en'
 
-  // 有选中要素的图层列表（按 layers 面板顺序：顶层在前）
+  // 有选中要素的图层列表（按 layers 面板顺序：顶层在前） / Layers with selected features (in LayerPanel order: top layer first)
   const selectedLayers = useMemo<LayerSelection[]>(() => {
     const out: LayerSelection[] = []
     const seen = new Set<string>()
@@ -173,12 +178,12 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
     onActiveLayerChange?.(id)
   }
 
-  // 切换图层或过滤方式时回到第一页
+  // 切换图层或过滤方式时回到第一页 / Reset to first page when layer or filter changes
   useEffect(() => {
     setPage(0)
   }, [resolvedLayerId, onlySelected, search, selection.rev])
 
-  // 当「仅所选」关闭且本地没有完整缓存（或轻量层/大层），分页拉取 /webgis/layer-attrs
+  // 当「仅所选」关闭且本地没有完整缓存（或轻量层/大层），分页拉取 /webgis/layer-attrs / Paginate /webgis/layer-attrs when "Selected only" is off and full features are not cached locally
   const cachedFeatures = useMemo(
     () => (open && resolvedLayerId && getCachedFeatures ? getCachedFeatures(resolvedLayerId) : null),
     [open, resolvedLayerId, getCachedFeatures, selection.rev],
@@ -186,7 +191,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
 
   const needRemoteAllRows = open && !onlySelected && !!resolvedLayerId && !cachedFeatures
 
-  // 轻量渲染层仅所选但 previewFeatures 无属性时，按行号从 /webgis/layer-attrs 或缓存读取
+  // 轻量渲染层仅所选但 previewFeatures 无属性时，按行号从 /webgis/layer-attrs 或缓存读取 / Fetch paginated rows from /webgis/layer-attrs when needed
   useEffect(() => {
     if (!needRemoteAllRows) return
     const seq = ++fetchSeqRef.current
@@ -220,7 +225,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
     return set
   }, [activeSel])
 
-  // 构造当前表格数据行与列头
+  // 构造当前表格数据行与列头 / Build current table rows and column headers
   const { rows, keys, totalRows } = useMemo<{ rows: TableRowItem[]; keys: string[]; totalRows: number }>(() => {
     if (!open || !resolvedLayerId) return { rows: [], keys: [], totalRows: 0 }
 
@@ -269,7 +274,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
         }
       })
     } else {
-      // 远端分页模式
+      // 远端分页模式 / Remote pagination mode
       const items: TableRowItem[] = remoteRows.map((p, i) => {
         const idx = page * PAGE_SIZE + i
         return {
@@ -313,7 +318,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
       aria-label={isEn ? 'Selected Features Attribute Table' : '选中要素属性表'}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {/* 多图层选中 Tab 栏（≥2 个图层有选中时显示） */}
+      {/* 多图层选中 Tab 栏（≥2 个图层有选中时显示） / Multi-layer selection tab bar (shown when >= 2 layers have selections) */}
       {selectedLayers.length > 1 && (
         <div className={styles.bottomTabBar} role="tablist">
           {selectedLayers.map((sl) => (
@@ -332,7 +337,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
         </div>
       )}
 
-      {/* 顶部工具栏（严格对齐 RustGIS 截屏） */}
+      {/* 顶部工具栏（严格对齐 RustGIS 截屏） / Top toolbar (aligned with RustGIS layout) */}
       <div className={styles.bottomBar}>
         <div className={styles.bottomLayerSummary}>
           <TableSmallIcon />
@@ -420,7 +425,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
         </button>
       </div>
 
-      {/* 属性表格主体 */}
+      {/* 属性表格主体 / Attribute table body */}
       <div className={styles.bottomTableWrap}>
         {remoteLoading && rows.length === 0 ? (
           <div className={styles.bottomEmpty}>{isEn ? 'Loading attributes…' : '正在加载属性…'}</div>
@@ -469,7 +474,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
         )}
       </div>
 
-      {/* 底部翻页/截断提示条 */}
+      {/* 底部翻页/截断提示条 / Footer pagination & truncation notice bar */}
       {(totalRows > PAGE_SIZE || truncatedPreview) && (
         <div className={styles.bottomPager}>
           <span>

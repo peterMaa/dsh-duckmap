@@ -2,6 +2,9 @@
  * dsh-duckmap GIS 工具层 · 叠加类域（仅面；每侧先 union 成一个要素）：clip / intersect /
  * difference / union。注册逻辑与工具行为与拆分前 geo-tools.ts 完全一致，
  * 仅把 sess/schema/文案等共享件来源从大闭包改为 runtime 参数 rt。
+ *
+ * Overlay domain of the dsh-duckmap GIS tool layer (polygons only; each side is first unioned into a single feature): clip / intersect / difference / union.
+ * Registration logic and tool behavior are identical to the pre-split geo-tools.ts; only shared pieces such as sess/schema/copy now come from the runtime parameter `rt` instead of a large closure.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -21,10 +24,10 @@ import { GEO_TOOL_TIMEOUTS, layerScale, workerBudget } from './geo-job-policy.js
 export function registerOverlayTools(ctx: Context, rt: GeoToolRuntime): void {
   const { sess, COMMON, LAYER_RESULT_SCHEMA, LAYER_PARAM, text, runGeoOp } = rt
 
-  /** 叠加类都是双图层算子:门控判据是 pairs(两层要素数之积),只看一层会严重低估。 */
+  /** 叠加类都是双图层算子:门控判据是 pairs(两层要素数之积),只看一层会严重低估。 / All overlay operations are two-layer operators: the gating criterion is pairs (the product of both layers' feature counts); looking at only one layer would severely underestimate the cost. */
   const pairScale = (a: GisLayer, b: GisLayer): number => layerScale(a) * layerScale(b)
 
-  // 叠加类共用校验：两侧都须为已物化的面图层。
+  // 叠加类共用校验：两侧都须为已物化的面图层。 / Shared overlay guard: both sides must be materialized polygon layers.
   const overlayGuard = (
     resolve: (id: unknown) => GisLayer | string,
     args: { layer: unknown },

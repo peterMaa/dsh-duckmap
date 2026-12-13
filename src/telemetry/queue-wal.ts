@@ -4,6 +4,13 @@
  * - 磁盘 WAL 上限 500 条 / 512KB，权限 0o600，仅在断网退避/熔断或退出未 flush 完时落盘
  * - 启动恢复时自动丢弃超过 7 天窗口的过期事件（与服务端 7 天时间窗一致）
  * - Kill Switch 时支持同步清空内存 + 彻底删除 WAL 文件
+ *
+ * Two-tier bounded buffer queue (in-memory ring + on-disk JSONL WAL):
+ * - In-memory ring holds at most 200 events (oldest dropped on overflow, keeping memory flat).
+ * - Disk WAL holds at most 500 events / 512KB with mode 0o600, written only during offline backoff/breaker
+ *   or when an unfinished flush is pending on exit.
+ * - Startup recovery drops events older than the 7-day window (matching the server's 7-day window).
+ * - The kill switch synchronously clears memory and deletes the WAL file entirely.
  */
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -48,7 +55,7 @@ export class TelemetryQueueWal {
     return this.dropped
   }
 
-  /** 入队单条事件；超限时丢弃最旧事件。 */
+  /** 入队单条事件；超限时丢弃最旧事件。 / Enqueue one event, dropping the oldest when over the limit. */
   enqueue(event: TelemetryEventEnvelope): void {
     if (this.buffer.length >= this.memoryLimit) {
       this.buffer.shift()
@@ -57,7 +64,7 @@ export class TelemetryQueueWal {
     this.buffer.push(event)
   }
 
-  /** 取出满足条数与未压缩字节上限的一批事件（保留 FIFO 顺序）。 */
+  /** 取出满足条数与未压缩字节上限的一批事件（保留 FIFO 顺序）。 / Take a batch within the event-count and uncompressed-byte limits, preserving FIFO order. */
   dequeueBatch(
     maxEvents: number = DEFAULT_BATCH_MAX_EVENTS,
     maxBytes: number = DEFAULT_BATCH_MAX_BYTES,
@@ -76,7 +83,7 @@ export class TelemetryQueueWal {
     return batch
   }
 
-  /** 重试回队：放回队头（保留原 event_id 与 client_ts，保证跨日分区幂等），超限裁剪最旧。 */
+  /** 重试回队：放回队头（保留原 event_id 与 client_ts，保证跨日分区幂等），超限裁剪最旧。 / Retry requeue: push back to the front (keeping event_id and client_ts so cross-day partitions stay idempotent), trimming the oldest on overflow. */
   requeueFront(events: readonly TelemetryEventEnvelope[]): void {
     if (events.length === 0) return
     const merged = [...events, ...this.buffer]
@@ -89,20 +96,20 @@ export class TelemetryQueueWal {
     }
   }
 
-  /** 取出全部内存事件（用于落盘 WAL）。 */
+  /** 取出全部内存事件（用于落盘 WAL）。 / Drain all in-memory events (for persisting to the WAL). */
   drainAllMemory(): TelemetryEventEnvelope[] {
     const all = this.buffer
     this.buffer = []
     return all
   }
 
-  /** Kill Switch：立即清空内存并删除磁盘 WAL 文件。 */
+  /** Kill Switch：立即清空内存并删除磁盘 WAL 文件。 / Kill switch: clear memory immediately and delete the on-disk WAL file. */
   async clearAll(): Promise<void> {
     this.buffer = []
     await unlink(this.walFile).catch(() => {})
   }
 
-  /** 将内存事件追加合并落盘至受限 WAL（保留最新 <=500 条且 <=512KB）。 */
+  /** 将内存事件追加合并落盘至受限 WAL（保留最新 <=500 条且 <=512KB）。 / Append and merge in-memory events into the bounded WAL (keeping the newest <=500 events and <=512KB). */
   async persistToWal(extraEvents: readonly TelemetryEventEnvelope[] = [], nowMs: number = Date.now()): Promise<void> {
     const existing = await this.readWalRaw(nowMs)
     const combined = [...existing, ...extraEvents]
@@ -111,7 +118,7 @@ export class TelemetryQueueWal {
       return
     }
 
-    // 保留最新的 walMaxEvents 条且总字节 <= walMaxBytes
+    // 保留最新的 walMaxEvents 条且总字节 <= walMaxBytes / Keep the newest walMaxEvents entries with total bytes <= walMaxBytes
     const sliced = combined.length > this.walMaxEvents ? combined.slice(combined.length - this.walMaxEvents) : combined
     const lines: string[] = []
     let totalBytes = 0
@@ -137,12 +144,12 @@ export class TelemetryQueueWal {
     }
   }
 
-  /** 启动恢复 WAL 中未过期的事件到内存队列，并清理已加载的 WAL 文件。 */
+  /** 启动恢复 WAL 中未过期的事件到内存队列，并清理已加载的 WAL 文件。 / On startup, restore unexpired WAL events into the memory queue and clean up the loaded WAL file. */
   async loadFromWal(nowMs: number = Date.now()): Promise<number> {
     const items = await this.readWalRaw(nowMs)
     await unlink(this.walFile).catch(() => {})
     if (items.length === 0) return 0
-    // 若 WAL 超出内存上限，保留最新的 memoryLimit 条并把其余写回 WAL
+    // 若 WAL 超出内存上限，保留最新的 memoryLimit 条并把其余写回 WAL / If the WAL exceeds the memory limit, keep the newest memoryLimit entries and write the rest back to the WAL
     if (items.length > this.memoryLimit) {
       const toMem = items.slice(0, this.memoryLimit)
       const rest = items.slice(this.memoryLimit)
@@ -174,7 +181,7 @@ export class TelemetryQueueWal {
             out.push(ev as TelemetryEventEnvelope)
           }
         } catch {
-          // 跳过损坏行
+          // 跳过损坏行 / Skip corrupted lines
         }
       }
       return out
@@ -198,6 +205,13 @@ export interface FeedbackQueueWalOptions {
  * - 仅在用户主动提交反馈且远端返回 5xx/429/网络异常时落盘（未提交反馈时绝不建文件）；
  * - 上限 50 条 / 128KB，权限 0o600，原子 tmp+rename 写盘，7 天自动过期；
  * - 保留原始 feedback_id 与 client_ts，重发时由引擎刷新 sent_at 以满足服务端 ±5 分钟时间窗。
+ *
+ * Offline fallback queue for explicit user feedback (~/.dsh/webgis-feedback-queue.jsonl):
+ * - Only written when the user actively submits feedback and the remote returns 5xx/429/network errors
+ *   (no file is ever created when no feedback was submitted).
+ * - At most 50 items / 128KB, mode 0o600, atomic tmp+rename writes, auto-expiring after 7 days.
+ * - Keeps the original feedback_id and client_ts; the engine refreshes sent_at on resend to satisfy the
+ *   server's +/-5 minute window.
  */
 export class FeedbackQueueWal {
   private readonly walFile: string
@@ -236,7 +250,7 @@ export class FeedbackQueueWal {
             out.push(item as TelemetryFeedbackPayload)
           }
         } catch {
-          // 跳过损坏行
+          // 跳过损坏行 / Skip corrupted lines
         }
       }
       return out

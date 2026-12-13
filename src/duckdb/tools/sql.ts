@@ -1,5 +1,5 @@
 /**
- * DuckDB 工具注册：webgis_sql_layer（只读 SQL → 图层/预览）（自 src/duckdb-tools.ts 拆分）。
+ * DuckDB 工具注册：webgis_sql_layer（只读 SQL → 图层/预览）（自 src/duckdb-tools.ts 拆分）。 / DuckDB tool registration: webgis_sql_layer (read-only SQL -> layer/preview) (split out of src/duckdb-tools.ts).
  */
 import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -99,7 +99,7 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
             message: `查询结果 ${count} 行，超过上限 ${cap}，未执行。建议：加 WHERE 缩小范围 / 加 LIMIT / 先 GROUP BY 统计。`,
           }
         }
-        // 结果列类型（几何列识别优先级 > 经纬度列）。
+        // 结果列类型（几何列识别优先级 > 经纬度列）。 / Result column types (geometry column detection takes priority over lng/lat columns).
         const resultDesc = await engine.describe(`(${withTable})`)
         const columns = resultDesc.map((c) => c.name)
         const geomName = detectGeomColumn(resultDesc)
@@ -157,7 +157,7 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
     },
   }))
 
-/** webgis_sql_layer 的结果行数硬上限（用户 limit 可调到的最大值）。 */
+/** webgis_sql_layer 的结果行数硬上限（用户 limit 可调到的最大值）。 / Hard cap on result rows for webgis_sql_layer (the maximum reachable via the user limit). */
 const MAX_SQL_ROWS = 50000
 
 }

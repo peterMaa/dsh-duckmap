@@ -43,7 +43,7 @@ async function fixture(t) {
   return { engine, dir, csv, state, defs, run, full, local }
 }
 
-test('合并注册：无退役工具，字段编辑拒绝缺参和互斥参数，不改变状态', async t => {
+test('合并注册：无退役工具，字段编辑拒绝缺参和互斥参数，不改变状态 / Consolidated registration: no retired tools; field edits reject missing/mutually-exclusive params without mutating state', async t => {
   const { defs, run, local } = await fixture(t)
   for (const name of ['webgis_load_csv', 'webgis_set_layer_color', 'webgis_add_column', 'webgis_add_sequence', 'webgis_set_attribute']) {
     assert.ok(!defs.some(d => d.name === name), name)
@@ -64,7 +64,7 @@ test('合并注册：无退役工具，字段编辑拒绝缺参和互斥参数�
   assert.equal(local.geojson.features[0].properties.flag, false)
 })
 
-test('七种字段统计：抽样全表与物化数据逐项对拍；未知字段明确失败', async t => {
+test('七种字段统计：抽样全表与物化数据逐项对拍；未知字段明确失败 / Seven field stats: sampled full-table matches materialized results item-by-item; unknown field fails explicitly', async t => {
   const { run, full, local } = await fixture(t)
   for (const stat of ['count','sum','avg','min','max','distinct','values']) {
     const a = await run('webgis_feature_summary', { layer: full.id, field: 'value', stat })
@@ -82,7 +82,7 @@ test('七种字段统计：抽样全表与物化数据逐项对拍；未知字�
   assert.equal((await run('webgis_feature_summary', { layer: full.id, field: 'missing', stat: 'sum' })).ok, false)
 })
 
-test('空间筛选和聚合：坐标表、普通点图层自动选路，对拍结果，临时表不泄漏', async t => {
+test('空间筛选和聚合：坐标表、普通点图层自动选路，对拍结果，临时表不泄漏 / Spatial filter and aggregation: auto-route coordinate tables and point layers with matching results and no temp table leaks', async t => {
   const { engine, run, full, local } = await fixture(t)
   const before = await engine.run('SHOW TABLES')
   for (const params of [
@@ -108,7 +108,7 @@ test('空间筛选和聚合：坐标表、普通点图层自动选路，对拍�
   assert.equal(detected.count, 4)
 })
 
-test('位置筛选自动全表改道：三种关系对拍；参考层是抽样时也不漏要素', async t => {
+test('位置筛选自动全表改道：三种关系对拍；参考层是抽样时也不漏要素 / Select-by-location auto full-table routing: three spatial relations match and sampled overlay drops no features', async t => {
   const { run, full, local, state } = await fixture(t)
   for (const relation of ['intersects', 'within', 'contains']) {
     const a = await run('webgis_select_by_location', { layer: full.id, relation, bbox: [9,9,11.5,11.5] })
@@ -125,7 +125,7 @@ test('位置筛选自动全表改道：三种关系对拍；参考层是抽样�
   assert.equal(layer.totalCount, 4)
 })
 
-test('统一 CSV 参数：筛选后全表口径、limit 保留全表、通配、错误清理', async t => {
+test('统一 CSV 参数：筛选后全表口径、limit 保留全表、通配、错误清理 / Unified CSV params: post-filter full-table scope, limit preserves full table, wildcards, and error cleanup', async t => {
   const { engine, run, csv, dir, state } = await fixture(t)
   const filtered = await run('webgis_load_dataset', { url: csv, filter: { group: 'b' }, limit: 1 })
   assert.equal(filtered.ok, true, filtered.message)
@@ -148,11 +148,11 @@ test('统一 CSV 参数：筛选后全表口径、limit 保留全表、通配、
   }
 })
 
-test('limit：小文件按源文件行序取前 N（可复现），且不丢可分析的全表', async t => {
-  // 两个轴要分开钉：
-  //   ① 取哪些行 —— 小文件是「取前 N 行」，由 __rid（源文件行序）定序，同一请求必须每次一致
-  //      （上一版用 USING SAMPLE，三次调用给出三组不同行，预览不可复现）
-  //   ② 丢不丢数据 —— limit **只截展示**，被截掉的其余行仍留在内存表里，筛选/统计仍看全量
+test('limit：小文件按源文件行序取前 N（可复现），且不丢可分析的全表 / limit: small files take first N rows in source order (reproducible) while keeping full table analyzable', async t => {
+  // 两个轴要分开钉： / Pin down two separate axes:
+  //   ① 取哪些行 —— 小文件是「取前 N 行」，由 __rid（源文件行序）定序，同一请求必须每次一致 / (1) Which rows are taken — small files take first N rows ordered by __rid (source row order), deterministic across calls
+  //      （上一版用 USING SAMPLE，三次调用给出三组不同行，预览不可复现） / (previous version used USING SAMPLE, yielding different rows across calls)
+  //   ② 丢不丢数据 —— limit **只截展示**，被截掉的其余行仍留在内存表里，筛选/统计仍看全量 / (2) Data retention — limit only caps display; remaining rows stay in in-memory table for full-table filter/stats
   const { run, state, csv } = await fixture(t)
   const ids = []
   for (let i = 0; i < 3; i++) {
@@ -163,21 +163,21 @@ test('limit：小文件按源文件行序取前 N（可复现），且不丢可�
     const layer = state.layers.find(l => l.id === r.layerId)
     assert.ok(layer.duckTable, '被 limit 截断时必须留表，否则其余行无法再分析')
     assert.equal(layer.materialized, false, 'geojson 只是一部分，不能算物化')
-    // group=b 是源文件第 3、4 行 → 取前 1 行恒为第 3 行（id=3）
-    // ⚠ 必须直接读 layer.geojson 看"显示了哪些行"：feature_summary 现在会自动改道全表
-    // （T1 消除选择），它返回的是全量 2 行，不是展示的 1 行 —— 那是另一条断言（见下）。
+    // group=b 是源文件第 3、4 行 → 取前 1 行恒为第 3 行（id=3） / group=b is rows 3 and 4 in source -> first 1 row is always row 3 (id=3)
+    // ⚠ 必须直接读 layer.geojson 看"显示了哪些行"：feature_summary 现在会自动改道全表 / Must inspect layer.geojson directly for displayed rows: feature_summary now auto-routes to full table
+    // （T1 消除选择），它返回的是全量 2 行，不是展示的 1 行 —— 那是另一条断言（见下）。 / (T1 selection elimination), returning all 2 rows rather than the 1 displayed row — tested below.
     ids.push(layer.geojson.features.map(f => f.properties.id).join(','))
   }
   assert.deepEqual(ids, ['3', '3', '3'], `前 N 行必须可复现（按源文件行序），实际 ${JSON.stringify(ids)}`)
-  // 被 limit 截掉的那一行仍参与统计（limit 只截展示，不丢可分析数据）
+  // 被 limit 截掉的那一行仍参与统计（limit 只截展示，不丢可分析数据） / Row truncated by limit still participates in stats (limit only caps display, not analyzable data)
   const sum = await run('webgis_feature_summary', { layer: state.layers.at(-1).id, field: 'value', stat: 'sum' })
   assert.equal(sum.value, 7, 'group=b 的 3+4 都应参与统计')
 })
 
-test('坐标不可解析的行被丢弃时，不把整份小文件误判成抽样（图层仍可编辑）', async t => {
-  // 旧判据 `small = ... && geojson.features.length === totalCount`：一行坐标解析失败被
-  // rowsToGeoJSON 丢掉，就把普通小文件翻成"抽样"、留表、图层变成不可编辑，
-  // 而守卫的报错还说"请先筛出全量再分析"——那正是它刚做的事。
+test('坐标不可解析的行被丢弃时，不把整份小文件误判成抽样（图层仍可编辑） / Dropping rows with unparseable coordinates does not misclassify a small file as sampled (layer remains editable)', async t => {
+  // 旧判据 `small = ... && geojson.features.length === totalCount`：一行坐标解析失败被 / Old check `small = ... && geojson.features.length === totalCount`: one bad coordinate row dropped by
+  // rowsToGeoJSON 丢掉，就把普通小文件翻成"抽样"、留表、图层变成不可编辑， / rowsToGeoJSON flipped a small file into "sampled", kept duckTable, and made the layer non-editable,
+  // 而守卫的报错还说"请先筛出全量再分析"——那正是它刚做的事。 / while the guard error told the model to "filter full data first" — which it had just done.
   const dir = await mkdtemp(join(tmpdir(), 'webgis-merge-drop-'))
   const engine = new DuckDbEngine({ papaparseThreshold: 100 })
   t.after(async () => { await engine.close(); await rm(dir, { recursive: true, force: true }) })
@@ -208,7 +208,7 @@ test('坐标不可解析的行被丢弃时，不把整份小文件误判成抽�
   )
 })
 
-test('远程 CSV 共用参数且先经过 SSRF 防护，失败不遗留图层', async t => {
+test('远程 CSV 共用参数且先经过 SSRF 防护，失败不遗留图层 / Remote CSV shares parameters and passes SSRF protection first without leaving orphan layers on failure', async t => {
   const { run, state } = await fixture(t)
   const originalFetch = globalThis.fetch
   let calls = 0
@@ -224,7 +224,7 @@ test('远程 CSV 共用参数且先经过 SSRF 防护，失败不遗留图层', 
   assert.equal(calls, 1)
   assert.equal(state.layers.length, before)
 })
-test('加载 GeoJSON Feature/裸几何与投影 CSV；显式几何列优先，错误参数不被忽略', async t => {
+test('加载 GeoJSON Feature/裸几何与投影 CSV；显式几何列优先，错误参数不被忽略 / Load single GeoJSON Feature, bare geometry, and projected CSV; prioritize explicit geometry column and reject bad params', async t => {
   const { run, dir, state } = await fixture(t)
   for (const data of [
     { type: 'Feature', properties: { name: 'a' }, geometry: { type: 'Point', coordinates: [10,10] } },
@@ -246,7 +246,7 @@ test('加载 GeoJSON Feature/裸几何与投影 CSV；显式几何列优先，�
   assert.ok(Math.abs(coordinates[1] - 10) < 1e-7)
 })
 
-test('普通层编辑后，组合筛选/空间聚合读取当前属性；聚合截断明确报告', async t => {
+test('普通层编辑后，组合筛选/空间聚合读取当前属性；聚合截断明确报告 / Post-edit compound filter and spatial aggregation read updated attributes; report truncated aggregations explicitly', async t => {
   const { run, local, full, state } = await fixture(t)
   await run('webgis_edit_field', { layer: local.id, action: 'set', field: 'group', value: 'edited' })
   const out = await run('webgis_filter_layer', { layer: local.id, where: { group: 'edited' }, limit: 1 })
@@ -261,11 +261,11 @@ test('普通层编辑后，组合筛选/空间聚合读取当前属性；聚合�
   assert.equal(grid.featureCount, 1)
 })
 
-test('materialized 由行数推，不由 duckTable 推：留表但装着全部行 ≠ 抽样', async t => {
-  // 回归守卫（旧行为：materialized = !duckTable）。
-  // 筛选/围栏结果**既留表**（供链式筛选）**又把全部命中行放进 geojson** —— 用 !duckTable 推会把它
-  // 误判成抽样，于是 16 个 requireMaterialized 守卫点全部拒绝，且错误消息让模型"先用
-  // webgis_filter_layer 筛出全量再分析"——那正是它刚做的事。load → filter → buffer 成为死路。
+test('materialized 由行数推，不由 duckTable 推：留表但装着全部行 ≠ 抽样 / Derive materialized from row count rather than duckTable: retained table with all rows != sampled', async t => {
+  // 回归守卫（旧行为：materialized = !duckTable）。 / Regression guard (old behavior: materialized = !duckTable).
+  // 筛选/围栏结果**既留表**（供链式筛选）**又把全部命中行放进 geojson** —— 用 !duckTable 推会把它 / Filter/geofence results both retain duckTable (for chained filtering) and store all matched rows in geojson —
+  // 误判成抽样，于是 16 个 requireMaterialized 守卫点全部拒绝，且错误消息让模型"先用 / using !duckTable misclassified them as sampled, causing all 16 requireMaterialized guards to reject and tell the model
+  // webgis_filter_layer 筛出全量再分析"——那正是它刚做的事。load → filter → buffer 成为死路。 / to "run webgis_filter_layer first" — breaking load -> filter -> buffer chains.
   const { engine, state, run } = await fixture(t)
   const api = makeSessionResolver(engine, () => state)({})
   const fc = {
@@ -275,7 +275,7 @@ test('materialized 由行数推，不由 duckTable 推：留表但装着全部�
       properties: { id, group: 'a', value: id },
     })),
   }
-  // fullBbox 显式给，避免这条测试依赖真实表存在（也顺带钉住 ingestion 算过的 bbox 会被复用）
+  // fullBbox 显式给，避免这条测试依赖真实表存在（也顺带钉住 ingestion 算过的 bbox 会被复用） / Pass fullBbox explicitly to avoid depending on a real table (and verify precomputed ingestion bbox reuse)
   const hit = await api.pushResult('筛选命中', fc, { duckTable: 'duckdb_x', totalCount: 2, fullBbox: null })
   const hitLayer = state.layers.find(l => l.id === hit.layerId)
   assert.equal(hitLayer.materialized, true, '全部命中行都在 geojson 里，就该算物化')
@@ -285,7 +285,7 @@ test('materialized 由行数推，不由 duckTable 推：留表但装着全部�
     true,
     '守卫必须放行（旧行为在这里拒绝，并把模型送回它刚做过的那一步）',
   )
-  // 对照：geojson 只是抽样（表 60 万行、图上 2 行）→ 必须判为抽样并被守卫拒绝
+  // 对照：geojson 只是抽样（表 60 万行、图上 2 行）→ 必须判为抽样并被守卫拒绝 / Contrast: geojson is only a sample (600k table rows, 2 on map) -> must be marked unmaterialized and rejected by guard
   const sample = await api.pushResult('抽样显示', fc, { duckTable: 'duckdb_x', totalCount: 600_000, fullBbox: null })
   const sampleLayer = state.layers.find(l => l.id === sample.layerId)
   assert.equal(sampleLayer.materialized, false, '图上 2 行 / 全表 60 万行 = 抽样')
@@ -296,7 +296,7 @@ test('materialized 由行数推，不由 duckTable 推：留表但装着全部�
   )
 })
 
-test('空命中/非法条件清理临时表，抽样数据丢失时明确失败', async t => {
+test('空命中/非法条件清理临时表，抽样数据丢失时明确失败 / Clean up temp tables on empty hits or invalid conditions; fail explicitly when sampled backing table is lost', async t => {
   const { run, local, full, engine, state, csv } = await fixture(t)
   const before = await engine.run('SHOW TABLES')
   for (const args of [
@@ -313,18 +313,18 @@ test('空命中/非法条件清理临时表，抽样数据丢失时明确失败'
   assert.equal(empty.totalCount, 0)
   const single = state.layers.find(l => l.id === empty.layerId)
   assert.equal(single.featureCount, 0)
-  // 回归守卫：空图层作 intersects_layer 的对方图层，必须**明确失败**。
-  // 旧行为会返回一个自信的 `count:0 / scope:full_table`，模型据此向用户断言
-  // 「两个图层没有任何相交要素」—— 看着正常的错答案。
+  // 回归守卫：空图层作 intersects_layer 的对方图层，必须**明确失败**。 / Regression guard: an empty layer used as otherLayerId in intersects_layer must fail explicitly.
+  // 旧行为会返回一个自信的 `count:0 / scope:full_table`，模型据此向用户断言 / Old behavior returned a confident `count:0 / scope:full_table`, misleading the model into claiming
+  // 「两个图层没有任何相交要素」—— 看着正常的错答案。 / "the two layers have no intersecting features" — a plausible-looking wrong answer.
   const emptyOverlay = await run('webgis_spatial_filter', {
     layer: local.id, mode: 'intersects_layer', otherLayerId: single.id, output: 'count_only',
   })
   assert.equal(emptyOverlay.ok, false, '空图层不能给出 count:0 的假全表结论')
   assert.match(emptyOverlay.message, /没有要素可相交/, '必须报"没有要素"，不能是别的失败原因')
   assert.deepEqual(await engine.run('SHOW TABLES'), before, '拦截必须发生在建临时表之前')
-  // 回归守卫：0 要素图层的**列元数据已不存在**（geojson 建表只剩一列 geom），
-  // 报错必须说真因「图层空」，不能是「字段 group 不存在」（其实有那列）、
-  // Binder Error，或「需 spatial 扩展」（其实扩展好着）。模型会把这些错因照转给用户。
+  // 回归守卫：0 要素图层的**列元数据已不存在**（geojson 建表只剩一列 geom）， / Regression guard: a 0-feature layer has no attribute column metadata left (geojson table only has geom),
+  // 报错必须说真因「图层空」，不能是「字段 group 不存在」（其实有那列）、 / so the error must report the true cause ("layer has no features") rather than "field group not found",
+  // Binder Error，或「需 spatial 扩展」（其实扩展好着）。模型会把这些错因照转给用户。 / Binder Error, or "spatial extension required", which the model would relay verbatim to the user.
   for (const [tool, args] of [
     ['webgis_filter_layer', { where: { group: 'a' } }],
     ['webgis_layer_stats', { field: 'group' }],

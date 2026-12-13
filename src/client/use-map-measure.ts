@@ -4,6 +4,9 @@
  *
  * 组件侧只做三件事：`measure.toggle()` 开关、把地图事件委托给 onMapClick/onMouseMove/onDblClick/onKeyDown、
  * 读 measuring/measureSegs 等状态渲染 readout。事件委托返回 true 表示本次事件已被测量消费。
+ *
+ * Measurement tool (split out of MapView.tsx): click to add vertices and measure line length; clicking back on the start closes a polygon and reports perimeter + area; snaps to vertices drawn in the current measurement. Read-only; nothing is committed as a layer. Sources/layers are guaranteed by map-style's ensureMeasureLayers.
+ * The component only does three things: `measure.toggle()`, delegating map events to onMapClick/onMouseMove/onDblClick/onKeyDown, and rendering the readout from measuring/measureSegs state. Event handlers return true when the event was consumed by measurement.
  */
 import { useRef, useState, type RefObject } from 'react'
 import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl'
@@ -12,7 +15,7 @@ import {
 } from './measure-utils.js'
 import { EMPTY_COLLECTION } from './map-style.js'
 
-/** 吸附阈值（像素）。吸附对象 = 本次测量**已画出的顶点**（含起点），用于精确对齐与点回起点闭合。 */
+/** 吸附阈值（像素）。吸附对象 = 本次测量**已画出的顶点**（含起点），用于精确对齐与点回起点闭合。 / Snap threshold in pixels. Snap targets = **vertices already drawn** in this measurement (including the start), enabling precise alignment and click-back-on-start closure. */
 const SNAP_PX = 20
 
 export interface MapMeasure {
@@ -20,14 +23,14 @@ export interface MapMeasure {
   measureDone: boolean
   measureClosed: boolean
   measureSegs: number[]
-  /** mousemove 实时预览段长文字（末点→光标）的挂载点，直写 DOM 避免逐帧 setState。 */
+  /** mousemove 实时预览段长文字（末点→光标）的挂载点，直写 DOM 避免逐帧 setState。 / Mount point for the live segment-length label (last vertex -> cursor) during mousemove; writes DOM directly to avoid per-frame setState. */
   previewEl: RefObject<HTMLSpanElement>
   vertexCount: () => number
   toggle: () => void
   lengthText: () => string
   perimeterText: () => string
   areaText: () => string
-  /** 图层重建后还原已有几何/预览（切底图样式重建用）。 */
+  /** 图层重建后还原已有几何/预览（切底图样式重建用）。 / Restore existing geometry/preview after the layers are rebuilt (used when switching basemap style). */
   restoreIfActive: () => void
   onMapClick: (map: MapLibreMap, e: MapMouseEvent) => boolean
   onContextMenu: () => boolean
@@ -36,26 +39,26 @@ export interface MapMeasure {
   onKeyDown: (e: KeyboardEvent) => boolean
 }
 
-/** 测量工具 hook：状态 + 地图交互，全部内聚在此。 */
+/** 测量工具 hook：状态 + 地图交互，全部内聚在此。 / Measurement tool hook: state + map interaction, fully encapsulated here. */
 export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure {
   const [measuring, setMeasuring] = useState(false)
   const measuringRef = useRef(false)
   measuringRef.current = measuring
-  /** 已提交的测量顶点（折线 / 闭合多边形环）。 */
+  /** 已提交的测量顶点（折线 / 闭合多边形环）。 / Committed measurement vertices (polyline / closed polygon ring). */
   const measurePts = useRef<Pt[]>([])
-  /** 当前是否闭合为面（≥3 点且点回起点触发）。 */
+  /** 当前是否闭合为面（≥3 点且点回起点触发）。 / Whether the current shape is closed into a polygon (triggered by >=3 points and clicking back on the start). */
   const [measureClosed, setMeasureClosed] = useState(false)
   const measureClosedRef = useRef(false)
   measureClosedRef.current = measureClosed
-  /** 逐段距离（米），加点/收尾时重算（驱动 readout 渲染）。 */
+  /** 逐段距离（米），加点/收尾时重算（驱动 readout 渲染）。 / Per-segment distances in meters, recomputed on add/finish (drives readout rendering). */
   const [measureSegs, setMeasureSegs] = useState<number[]>([])
-  /** 是否收尾保留了结果（非测量中也显示，再点测量即清空开新一轮）。 */
+  /** 是否收尾保留了结果（非测量中也显示，再点测量即清空开新一轮）。 / Whether finishing kept the result (still shown outside measuring; clicking measure again clears it and starts a new round). */
   const [measureDone, setMeasureDone] = useState(false)
   const previewEl = useRef<HTMLSpanElement>(null)
-  /** 双击去抖：双击的两记 click 只算一记（第二记交给 dblclick 收尾）。 */
+  /** 双击去抖：双击的两记 click 只算一记（第二记交给 dblclick 收尾）。 / Double-click debounce: the two clicks of a double-click count as one (the second is left to dblclick for finishing). */
   const lastMeasureClick = useRef(0)
 
-  /** 像素距离最近且在 SNAP_PX 内的候选；无则 null。 */
+  /** 像素距离最近且在 SNAP_PX 内的候选；无则 null。 / Candidate nearest in pixel distance and within SNAP_PX; null if none. */
   const nearestPixelPt = (map: MapLibreMap, x: number, y: number, cands: Pt[]): { pt: Pt; d2: number } | null => {
     let best: { pt: Pt; d2: number } | null = null
     const lim = SNAP_PX * SNAP_PX
@@ -69,13 +72,17 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
     return best
   }
   /** 测量时可吸附的自己顶点：≥3 点后才启用（此前除起点外没有可复用的点）；
-   *  取除最近一个以外的全部（含起点）——避免刚点完就叠在同一点，且 2 点时不会误把第二点叠回起点。 */
+   *  取除最近一个以外的全部（含起点）——避免刚点完就叠在同一点，且 2 点时不会误把第二点叠回起点。
+   *
+   * Own vertices that can be snapped to while measuring: enabled only after >=3 points (before that there are no reusable points except the start);
+   * all except the most recent are used (including the start) — avoids stacking on the vertex just placed, and at 2 points prevents snapping the second point back onto the start.
+    */
   const ownSnapCands = (): Pt[] => {
     const pts = measurePts.current
     return pts.length >= 3 ? pts.slice(0, pts.length - 1) : []
   }
 
-  /** 已提交顶点 → measure 源（折线 / 闭合多边形 + 顶点圆点）。 */
+  /** 已提交顶点 → measure 源（折线 / 闭合多边形 + 顶点圆点）。 / Committed vertices -> measure source (polyline / closed polygon + vertex dots). */
   const writeMeasure = (): void => {
     const map = mapRef.current
     const src = map?.getSource('measure') as GeoJSONSource | undefined
@@ -85,7 +92,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
     const coords = pts.map((p): [number, number] => [p.lon, p.lat])
     const feats: unknown[] = []
     if (measureClosedRef.current && pts.length >= 3) {
-      // 闭合：一个多边形（fill 层填充、line 层描边），顶点仍画圆点。
+      // 闭合：一个多边形（fill 层填充、line 层描边），顶点仍画圆点。 / Closed: one polygon (fill layer fills, line layer strokes); vertices are still drawn as dots.
       feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...coords, coords[0]!]] } })
     } else if (pts.length >= 2) {
       feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } })
@@ -95,7 +102,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
     for (const c of coords) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } })
     src.setData({ type: 'FeatureCollection', features: feats } as never)
   }
-  /** 末点→target 虚线预览 + 实时段长；吸附时在 target 画高亮点。null 清除。 */
+  /** 末点→target 虚线预览 + 实时段长；吸附时在 target 画高亮点。null 清除。 / Last vertex -> target dashed preview + live segment length; when snapped, draw a highlighted point at target. null clears. */
   const writeMeasurePreview = (pv: { pt: Pt; snapped?: boolean } | null): void => {
     const map = mapRef.current
     const hover = map?.getSource('measure-hover') as GeoJSONSource | undefined
@@ -113,12 +120,12 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
       if (el) el.textContent = ''
     }
   }
-  /** 测量时光标变十字 + 禁双击缩放；结束恢复。 */
+  /** 测量时光标变十字 + 禁双击缩放；结束恢复。 / Use a crosshair cursor while measuring and disable double-click zoom; restore on finish. */
   const setMeasureCursor = (cross: boolean): void => {
     const map = mapRef.current
     if (!map) return
     map.getCanvas().style.cursor = cross ? 'crosshair' : ''
-    try { if (cross) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable() } catch { /* 忽略 */ }
+    try { if (cross) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable() } catch { /* 忽略 / Ignore */ }
   }
   const beginMeasure = (): void => {
     measurePts.current = []
@@ -132,7 +139,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
     writeMeasurePreview(null)
     setMeasureCursor(true)
   }
-  /** 收尾：open=true 保留开环长度；closed=true 保留闭合周长+面积（≥3 点）；都 false 则清空。 */
+  /** 收尾：open=true 保留开环长度；closed=true 保留闭合周长+面积（≥3 点）；都 false 则清空。 / Finish: open=true keeps the open path length; closed=true keeps the closed perimeter + area (>=3 points); both false clears everything. */
   const endMeasure = (open: boolean, closed: boolean): void => {
     measuringRef.current = false
     setMeasuring(false)
@@ -181,14 +188,14 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
       if (!measuringRef.current) writeMeasurePreview(null)
     },
     onMapClick: (map, e) => {
-      // 测量激活：左键加点。双击会连发两记 click，间隔 <300ms 的第二记交给 dblclick 收尾，不加点。
+      // 测量激活：左键加点。双击会连发两记 click，间隔 <300ms 的第二记交给 dblclick 收尾，不加点。 / Measurement active: left-click adds a vertex. A double-click fires two clicks; the second click within 300ms is left to dblclick for finishing and does not add a vertex.
       if (!measuringRef.current) return false
       const now = performance.now()
       if (now - lastMeasureClick.current < 300) { lastMeasureClick.current = 0; return true }
       lastMeasureClick.current = now
       const pts = measurePts.current
       const start = pts[0]
-      // 点回起点（≥3 点且在像素阈值内）→ 闭合成面：收尾给周长+面积。
+      // 点回起点（≥3 点且在像素阈值内）→ 闭合成面：收尾给周长+面积。 / Click back on the start (>=3 points within the pixel threshold) -> close the polygon: finish with perimeter + area.
       if (start && pts.length >= 3) {
         const sp = map.project([start.lon, start.lat])
         const dx = e.point.x - sp.x
@@ -199,7 +206,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
           return true
         }
       }
-      // 自动吸附：命中自己已画顶点（除最近一个）则落该点（含贴起点精确闭合引导），否则用点击坐标。
+      // 自动吸附：命中自己已画顶点（除最近一个）则落该点（含贴起点精确闭合引导），否则用点击坐标。 / Auto-snap: when hitting an already drawn own vertex (except the latest), use that point (including snapping exactly onto the start to guide closure); otherwise use the click coordinate.
       const snap = nearestPixelPt(map, e.point.x, e.point.y, ownSnapCands())
       addMeasureVertex(snap ? snap.pt : { lon: e.lngLat.lng, lat: e.lngLat.lat })
       return true
@@ -217,7 +224,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
       const cands = ownSnapCands()
       const snap = nearestPixelPt(map, e.point.x, e.point.y, cands)
       if (snap) { target = snap.pt; snapped = true }
-      // ≥3 点且贴近起点 → 贴起点并提示可闭合（优先于其他顶点吸附）。
+      // ≥3 点且贴近起点 → 贴起点并提示可闭合（优先于其他顶点吸附）。 / >=3 points and close to the start -> snap to the start and hint that closing is possible (takes precedence over other vertex snapping).
       const start = measurePts.current[0]
       if (start && measurePts.current.length >= 3) {
         const sp = map.project([start.lon, start.lat])
@@ -228,7 +235,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
       writeMeasurePreview({ pt: target, snapped })
     },
     onDblClick: (e) => {
-      // 双击收尾（测距中）：保留结果。click 里已对 <300ms 第二记做去抖，不会多加一个点。
+      // 双击收尾（测距中）：保留结果。click 里已对 <300ms 第二记做去抖，不会多加一个点。 / Double-click finish (while measuring): keep the result. The click handler already debounces the <300ms second click, so no extra vertex is added.
       if (!measuringRef.current) return false
       e.originalEvent?.preventDefault()
       lastMeasureClick.current = 0
@@ -236,7 +243,7 @@ export function useMapMeasure(mapRef: RefObject<MapLibreMap | null>): MapMeasure
       return true
     },
     onKeyDown: (e) => {
-      // Enter 收尾保留结果，Esc 丢弃并退出测距。
+      // Enter 收尾保留结果，Esc 丢弃并退出测距。 / Enter finishes and keeps the result; Esc discards and exits measurement.
       if (!measuringRef.current) return false
       if (e.key === 'Escape') { e.preventDefault(); discardMeasure(); return true }
       if (e.key === 'Enter') { e.preventDefault(); finishMeasure(); return true }

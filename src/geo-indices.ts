@@ -11,23 +11,36 @@
  *
  * 覆盖的是「数据需求形态」而不是穷举指数：形态就那么几种（单数值列 / 分类列 / 数值列+几何+空间关系 /
  * 点+研究区），指数可以无限往里挂。新增一个指数 = 一个字段级 `fieldFilter` + 一个 compute + 一条注册项。
+ *
+ * Statistical index catalog: maps user-requested indices to data requirements and evaluates feasibility.
+ * Design principles:
+ *  - **Judgment only, no computation**: {@link judgeIndex} inspects layer summaries and field diagnostics
+ *    without fetching data or running statistics; computation happens only after user confirmation.
+ *  - **Accelerator, not a whitelist**: catalog hits return candidate fields and suggested params;
+ *    unlisted indices fall back to reporting layer shape for SQL/formula evaluation rather than "unsupported".
+ *  - **Explicit failure reasons**: reports insufficient features, mismatched geometry, sampled-only layers,
+ *    missing numeric fields, or negative values to prevent misleading results from silent defaults.
  */
 import type { Feature, FeatureCollection } from 'geojson'
 import { MAX_GRID_CELLS, defaultWeightFor, makeWeightMatrix, minMax, type WeightOptions } from './geo-stats.js'
 
-// ---------------------------------------------------------------- 类型
+// ---------------------------------------------------------------- 类型 / Types
 
 export type IndexFamily = 'field' | 'spatial'
 
-/** 注册表里的指数 id（计算工具与之一一对应）。 */
+/** 注册表里的指数 id（计算工具与之一一对应）。 / Registered index ID (1-to-1 with computation tools). */
 export type IndexId = 'gini' | 'shannon' | 'getis_ord' | 'kernel_density' | 'moran_i' | 'local_moran' | 'ann'
 
-/** 字段体检结果。结构上与 geo-stats-tools.ts 的 FieldReport 相同——这里只声明判定用得到的字段，
- *  避免「纯逻辑层反向依赖工具层」。 */
+/**
+ * 字段体检结果。结构上与 geo-stats-tools.ts 的 FieldReport 相同——这里只声明判定用得到的字段，
+ * 避免「纯逻辑层反向依赖工具层」。
+ * Field diagnostic summary (structurally compatible with FieldReport in geo-stats-tools.ts,
+ * declaring only fields needed for feasibility judgment to avoid reverse dependency on the tool layer).
+ */
 export interface FieldStat {
   field: string
   valid: number
-  /** 空值 + 非数值的绝对个数（与 geo-stats-tools.FieldReport 同构）。 */
+  /** 空值 + 非数值的绝对个数（与 geo-stats-tools.FieldReport 同构）。 / Absolute count of null/empty and non-numeric values. */
   missing: number
   nullRate: number
   min: number
@@ -38,13 +51,13 @@ export interface FieldStat {
   excluded?: string
 }
 
-/** 一个图层的数据形态（判定的全部输入；来自图层摘要 + 字段体检）。 */
+/** 一个图层的数据形态（判定的全部输入；来自图层摘要 + 字段体检）。 / Data shape of a layer (complete input for feasibility judgment, built from layer summary + field inspection). */
 export interface LayerShape {
   id: string
   name: string
   geometryTypes: string[]
   featureCount: number
-  /** false = 大文件抽样显示（真数据在 duckTable）。 */
+  /** false = 大文件抽样显示（真数据在 duckTable）。 / false = sampled display of a large dataset (full data resides in duckTable). */
   materialized: boolean
   totalCount?: number
   bbox: [number, number, number, number] | null
@@ -52,18 +65,18 @@ export interface LayerShape {
   excludedFields: FieldStat[]
 }
 
-/** 指数对数据的要求。 */
+/** 指数对数据的要求。 / Data requirements of a statistical index. */
 export interface IndexNeeds {
-  /** 需要的几何类型；null = 不要求几何（纯属性统计）。 */
+  /** 需要的几何类型；null = 不要求几何（纯属性统计）。 / Required geometry family; null = no geometry required (attribute-only statistic). */
   geometry: 'point' | 'polygon' | 'line' | 'any' | null
-  /** 需要至少一个可用数值列。 */
+  /** 需要至少一个可用数值列。 / Requires at least one valid numeric field. */
   numericField: boolean
-  /** 需要分类/分组列。 */
+  /** 需要分类/分组列。 / Requires a categorical/grouping field. */
   categoryField: boolean
   minFeatures: number
-  /** true = 抽样图层直接判不可行（结果会失真）；false = 只警告。 */
+  /** true = 抽样图层直接判不可行（结果会失真）；false = 只警告。 / true = reject sampled layers as infeasible (distorts results); false = warn only. */
   fullData: boolean
-  /** 抽样时给警告（与 fullData 互斥使用）。 */
+  /** 抽样时给警告（与 fullData 互斥使用）。 / Emit a warning on sampled layers (mutually exclusive with fullData). */
   warnOnSample?: boolean
 }
 
@@ -77,41 +90,41 @@ export interface IndexParamDoc {
 export interface IndexSpec {
   id: IndexId
   name: string
-  /** 用户口语/别名（模糊匹配用）。 */
+  /** 用户口语/别名（模糊匹配用）。 / Colloquial names and aliases for fuzzy matching. */
   aliases: string[]
   family: IndexFamily
   summary: string
   needs: IndexNeeds
   params: IndexParamDoc[]
-  /** 是否产出新图层（能上图）。 */
+  /** 是否产出新图层（能上图）。 / Whether the computation produces a new map layer. */
   emitsLayer: boolean
-  /** 计算工具名（卡片里告诉用户下一步调谁）。 */
+  /** 计算工具名（卡片里告诉用户下一步调谁）。 / Name of the computation tool to invoke next. */
   tool: string
   caveats: string[]
-  /** 字段级硬性要求：返回排除原因（null = 该字段可用）。 */
+  /** 字段级硬性要求：返回排除原因（null = 该字段可用）。 / Field-level hard constraint: returns exclusion reason, or null if usable. */
   fieldFilter?: (f: FieldStat) => string | null
-  /** 按图层尺度推荐参数（目前只有核密度需要——它的默认值跟范围强相关）。 */
+  /** 按图层尺度推荐参数（目前只有核密度需要——它的默认值跟范围强相关）。 / Suggest scale-dependent parameters from layer extent (currently used by kernel density). */
   suggest?: (shape: LayerShape) => { params: Record<string, string | number>; note: string }
 }
 
-/** 单个图层的可行性判定结果。 */
+/** 单个图层的可行性判定结果。 / Feasibility verdict for a single layer. */
 export interface IndexVerdict {
   layerId: string
   layerName: string
   feasible: boolean
-  /** 不可行原因（空 = 可行）。 */
+  /** 不可行原因（空 = 可行）。 / Reasons why computation is infeasible (empty when feasible). */
   reasons: string[]
-  /** 可行但有保留（抽样、权重退化等）。 */
+  /** 可行但有保留（抽样、权重退化等）。 / Caveat warnings when feasible (e.g., sampling, degenerate weights). */
   warnings: string[]
-  /** 可用候选字段（已过 fieldFilter）。 */
+  /** 可用候选字段（已过 fieldFilter）。 / Eligible candidate fields that passed fieldFilter. */
   candidates: FieldStat[]
-  /** 被字段级要求排除的字段及原因。 */
+  /** 被字段级要求排除的字段及原因。 / Fields rejected by index-specific constraints and their reasons. */
   fieldIssues: Array<{ field: string; reason: string }>
   suggestedParams: Record<string, string | number>
   suggestNote?: string
 }
 
-// ---------------------------------------------------------------- 缺失值：不替用户决定
+// ---------------------------------------------------------------- 缺失值：不替用户决定 / Missing values: never decide on the user's behalf
 
 /**
  * 缺失值处理策略。**不传 = 不替用户决定**：有缺失就返回 {@link MissingDecision}，
@@ -119,21 +132,27 @@ export interface IndexVerdict {
  *
  * 这与莫兰指数已经确立的「勘察 → 告知 → 确认 → 计算」是同一个范式，
  * 只是对象从「用哪个字段」换成了「缺失值怎么办」。
+ *
+ * Missing-value handling policy. Omitting it means we never decide silently: if missing values exist,
+ * return {@link MissingDecision} so the model asks the user to choose (drop / zero / asCategory).
  */
 export type MissingPolicy = 'drop' | 'zero' | 'asCategory'
 
 /**
  * 「缺失值需要先确认」的结果 —— **不是错误**，是待用户拍板。
  * 调用方（工具层）应把 message 原样交给模型去问用户，而不是当成失败重试。
+ *
+ * Result indicating missing-value handling requires user confirmation — not a failure,
+ * so the caller should surface `message` to ask the user rather than retrying as an error.
  */
 export interface MissingDecision {
   ok: false
-  /** 判定标记：区分「需要用户选择」与「真的算不了」。 */
+  /** 判定标记：区分「需要用户选择」与「真的算不了」。 / Discriminator distinguishing "needs user choice" from hard errors. */
   missingDecision: true
   field: string
   missing: number
   total: number
-  /** 该指数支持的选择（原样作为 missing 参数回传）。 */
+  /** 该指数支持的选择（原样作为 missing 参数回传）。 / Supported policy options for this index (pass back via `missing`). */
   options: MissingPolicy[]
   message: string
 }
@@ -141,6 +160,8 @@ export interface MissingDecision {
 /**
  * 组装「缺失值请先确认」的结果。
  * @param why - 为什么这个指数的缺失不能随便处理；各指数影响不同，必须说清而不是套话。
+ *
+ * Build a MissingDecision response explaining why missing values affect this specific index.
  */
 function missingDecision(
   field: string,
@@ -163,12 +184,12 @@ function missingDecision(
   }
 }
 
-/** 判定一个结果是不是「等用户选缺失值策略」。 */
+/** 判定一个结果是不是「等用户选缺失值策略」。 / Type guard checking whether a result awaits a user missing-value policy choice. */
 export function isMissingDecision(r: unknown): r is MissingDecision {
   return !!r && typeof r === 'object' && (r as { missingDecision?: unknown }).missingDecision === true
 }
 
-// ---------------------------------------------------------------- 计算：基尼系数
+// ---------------------------------------------------------------- 计算：基尼系数 / Computation: Gini coefficient
 
 export type GiniResult =
   | MissingDecision
@@ -177,9 +198,9 @@ export type GiniResult =
       ok: true
       gini: number
       n: number
-      /** 缺失值个数（未缺失时为 0）。 */
+      /** 缺失值个数（未缺失时为 0）。 / Number of missing values (0 if none). */
       missing: number
-      /** 实际采用的处理策略；'none' = 本来就没缺失。 */
+      /** 实际采用的处理策略；'none' = 本来就没缺失。 / Applied missing-value policy ('none' when there were no missing values). */
       missingPolicy: 'none' | 'drop' | 'zero'
       sum: number
       mean: number
@@ -190,6 +211,9 @@ export type GiniResult =
 /**
  * 属性值 → 数值。**不能用 Number(v) 直接转**：`Number(null)` / `Number('')` / `Number(false)` 都是 0，
  * 会让空值悄悄当成 0 参与计算（空值多的字段会得出看似正常、实则错误的结果）。空值/空串/布尔一律给 NaN。
+ *
+ * Convert attribute value to number. Avoid bare `Number(v)` since null, '', and false coerce to 0,
+ * silently corrupting statistics; return NaN for nullish, empty string, or boolean values.
  */
 function numericValue(v: unknown): number {
   if (typeof v === 'number') return v
@@ -197,7 +221,7 @@ function numericValue(v: unknown): number {
   return Number(v)
 }
 
-/** 取数值列（非法/空值跳过并计数）。 */
+/** 取数值列（非法/空值跳过并计数）。 / Extract finite numeric values from features while counting skipped invalid/missing entries. */
 function collectNumbers(feats: Feature[], field: string): { xs: number[]; skipped: number } {
   const xs: number[] = []
   let skipped = 0
@@ -214,6 +238,10 @@ function collectNumbers(feats: Feature[], field: string): { xs: number[]; skippe
  * 基尼系数（单数值列，非负）：
  *   G = 2·Σ(i·x_(i)) / (n·Σx) − (n+1)/n   （x 升序，i 从 1 开始）
  * 0 = 完全平均，→1 = 完全不平均。负值无意义（比率型指标），直接报错。
+ *
+ * Gini coefficient for a non-negative numeric column:
+ *   G = 2 * sum(i * x_(i)) / (n * sum(x)) - (n + 1) / n (x sorted ascending, 1-based i).
+ * 0 = perfect equality, -> 1 = maximal inequality; negative values return an error.
  */
 export function opGini(
   input: FeatureCollection,
@@ -229,7 +257,7 @@ export function opGini(
     if (opts.missing === 'drop') missingPolicy = 'drop'
     else if (opts.missing === 'zero') {
       missingPolicy = 'zero'
-      // 基尼只看数值多重集，补 skipped 个 0 与「逐行填 0」等价。
+      // 基尼只看数值多重集，补 skipped 个 0 与「逐行填 0」等价。 / Gini depends only on the value multiset, so appending `skipped` zeros is equivalent to filling each missing row with 0.
       xs = [...present, ...new Array<number>(skipped).fill(0)]
     } else if (opts.missing === 'asCategory') {
       return { ok: false, message: '基尼系数按数值列计算，「把缺失当成一个类别」（missing="asCategory"）不适用；请改用 missing="drop" 或 missing="zero"。' }
@@ -263,11 +291,11 @@ export function opGini(
   }
 }
 
-// ---------------------------------------------------------------- 计算：香农熵 / 多样性
+// ---------------------------------------------------------------- 计算：香农熵 / 多样性 / Computation: Shannon entropy / diversity
 
 export type ShannonMode = 'category' | 'value'
 
-/** category 模式下把缺失当成独立类别时使用的键名。 */
+/** category 模式下把缺失当成独立类别时使用的键名。 / Category key used when missing values are treated as a distinct category. */
 export const SHANNON_MISSING_KEY = '(空值/缺失)'
 
 export type ShannonResult =
@@ -293,6 +321,11 @@ export type ShannonResult =
  *  - `value`：字段当作丰度/规模（人口、GDP、销量），每行的数值占总量之比为 p。要求非负。
  * 不传模式时自动判：数值占比 >0.9 且唯一值 >12 → value，否则 category（编码列因此落在 category）。
  * 同时给出 Pielou 均匀度 E = H / ln S（S 为类别数，S≤1 时为 0）。
+ *
+ * Shannon entropy H = -sum(p * ln p) and Pielou evenness E = H / ln S:
+ *  - `category`: treats values as category labels and uses relative frequencies as shares.
+ *  - `value`: treats non-negative numbers as abundance/magnitude and uses share of total sum.
+ *  - `auto`: selects `value` when >90% of present values are numeric with >12 distinct values, else `category`.
  */
 export function opShannon(
   input: FeatureCollection,
@@ -324,6 +357,8 @@ export function opShannon(
     // 丰度解读下缺失值「丢弃」与「当 0」在数学上等价：0 份额对 H 没有贡献。
     // （真去补 0 反而有害 —— 会多出一个 p=0 的类别抬高 S，进而把均匀度 H/lnS 算小，
     //   并且 0·ln0 在 JS 里是 NaN。）所以这里不给「选」，只如实报告。
+    // English: Under abundance (`value`) mode, dropping missing values is mathematically equivalent to 0 share
+    // (appending literal zeros would inflate category count S, skew evenness H/lnS, and hit 0*ln(0) = NaN in JS).
     if (opts.missing === 'asCategory') {
       return { ok: false, message: `字段 ${field} 按数值（丰度）解读，缺失值不是一个类别（missing="asCategory" 不适用）；用 missing="drop" 即可（与当 0 等价）。` }
     }
@@ -335,7 +370,7 @@ export function opShannon(
     if (min < 0) return { ok: false, message: `字段 ${field} 含负值（${min}）：按数值（丰度）解读时要求非负，或改用 mode=category` }
     const total = xs.reduce((a, b) => a + b, 0)
     if (!(total > 0)) return { ok: false, message: `字段 ${field} 合计为 0，无法计算香农熵` }
-    // 每行一个“类别”（同一取值合并），p = 该取值合计 / 总量
+    // 每行一个“类别”（同一取值合并），p = 该取值合计 / 总量 / Group identical values and compute p = group sum / total sum
     const byVal = new Map<string, number>()
     for (const f of feats) {
       const v = f.properties?.[field]
@@ -348,6 +383,8 @@ export function opShannon(
   } else {
     // 类别解读下缺失值「丢弃」与「当成一个独立类别」是不同的指标：
     // 后者会把 H 和类别数 S 一起抬高（均匀度 H/lnS 也变），这是用户该自己决定的事。
+    // English: In `category` mode, dropping missing values vs. treating them as a distinct category yields
+    // different H, S, and evenness H/lnS, so the user must explicitly choose.
     const blanks = feats.reduce((a, f) => {
       const v = f.properties?.[field]
       return a + (v == null || v === '' ? 1 : 0)
@@ -371,7 +408,7 @@ export function opShannon(
       const key = String(v)
       byVal.set(key, (byVal.get(key) ?? 0) + 1)
     }
-    // missing 要如实报缺失个数，与采用哪种策略无关。
+    // missing 要如实报缺失个数，与采用哪种策略无关。 / Always report the true missing count regardless of the chosen policy.
     if (asCategory) skipped = blanks
     const total = asCategory ? feats.length : feats.length - skipped
     if (total < 3 || byVal.size < 2) {
@@ -399,7 +436,7 @@ export function opShannon(
   }
 }
 
-// ---------------------------------------------------------------- 计算：Getis-Ord Gi*
+// ---------------------------------------------------------------- 计算：Getis-Ord Gi* / Computation: Getis-Ord Gi*
 
 export type GetisOrdResult =
   | { ok: false; message: string }
@@ -414,7 +451,7 @@ export type GetisOrdResult =
       note?: string
     }
 
-/** 标准正态 CDF（Abramowitz & Stegun 7.1.26，|误差| < 1.5e-7）。 */
+/** 标准正态 CDF（Abramowitz & Stegun 7.1.26，|误差| < 1.5e-7）。 / Standard normal CDF (Abramowitz & Stegun 7.1.26, |error| < 1.5e-7). */
 function normalCdf(z: number): number {
   const a = Math.abs(z)
   const t = 1 / (1 + 0.3275911 * a)
@@ -424,7 +461,7 @@ function normalCdf(z: number): number {
   return cdf
 }
 
-/** Benjamini-Hochberg 假发现率校正：返回与输入同序的 q 值。 */
+/** Benjamini-Hochberg 假发现率校正：返回与输入同序的 q 值。 / Benjamini-Hochberg FDR adjustment returning q-values in input order. */
 function bhAdjusted(p: number[]): number[] {
   const n = p.length
   const idx = p.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v)
@@ -445,6 +482,10 @@ function bhAdjusted(p: number[]): number[] {
  * z > 0 为高值聚集（热点）、z < 0 为低值聚集（冷点）。
  * p 用正态近似（Esri 同法），再做 BH 假发现率校正得到 gi_q —— 要素上千时不做校正会冒出大量假热点。
  * 输出新图层：gi_z / gi_p / gi_q / gi_class（hot|cold|ns），可上图。
+ *
+ * Getis-Ord Gi* local hotspot analysis using binary 0/1 spatial weights with self-weight w_ii = 1.
+ * Computes normal-approximation p-values and BH FDR-adjusted q-values (gi_q), emitting a new layer
+ * with gi_z, gi_p, gi_q, and gi_class (hot | cold | ns).
  */
 export function opGetisOrd(
   input: FeatureCollection,
@@ -454,7 +495,7 @@ export function opGetisOrd(
   const feats = input.features.filter((f) => f?.geometry)
   if (feats.length < 4) return { ok: false, message: `至少需要 4 个要素（当前 ${feats.length} 个）` }
   const n = feats.length
-  // ⚠ 空值不能当 0 用（见 numericValue）
+  // ⚠ 空值不能当 0 用（见 numericValue） / Never coerce missing values to 0 (see numericValue)
   const xs: number[] = []
   let bad = 0
   for (const f of feats) {
@@ -481,7 +522,7 @@ export function opGetisOrd(
     let sumW2 = 0
     let sumWX = 0
     for (let j = 0; j < n; j++) {
-      // Gi* 含自身：对角补 1
+      // Gi* 含自身：对角补 1 / Gi* includes self-weight: add 1 on the diagonal
       const wij = (w[i]?.[j] ?? 0) + (i === j ? 1 : 0)
       if (wij === 0) continue
       sumW += wij
@@ -528,9 +569,9 @@ export function opGetisOrd(
   }
 }
 
-// ---------------------------------------------------------------- 注册表
+// ---------------------------------------------------------------- 注册表 / Registry
 
-/** 核密度带宽/格距推荐：由图层跨度与点数推，避开「默认 5000m 把城区糊成一坨」和「格数超上限」。 */
+/** 核密度带宽/格距推荐：由图层跨度与点数推，避开「默认 5000m 把城区糊成一坨」和「格数超上限」。 / Recommend KDE bandwidth and cell size from layer extent and point count, avoiding oversmoothing or exceeding MAX_GRID_CELLS. */
 function suggestKernel(shape: LayerShape): { params: Record<string, string | number>; note: string } {
   const b = shape.bbox
   if (!b) return { params: { radiusMeters: 5000, cellSizeMeters: 500 }, note: '图层没有范围信息，按默认 5000m / 500m 计算' }
@@ -540,11 +581,12 @@ function suggestKernel(shape: LayerShape): { params: Record<string, string | num
   const heightM = Math.abs(north - south) * 110540
   const span = Math.max(widthM, heightM, 1)
   const km = (m: number): string => (m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${Math.round(m)}m`)
-  // 带宽取跨度的 1/15（约 15 个核铺满，够看出结构又不糊）；钳制 50m..20km
+  // 带宽取跨度的 1/15（约 15 个核铺满，够看出结构又不糊）；钳制 50m..20km / Bandwidth = 1/15 of span (clamped to 50m..20km)
   const radius = Math.max(50, Math.min(20000, Math.round(span / 15)))
   let cell = Math.max(20, Math.min(5000, Math.round(radius / 5)))
   // 格数上限是硬约束（超了 opKernelDensity 直接报错）。格数 = ceil(宽/格距)×ceil(高/格距)，
   // 两个 ceil 会让实际格数略大于「面积/格距²」，所以反推出来后再迭代收敛（格数随格距单调递减，必收敛）。
+  // English: MAX_GRID_CELLS is a hard cap; since ceil(w/c)*ceil(h/c) slightly exceeds area/c^2, bump cell size iteratively until <= cap.
   const countCells = (c: number): number => Math.ceil(widthM / c) * Math.ceil(heightM / c)
   let bumped = false
   if (countCells(cell) > MAX_GRID_CELLS) {
@@ -562,7 +604,7 @@ function suggestKernel(shape: LayerShape): { params: Record<string, string | num
   }
 }
 
-/** 指数目录。新增指数 = 一条注册项；计算工具各自单独注册（schema 写死更利于 AI 理解）。 */
+/** 指数目录。新增指数 = 一条注册项；计算工具各自单独注册（schema 写死更利于 AI 理解）。 / Index catalog. Add an entry per new index while registering each computation tool with an explicit schema. */
 export const INDEX_SPECS: IndexSpec[] = [
   {
     id: 'gini',
@@ -693,9 +735,9 @@ export const INDEX_SPECS: IndexSpec[] = [
   },
 ]
 
-// ---------------------------------------------------------------- 匹配与判定
+// ---------------------------------------------------------------- 匹配与判定 / Matching and feasibility judgment
 
-/** 归一化用于模糊匹配：小写、去空格与常见分隔符。 */
+/** 归一化用于模糊匹配：小写、去空格与常见分隔符。 / Normalize query string for fuzzy matching (lowercase, strip whitespace and common separators). */
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[\s\-_/()（）·*]+/g, '')
 }
@@ -703,6 +745,9 @@ function normalize(s: string): string {
 /**
  * 按用户说法模糊匹配指数。返回最佳命中（分数够高时）与前 3 个候选。
  * 命中不了的由工具层走兜底（不是「不支持」）——所以这里允许 spec 为 null。
+ *
+ * Fuzzy-match an index by user phrasing, returning the top hit (if score >= 0.7) and up to 3 candidates.
+ * Returns `spec: null` when unmatched so the tool layer can trigger fallback reporting.
  */
 export function findIndexSpec(query: string): { spec: IndexSpec | null; candidates: IndexSpec[] } {
   const q = normalize(query)
@@ -728,7 +773,7 @@ const GEOM_FAMILY: Record<'point' | 'polygon' | 'line', string[]> = {
   line: ['LineString', 'MultiLineString'],
 }
 
-/** 图层几何族：单一族返回该族，混族返回 'mixed'，无几何返回 'none'。 */
+/** 图层几何族：单一族返回该族，混族返回 'mixed'，无几何返回 'none'。 / Determine layer geometry family: single family name, 'mixed', or 'none'. */
 export function geometryFamily(types: string[]): 'point' | 'polygon' | 'line' | 'mixed' | 'none' {
   if (!types.length) return 'none'
   for (const fam of ['point', 'polygon', 'line'] as const) {
@@ -742,6 +787,9 @@ const FAMILY_LABEL: Record<string, string> = { point: '点', polygon: '面', lin
 /**
  * 判定某个指数在给定图层上能不能做、缺什么、建议用什么参数。**纯判定，不计算。**
  * 所有结论都来自图层摘要（几何类型/要素数/是否抽样/字段体检），不重拉数据。
+ *
+ * Evaluate whether an index is feasible on a given layer, what is missing, and suggested parameters.
+ * Pure judgment from layer metadata and field diagnostics without fetching or computing data.
  */
 export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
   const reasons: string[] = []
@@ -770,7 +818,7 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
     }
   }
 
-  // 候选字段：先过通用体检（recommendedFields 已排除 ID/常量/非数值/空值过多），再过指数级 fieldFilter
+  // 候选字段：先过通用体检（recommendedFields 已排除 ID/常量/非数值/空值过多），再过指数级 fieldFilter / Candidate fields: filter recommendedFields (already excluding IDs/constants/non-numeric/high-null) through index-specific fieldFilter
   const candidates: FieldStat[] = []
   const fieldIssues: Array<{ field: string; reason: string }> = []
   for (const f of shape.recommendedFields) {
@@ -786,6 +834,7 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
 
   // 空间类指数对缺失是硬拦（见 missingTolerance）：候选字段全都有缺失 = 当前这个图层做不了，
   // 必须在勘察阶段就判成不可行 —— 否则卡片会一边说"可以计算"一边说"不能用这个字段"，自相矛盾。
+  // English: Spatial indices forbid missing values; if every candidate field has missing values, mark the layer infeasible upfront.
   if (missingTolerance(spec) === 'forbidden' && candidates.length > 0) {
     const dirty = candidates.filter((f) => f.missing > 0)
     if (dirty.length === candidates.length) {
@@ -801,7 +850,7 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
     Object.assign(suggestedParams, s.params)
     suggestNote = s.note
   } else if (spec.params.some((p) => p.name === 'weight') && fam !== 'none' && fam !== 'mixed') {
-    // 空间类指数：默认权重按几何类型给（与计算工具内的 defaultWeightFor 一致）
+    // 空间类指数：默认权重按几何类型给（与计算工具内的 defaultWeightFor 一致） / Spatial indices: suggest default weight by geometry family (consistent with defaultWeightFor)
     const wt = defaultWeightFor(types)
     suggestedParams.weight = wt
     if (wt === 'knn') suggestedParams.k = 5
@@ -820,12 +869,12 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
   }
 }
 
-/** 一行字段摘要（确认卡片用）。**缺值必须显性写出来** —— 用户不该拿总数去减。 */
+/** 一行字段摘要（确认卡片用）。**缺值必须显性写出来** —— 用户不该拿总数去减。 / One-line field summary for user confirmation cards (explicitly showing missing counts). */
 export function fieldStatLine(f: FieldStat): string {
   return `${f.field}（有效 ${f.valid}${f.missing > 0 ? `，**缺 ${f.missing}**` : ''}，均值 ${f.mean}，标准差 ${f.std}，唯一值 ${f.unique}）`
 }
 
-/** 该指数能不能容忍缺失值；用于在勘察阶段就把「这个字段算不了」说在前面。 */
+/** 该指数能不能容忍缺失值；用于在勘察阶段就把「这个字段算不了」说在前面。 / Missing-value tolerance mode of an index, used to warn upfront during inspection. */
 export function missingTolerance(spec: IndexSpec): 'forbidden' | 'choose' | 'equivalent' | 'none' {
   if (spec.family === 'spatial') return 'forbidden'
   if (spec.id === 'shannon') return 'choose'
@@ -833,11 +882,11 @@ export function missingTolerance(spec: IndexSpec): 'forbidden' | 'choose' | 'equ
   return 'none'
 }
 
-/** 判定结果 → 给用户看的可读卡片（纯字符串组装，便于单测）。 */
+/** 判定结果 → 给用户看的可读卡片（纯字符串组装，便于单测）。 / Format feasibility verdict into a human-readable summary card (pure string assembly for unit testing). */
 export function formatVerdict(spec: IndexSpec, v: IndexVerdict): string {
   const head = `【${spec.name}】图层「${v.layerName}」(${v.layerId})`
   if (!v.feasible) {
-    // 候选字段全都有缺失（空间类硬拦）→ 给两条能真正走下去的路，而不是泛泛的"换个图层"。
+    // 候选字段全都有缺失（空间类硬拦）→ 给两条能真正走下去的路，而不是泛泛的"换个图层"。 / All candidate fields have missing values (hard block for spatial indices) -> offer two actionable paths.
     const allDirty = missingTolerance(spec) === 'forbidden'
       && v.candidates.length > 0 && v.candidates.every((f) => f.missing > 0)
     const fix = allDirty
@@ -854,7 +903,7 @@ export function formatVerdict(spec: IndexSpec, v: IndexVerdict): string {
   if (v.candidates.length) {
     parts.push(`候选字段：${v.candidates.slice(0, 5).map(fieldStatLine).join('；')}。`)
   }
-  // 缺失值：在用户拍板「用这个指数」之前就把后果讲明白，而不是等他提了要求才吃一个错误。
+  // 缺失值：在用户拍板「用这个指数」之前就把后果讲明白，而不是等他提了要求才吃一个错误。 / Missing values: explain consequences before user confirmation rather than failing later.
   const tol = missingTolerance(spec)
   const withMissing = v.candidates.filter((f) => f.missing > 0)
   if (withMissing.length && tol !== 'none') {

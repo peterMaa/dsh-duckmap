@@ -1,5 +1,6 @@
 /**
  * 全局地图资源 HTTP 路由：
+ * Global map resource HTTP routes:
  * - GET  /webgis/map-services
  * - POST /webgis/map-services/custom
  * - POST /webgis/map-services/custom/remove

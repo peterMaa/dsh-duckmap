@@ -13,7 +13,7 @@ import {
 } from '../lib/webgis-services.js'
 import { readServices, writeServices } from '../lib/webgis-services-io.js'
 
-test('validateService: 合法输入归一化；非法拒绝', () => {
+test('validateService: 合法输入归一化；非法拒绝 / Normalize valid service input; reject invalid input', () => {
   const ok = validateService({ name: '天地图', kind: 'wmts', url: 'https://x/wmts?{z}/{x}/{y}', tileSize: 256 })
   assert.equal(ok.ok, true)
   if (ok.ok) {
@@ -40,22 +40,22 @@ test('upsertService / removeService / setServiceVisibility / nextServiceId', () 
   const idA = list[0].id
   list = upsertService(list, b.svc)
   assert.equal(list.length, 2)
-  // 同 id 更新替换
+  // 同 id 更新替换 / Same id updates in place
   const a2 = validateService({ id: idA, name: 'A2', kind: 'xyz', url: 'https://a2' })
   assert.ok(a2.ok)
   list = upsertService(list, a2.svc)
   assert.equal(list.length, 2, '替换不新增')
   assert.equal(list.find((s) => s.id === idA).name, 'A2')
-  // 可见性
+  // 可见性 / Visibility toggle
   list = setServiceVisibility(list, idA, false)
   assert.equal(list.find((s) => s.id === idA).visible, false)
-  // 删除
+  // 删除 / Removal
   list = removeService(list, idA)
   assert.equal(list.length, 1)
   assert.equal(nextServiceId(list), 'svc-3', 'id 后缀按现存最大递增')
 })
 
-test('parseServices / readServices / writeServices 文件往返', async () => {
+test('parseServices / readServices / writeServices 文件往返 / File persistence round-trip', async () => {
   assert.deepEqual(parseServices('not json'), [])
   assert.deepEqual(parseServices('{"services":[]}'), [])
   const ok = validateService({ name: '影像', kind: 'wms', url: 'https://x/wms?bbox={bbox-epsg-3857}' })
@@ -70,7 +70,7 @@ test('parseServices / readServices / writeServices 文件往返', async () => {
     assert.equal(back[0].name, '影像')
     assert.equal(back[0].kind, 'wms')
     assert.match(back[0].url, /bbox-epsg-3857/)
-    // 缺文件 → 空清单
+    // 缺文件 → 空清单 / Missing file -> empty list
     assert.deepEqual(await readServices(join(dir, 'nope.json')), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })

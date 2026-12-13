@@ -121,7 +121,7 @@ after(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('detectCoordColumns：自动优先级 + 显式传入 + 缺失回退', () => {
+test('detectCoordColumns：自动优先级 + 显式传入 + 缺失回退 / detectCoordColumns: auto priority + explicit input + missing fallback', () => {
   assert.deepEqual(detectCoordColumns(['lon_wgs84', 'lat_wgs84', 'city']), { lon: 'lon_wgs84', lat: 'lat_wgs84' })
   assert.deepEqual(detectCoordColumns(['lon', 'lat']), { lon: 'lon', lat: 'lat' })
   assert.deepEqual(detectCoordColumns(['id', 'x', 'y', 'city']), { lon: null, lat: null })
@@ -130,7 +130,7 @@ test('detectCoordColumns：自动优先级 + 显式传入 + 缺失回退', () =>
   assert.deepEqual(detectCoordColumns(['id', 'x', 'y'], 'xx', 'y'), { lon: null, lat: null })
 })
 
-test('rowsToGeoJSON：坐标列不保留、非法/越界/空行跳过', () => {
+test('rowsToGeoJSON：坐标列不保留、非法/越界/空行跳过 / rowsToGeoJSON: coordinate columns not kept, invalid/out-of-range/empty rows skipped', () => {
   const fc = rowsToGeoJSON([
     { lon_wgs84: 113.3, lat_wgs84: 23.1, name: 'a' },
     { lon_wgs84: 999, lat_wgs84: 23.1, name: 'bad' },
@@ -142,7 +142,7 @@ test('rowsToGeoJSON：坐标列不保留、非法/越界/空行跳过', () => {
   assert.deepEqual(fc.features[0].properties, { name: 'a' })
 })
 
-test('DuckDbEngine：建表/信息/抽样/查询/删除', async () => {
+test('DuckDbEngine：建表/信息/抽样/查询/删除 / DuckDbEngine: create table/info/sample/query/drop', async () => {
   const engine = new DuckDbEngine()
   const t = engine.nextTableName()
   await engine.createTableFromCsv(t, join(dir, 'poi.csv'))
@@ -167,7 +167,7 @@ test('DuckDbEngine：建表/信息/抽样/查询/删除', async () => {
   await engine.close()
 })
 
-test('DuckDbEngine.arrowIpc：Node Neo 未提供 IPC 导出时稳定回退 null', async () => {
+test('DuckDbEngine.arrowIpc：Node Neo 未提供 IPC 导出时稳定回退 null / DuckDbEngine.arrowIpc: stable null fallback when Node Neo offers no IPC export', async () => {
   const engine = new DuckDbEngine()
   try {
     const t = engine.nextTableName()
@@ -181,7 +181,7 @@ test('DuckDbEngine.arrowIpc：Node Neo 未提供 IPC 导出时稳定回退 null'
   }
 })
 
-test('webgis_load_dataset：小文件常规加载（全部上图、不留内存表）', async () => {
+test('webgis_load_dataset：小文件常规加载（全部上图、不留内存表） / webgis_load_dataset: regular small-file load (all rows mapped, no in-memory table left)', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -205,7 +205,7 @@ test('webgis_load_dataset：小文件常规加载（全部上图、不留内存�
   await engine.close()
 })
 
-test('webgis_load_dataset：大文件抽样+cluster+保留内存表；移除图层联动 DROP', async () => {
+test('webgis_load_dataset：大文件抽样+cluster+保留内存表；移除图层联动 DROP / webgis_load_dataset: large-file sampling + cluster + retained in-memory table; layer removal triggers DROP', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run, removed } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'poi.csv') }) // 200 行 > 阈值 50
@@ -230,7 +230,7 @@ test('webgis_load_dataset：大文件抽样+cluster+保留内存表；移除图�
   await engine.close()
 })
 
-test('webgis_load_dataset：filter 定义完整图层子集（含中文列名）', async () => {
+test('webgis_load_dataset：filter 定义完整图层子集（含中文列名） / webgis_load_dataset: filter defines a full layer subset (including Chinese column names)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'city.csv'), filter: { 城市: '广州' } })
@@ -241,7 +241,7 @@ test('webgis_load_dataset：filter 定义完整图层子集（含中文列名）
   await engine.close()
 })
 
-test('webgis_load_dataset：显式 lonField/latField（列名非标准）', async () => {
+test('webgis_load_dataset：显式 lonField/latField（列名非标准） / webgis_load_dataset: explicit lonField/latField (non-standard column names)', async () => {
   const engine = new DuckDbEngine()
   const { run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'xy.csv'), lonField: 'x', latField: 'y' })
@@ -250,7 +250,7 @@ test('webgis_load_dataset：显式 lonField/latField（列名非标准）', asyn
   await engine.close()
 })
 
-test('webgis_load_dataset：limit 限制上图子集', async () => {
+test('webgis_load_dataset：limit 限制上图子集 / webgis_load_dataset: limit caps the mapped subset', async () => {
   const engine = new DuckDbEngine()
   const { run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'poi.csv'), limit: 10 })
@@ -259,7 +259,7 @@ test('webgis_load_dataset：limit 限制上图子集', async () => {
   await engine.close()
 })
 
-test('webgis_load_dataset：无经纬度列 → ok:false（提示可传字段或改用 webgis_load）', async () => {
+test('webgis_load_dataset：无经纬度列 → ok:false（提示可传字段或改用 webgis_load） / webgis_load_dataset: no lon/lat columns -> ok:false (suggests passing fields or using webgis_load)', async () => {
   const engine = new DuckDbEngine()
   const { run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'nogeom.csv') })
@@ -268,7 +268,7 @@ test('webgis_load_dataset：无经纬度列 → ok:false（提示可传字段或
   await engine.close()
 })
 
-test('webgis_load_dataset：路径不存在 → ok:false', async () => {
+test('webgis_load_dataset：路径不存在 → ok:false / webgis_load_dataset: missing path -> ok:false', async () => {
   const engine = new DuckDbEngine()
   const { run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'nope.csv') })
@@ -276,7 +276,7 @@ test('webgis_load_dataset：路径不存在 → ok:false', async () => {
   await engine.close()
 })
 
-test('webgis_load_dataset：会话隔离（不同 agent 各看各的图层）', async () => {
+test('webgis_load_dataset：会话隔离（不同 agent 各看各的图层） / webgis_load_dataset: session isolation (each agent sees its own layers)', async () => {
   const engine = new DuckDbEngine()
   const { run, stateFor } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') }, 'alice')
@@ -287,7 +287,7 @@ test('webgis_load_dataset：会话隔离（不同 agent 各看各的图层）', 
   await engine.close()
 })
 
-test('webgis_filter_layer：where 等于筛选 → 新表新图层（可链式再筛）', async () => {
+test('webgis_filter_layer：where 等于筛选 → 新表新图层（可链式再筛） / webgis_filter_layer: where equality filter -> new table and layer (chainable further filtering)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') }) // 200 行大文件
@@ -310,7 +310,7 @@ test('webgis_filter_layer：where 等于筛选 → 新表新图层（可链式�
   await engine.close()
 })
 
-test('webgis_filter_layer：bbox 范围筛选', async () => {
+test('webgis_filter_layer：bbox 范围筛选 / webgis_filter_layer: bbox range filter', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -323,7 +323,7 @@ test('webgis_filter_layer：bbox 范围筛选', async () => {
   await engine.close()
 })
 
-test('webgis_filter_layer：radius + center 半径筛选', async () => {
+test('webgis_filter_layer：radius + center 半径筛选 / webgis_filter_layer: radius + center circle filter', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -335,7 +335,7 @@ test('webgis_filter_layer：radius + center 半径筛选', async () => {
   await engine.close()
 })
 
-test('webgis_filter_layer：普通图层自动筛选完整数据', async () => {
+test('webgis_filter_layer：普通图层自动筛选完整数据 / webgis_filter_layer: plain layers automatically filter the full data', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'city.csv') }) // 小文件 → 无内存表
@@ -347,7 +347,7 @@ test('webgis_filter_layer：普通图层自动筛选完整数据', async () => {
   await engine.close()
 })
 
-test('webgis_layer_stats：行数 + 字段统计 + Top 分布', async () => {
+test('webgis_layer_stats：行数 + 字段统计 + Top 分布 / webgis_layer_stats: row count + field statistics + top value distribution', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -364,7 +364,7 @@ test('webgis_layer_stats：行数 + 字段统计 + Top 分布', async () => {
   await engine.close()
 })
 
-test('webgis_sql_layer：__layer__ 占位 + 无经纬度结果给预览', async () => {
+test('webgis_sql_layer：__layer__ 占位 + 无经纬度结果给预览 / webgis_sql_layer: __layer__ placeholder + preview for results without lon/lat', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -380,7 +380,7 @@ test('webgis_sql_layer：__layer__ 占位 + 无经纬度结果给预览', async 
   await engine.close()
 })
 
-test('webgis_sql_layer：结果含经纬度 → 上图', async () => {
+test('webgis_sql_layer：结果含经纬度 → 上图 / webgis_sql_layer: result with lon/lat -> mapped', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -396,7 +396,7 @@ test('webgis_sql_layer：结果含经纬度 → 上图', async () => {
   await engine.close()
 })
 
-test('webgis_sql_layer：结果超 limit 拒绝', async () => {
+test('webgis_sql_layer：结果超 limit 拒绝 / webgis_sql_layer: results over the limit are rejected', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -408,7 +408,7 @@ test('webgis_sql_layer：结果超 limit 拒绝', async () => {
   await engine.close()
 })
 
-test('webgis_sql_layer：写操作/分号/注释被拒', async () => {
+test('webgis_sql_layer：写操作/分号/注释被拒 / webgis_sql_layer: writes, semicolons and comments rejected', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -424,7 +424,7 @@ test('webgis_sql_layer：写操作/分号/注释被拒', async () => {
   await engine.close()
 })
 
-test('webgis_filter_layer：polygon 围栏筛选（spatial ST_Within）', async () => {
+test('webgis_filter_layer：polygon 围栏筛选（spatial ST_Within） / webgis_filter_layer: polygon fence filter (spatial ST_Within)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -441,7 +441,7 @@ test('webgis_filter_layer：polygon 围栏筛选（spatial ST_Within）', async 
   await engine.close()
 })
 
-test('webgis_filter_layer：polygonLayer 面图层作围栏', async () => {
+test('webgis_filter_layer：polygonLayer 面图层作围栏 / webgis_filter_layer: polygonLayer used as a fence', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })
@@ -458,7 +458,7 @@ test('webgis_filter_layer：polygonLayer 面图层作围栏', async () => {
   await engine.close()
 })
 
-test('dropLayerResources：GUI 右键删除路径也释放 DuckDB 内存表（#回归）', async () => {
+test('dropLayerResources：GUI 右键删除路径也释放 DuckDB 内存表（#回归） / dropLayerResources: GUI context-menu deletion also frees the DuckDB in-memory table (regression)', async () => {
   // 该函数是 GUI /webgis/layer-action remove 与 AI webgis_remove_layer 共用的释放钩子（进程级单例引擎）。
   const engine = getDuckDb()
   const t = engine.nextTableName()
@@ -472,7 +472,7 @@ test('dropLayerResources：GUI 右键删除路径也释放 DuckDB 内存表（#�
   dropLayerResources({ id: 'dataset' })
 })
 
-test('webgis_export_layer：导出 CSV / GeoJSON 到指定路径', async () => {
+test('webgis_export_layer：导出 CSV / GeoJSON 到指定路径 / webgis_export_layer: export CSV / GeoJSON to a given path', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'city.csv') })
@@ -493,7 +493,7 @@ test('webgis_export_layer：导出 CSV / GeoJSON 到指定路径', async () => {
 
 // ---- 开源借鉴 Part A：几何列 + CRS / 错误分类 / 值归一化 ----
 
-test('detectGeomColumn：打分优先（GEOMETRY 类型 > geom 名 > wkt 名）+ 显式 + 无几何', () => {
+test('detectGeomColumn：打分优先（GEOMETRY 类型 > geom 名 > wkt 名）+ 显式 + 无几何 / detectGeomColumn: score priority (GEOMETRY type > geom name > wkt name) + explicit + no geometry', () => {
   assert.equal(detectGeomColumn([{ name: 'id', type: 'INTEGER' }]), null)
   assert.equal(detectGeomColumn([{ name: 'shape', type: 'GEOMETRY' }, { name: 'id', type: 'INTEGER' }]), 'shape')
   assert.equal(detectGeomColumn([{ name: 'geom', type: 'VARCHAR' }]), 'geom')
@@ -511,7 +511,7 @@ test('detectGeomColumn：打分优先（GEOMETRY 类型 > geom 名 > wkt 名）+
   assert.equal(detectGeomColumn([{ name: 'shape_wkt', type: 'VARCHAR' }], 'nope'), null)
 })
 
-test('detectGeomFormat：三格式判定', () => {
+test('detectGeomFormat：三格式判定 / detectGeomFormat: three-format detection', () => {
   assert.equal(detectGeomFormat({ name: 'geom', type: 'GEOMETRY' }), 'geometry')
   assert.equal(detectGeomFormat({ name: 'geom', type: 'GEOMETRY(POINT,4326)' }), 'geometry')
   assert.equal(detectGeomFormat({ name: 'wkb', type: 'BLOB' }), 'wkb')
@@ -520,7 +520,7 @@ test('detectGeomFormat：三格式判定', () => {
   assert.equal(detectGeomFormat({ name: 'name', type: 'VARCHAR' }), null)
 })
 
-test('friendlyDuckError：各分类命中 + 默认原样', () => {
+test('friendlyDuckError：各分类命中 + 默认原样 / friendlyDuckError: each category matched + default passthrough', () => {
   assert.match(friendlyDuckError(new Error('DuckDB 查询超时（>30000ms）')), /建议：/)
   assert.match(friendlyDuckError(new Error('Parser Error: syntax error at or near')), /建议：/)
   assert.match(friendlyDuckError(new Error('Binder Error: No such column')), /建议：/)
@@ -530,7 +530,7 @@ test('friendlyDuckError：各分类命中 + 默认原样', () => {
   assert.equal(friendlyDuckError(new Error('其他错误')), '其他错误')
 })
 
-test('normalizeValue：BigInt 安全/超界、Date、Buffer、对象、数组', () => {
+test('normalizeValue：BigInt 安全/超界、Date、Buffer、对象、数组 / normalizeValue: safe/out-of-range BigInt, Date, Buffer, objects, arrays', () => {
   assert.equal(normalizeValue(123n), 123)
   assert.equal(normalizeValue(9007199254740993n), '9007199254740993') // 超界保精度
   assert.equal(normalizeValue(new Date('2026-01-01T00:00:00Z')), '2026-01-01T00:00:00.000Z')
@@ -540,7 +540,7 @@ test('normalizeValue：BigInt 安全/超界、Date、Buffer、对象、数组', 
   assert.equal(normalizeValue('str'), 'str')
 })
 
-test('geometryRowsToGeoJSON：非法/空/坏 JSON 行跳过，几何不进 properties', () => {
+test('geometryRowsToGeoJSON：非法/空/坏 JSON 行跳过，几何不进 properties / geometryRowsToGeoJSON: invalid/empty/bad-JSON rows skipped, geometry kept out of properties', () => {
   const fc = geometryRowsToGeoJSON([
     { __geometry: '{"type":"Point","coordinates":[113.3,23.1]}', name: 'a' },
     { __geometry: '{"type":"Point","coordinates":[null,23.1]}', name: 'nan' },
@@ -556,7 +556,7 @@ test('geometryRowsToGeoJSON：非法/空/坏 JSON 行跳过，几何不进 prope
 
 // 工具层：WKT 列自动上图 / 显式 geometryColumn / lon+lat 优先 / 几何图层筛选（需联网装一次 spatial）
 
-test('webgis_load_dataset：WKT 列自动识别 → 任意几何上图（无经纬度不报错）', async () => {
+test('webgis_load_dataset：WKT 列自动识别 → 任意几何上图（无经纬度不报错） / webgis_load_dataset: WKT column auto-detected -> any geometry mapped (no error without lon/lat)', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'wkt.csv') })
@@ -571,7 +571,7 @@ test('webgis_load_dataset：WKT 列自动识别 → 任意几何上图（无经�
   await engine.close()
 })
 
-test('webgis_load_dataset：显式 geometryColumn + sourceCrs（转 4326 上图）', async () => {
+test('webgis_load_dataset：显式 geometryColumn + sourceCrs（转 4326 上图） / webgis_load_dataset: explicit geometryColumn + sourceCrs (reprojected to 4326 for display)', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'wkt.csv'), geometryColumn: 'wkt', sourceCrs: 'EPSG:3857' })
@@ -582,7 +582,7 @@ test('webgis_load_dataset：显式 geometryColumn + sourceCrs（转 4326 上图�
   await engine.close()
 })
 
-test('webgis_load_dataset：lon/lat + WKT 共存 → 默认走经纬度点（现状优先）', async () => {
+test('webgis_load_dataset：lon/lat + WKT 共存 → 默认走经纬度点（现状优先） / webgis_load_dataset: lon/lat and WKT coexist -> lon/lat points win by default (status quo first)', async () => {
   const engine = new DuckDbEngine()
   const { state, run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'lonlat_wkt.csv') })
@@ -595,7 +595,7 @@ test('webgis_load_dataset：lon/lat + WKT 共存 → 默认走经纬度点（现
   await engine.close()
 })
 
-test('webgis_sql_layer：结果含 GEOMETRY 列 → 上图（几何列优先级 > 经纬度）', async () => {
+test('webgis_sql_layer：结果含 GEOMETRY 列 → 上图（几何列优先级 > 经纬度） / webgis_sql_layer: result with a GEOMETRY column -> mapped (geometry column beats lon/lat)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'wkt.csv') }) // 3 行 > 阈值 2 → 大文件保留 duckTable
@@ -611,7 +611,7 @@ test('webgis_sql_layer：结果含 GEOMETRY 列 → 上图（几何列优先级 
   await engine.close()
 })
 
-test('webgis_filter_layer：几何图层自动支持 where/bbox/polygon，混合几何拒绝 radius', async () => {
+test('webgis_filter_layer：几何图层自动支持 where/bbox/polygon，混合几何拒绝 radius / webgis_filter_layer: geometry layers support where/bbox/polygon automatically, mixed geometry rejects radius', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const { state, run } = setupDuck(engine)
   await run('webgis_load_dataset', { url: join(dir, 'wkt.csv') })
@@ -641,7 +641,7 @@ test('webgis_filter_layer：几何图层自动支持 where/bbox/polygon，混合
   await engine.close()
 })
 
-test('ingestBigGeojson：≤阈值返回 null；>阈值灌 duckTable + duckGeom + 抽样（SHP/GeoJSON/上传统一走 arrow）', async () => {
+test('ingestBigGeojson：≤阈值返回 null；>阈值灌 duckTable + duckGeom + 抽样（SHP/GeoJSON/上传统一走 arrow） / ingestBigGeojson: returns null at or below threshold; above it fills duckTable + duckGeom + sampling (SHP/GeoJSON/upload all go through arrow)', async () => {
   const fc = featureCollection([
     polygon([[[113, 23], [113.1, 23], [113.1, 23.1], [113, 23]]], { name: 'a' }),
     polygon([[[113.2, 23.2], [113.3, 23.2], [113.3, 23.3], [113.2, 23.2]]], { name: 'b' }),
@@ -668,7 +668,7 @@ test('ingestBigGeojson：≤阈值返回 null；>阈值灌 duckTable + duckGeom 
   await engine.close()
 })
 
-test('loadCsvSourceData：小 CSV（≤阈值）全量物化，不留内存表', async () => {
+test('loadCsvSourceData：小 CSV（≤阈值）全量物化，不留内存表 / loadCsvSourceData: small CSV (<= threshold) fully materialized, no in-memory table left', async () => {
   const engine = new DuckDbEngine()
   const data = await loadCsvSourceData(engine, join(dir, 'poi.csv')) // 200 行 ≤ 默认 5 万
   assert.equal(data.totalCount, 200)
@@ -679,7 +679,7 @@ test('loadCsvSourceData：小 CSV（≤阈值）全量物化，不留内存表',
   await engine.close()
 })
 
-test('loadCsvSourceData：大 CSV 留 duckTable + duckCoords 抽样（load_dataset 防 OOM 路径）', async () => {
+test('loadCsvSourceData：大 CSV 留 duckTable + duckCoords 抽样（load_dataset 防 OOM 路径） / loadCsvSourceData: large CSV keeps duckTable + duckCoords sampling (load_dataset OOM guard path)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const data = await loadCsvSourceData(engine, join(dir, 'poi.csv')) // 200 行 > 阈值 2
   assert.equal(data.totalCount, 200)
@@ -719,7 +719,7 @@ function expectedDwithin(clon, clat, r) {
 /** 落在 (113.205..113.795, 23.205..23.795) 内的 poi 点数（0.01 格：i%100 ∈ 21..79，两轮 = 118）。 */
 const INSIDE_FENCE = 118
 
-test('webgis_spatial_filter：bbox count_only 与 layer（scope/source/result/displayed）', async () => {
+test('webgis_spatial_filter：bbox count_only 与 layer（scope/source/result/displayed） / webgis_spatial_filter: bbox count_only and layer (scope/source/result/displayed)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId // 200 行 > 阈值 20
@@ -757,7 +757,7 @@ test('webgis_spatial_filter：bbox count_only 与 layer（scope/source/result/di
   await engine.close()
 })
 
-test('webgis_spatial_filter：dwithin 命中数与手算 haversine 对照', async () => {
+test('webgis_spatial_filter：dwithin 命中数与手算 haversine 对照 / webgis_spatial_filter: dwithin hit count matches manually computed haversine', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId
@@ -772,7 +772,7 @@ test('webgis_spatial_filter：dwithin 命中数与手算 haversine 对照', asyn
   await engine.close()
 })
 
-test('webgis_spatial_filter：within_polygon（GeoJSON 面，选中已知点）', async () => {
+test('webgis_spatial_filter：within_polygon（GeoJSON 面，选中已知点） / webgis_spatial_filter: within_polygon (GeoJSON polygon selecting known points)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId
@@ -786,7 +786,7 @@ test('webgis_spatial_filter：within_polygon（GeoJSON 面，选中已知点）'
   await engine.close()
 })
 
-test('webgis_spatial_filter：intersects_layer duck↔duck 与 duck↔小 GeoJSON', async () => {
+test('webgis_spatial_filter：intersects_layer duck↔duck 与 duck↔小 GeoJSON / webgis_spatial_filter: intersects_layer duck-to-duck and duck-to-small-GeoJSON', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { state, run } = setupDuck(engine)
   const id1 = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId
@@ -818,7 +818,7 @@ test('webgis_spatial_filter：intersects_layer duck↔duck 与 duck↔小 GeoJSO
   await engine.close()
 })
 
-test('webgis_spatial_filter：duckGeom(WKT 点/面) within_polygon / intersects_layer（几何列路径）', async () => {
+test('webgis_spatial_filter：duckGeom(WKT 点/面) within_polygon / intersects_layer（几何列路径） / webgis_spatial_filter: duckGeom (WKT point/polygon) within_polygon / intersects_layer (geometry column path)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const { state, run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'wkt.csv') })).layerId // 3 行 > 阈值 2 → duck
@@ -840,7 +840,7 @@ test('webgis_spatial_filter：duckGeom(WKT 点/面) within_polygon / intersects_
   await engine.close()
 })
 
-test('webgis_spatial_filter：duckGeom 纯点层 bbox/dwithin 可用（ST_X/ST_Y 路径）', async () => {
+test('webgis_spatial_filter：duckGeom 纯点层 bbox/dwithin 可用（ST_X/ST_Y 路径） / webgis_spatial_filter: bbox/dwithin work on pure-point duckGeom layers (ST_X/ST_Y path)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'wkt_pts.csv') })).layerId
@@ -857,7 +857,7 @@ test('webgis_spatial_filter：duckGeom 纯点层 bbox/dwithin 可用（ST_X/ST_Y
   await engine.close()
 })
 
-test('webgis_spatial_filter：线/面/混合几何源 bbox 明确拒绝（非点源错误文案）', async () => {
+test('webgis_spatial_filter：线/面/混合几何源 bbox 明确拒绝（非点源错误文案） / webgis_spatial_filter: bbox explicitly rejected for line/polygon/mixed geometry sources (non-point source error message)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 2 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'wkt.csv') })).layerId // point+polygon 混合
@@ -867,7 +867,7 @@ test('webgis_spatial_filter：线/面/混合几何源 bbox 明确拒绝（非点
   await engine.close()
 })
 
-test('webgis_spatial_filter：超过加载上限(>20万) → too_many 未加载', async () => {
+test('webgis_spatial_filter：超过加载上限(>20万) → too_many 未加载 / webgis_spatial_filter: over the loading cap (>200k) -> too_many, not loaded', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 50 })
   const { run } = setupDuck(engine)
   const out = await run('webgis_load_dataset', { url: join(dir, 'poi_big.csv') }) // 200,020 行
@@ -883,7 +883,7 @@ test('webgis_spatial_filter：超过加载上限(>20万) → too_many 未加载'
   await engine.close()
 })
 
-test('webgis_spatial_aggregate：attribute 分组返回 rows（count/countDistinct）', async () => {
+test('webgis_spatial_aggregate：attribute 分组返回 rows（count/countDistinct） / webgis_spatial_aggregate: attribute grouping returns rows (count/countDistinct)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId
@@ -905,7 +905,7 @@ test('webgis_spatial_aggregate：attribute 分组返回 rows（count/countDistin
   await engine.close()
 })
 
-test('webgis_spatial_aggregate：grid 网格计数正确（cell 多边形 + metrics，scope=full_table）', async () => {
+test('webgis_spatial_aggregate：grid 网格计数正确（cell 多边形 + metrics，scope=full_table） / webgis_spatial_aggregate: grid counts are correct (cell polygons + metrics, scope=full_table)', async () => {
   const engine = new DuckDbEngine({ papaparseThreshold: 20 })
   const { state, run } = setupDuck(engine)
   const id = (await run('webgis_load_dataset', { url: join(dir, 'poi.csv') })).layerId
@@ -930,7 +930,7 @@ test('webgis_spatial_aggregate：grid 网格计数正确（cell 多边形 + metr
 // ST_GeometryType(col) 直判族即可；ST_AsWKB 出的 WKB_BLOB 列才需 geomFamiliesOfWkb（ST_GeomFromWKB）。
 // ============================================================================
 
-test('createTableFromVector：小 KML ST_Read 建表 count=2 + 几何列检出 + WKB 变体判族', async () => {
+test('createTableFromVector：小 KML ST_Read 建表 count=2 + 几何列检出 + WKB 变体判族 / createTableFromVector: small KML ST_Read builds a count=2 table + geometry column detected + WKB variant family classification', async () => {
   const engine = new DuckDbEngine()
   const t = engine.nextTableName()
   const info = await engine.createTableFromVector(t, join(dir, 'pts.kml'))
@@ -958,7 +958,7 @@ test('createTableFromVector：小 KML ST_Read 建表 count=2 + 几何列检出 +
   await engine.close()
 })
 
-test('loadVectorSourceData：小 KML 全量物化 2 个 Point 要素（坐标对上，不留内存表）', async () => {
+test('loadVectorSourceData：小 KML 全量物化 2 个 Point 要素（坐标对上，不留内存表） / loadVectorSourceData: small KML fully materializes 2 Point features (coordinates match, no in-memory table left)', async () => {
   const engine = new DuckDbEngine()
   const data = await loadVectorSourceData(engine, join(dir, 'pts.kml'))
   assert.equal(data.totalCount, 2)
@@ -976,7 +976,7 @@ test('loadVectorSourceData：小 KML 全量物化 2 个 Point 要素（坐标对
   await engine.close()
 })
 
-test('createTableFromVector：路径不存在的 .gdb → 中文可懂错误', async () => {
+test('createTableFromVector：路径不存在的 .gdb → 中文可懂错误 / createTableFromVector: missing .gdb path -> understandable Chinese error', async () => {
   const engine = new DuckDbEngine()
   const t = engine.nextTableName()
   await assert.rejects(engine.createTableFromVector(t, join(dir, 'missing.gdb')), (err) => {

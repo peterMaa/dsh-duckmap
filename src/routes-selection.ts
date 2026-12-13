@@ -1,5 +1,6 @@
 /**
  * 要素选择、底图状态同步与选中要素导出路由模块：
+ * Feature selection, basemap state sync, and selected-feature export route handlers:
  * - POST /webgis/basemap                  → handleBasemapSync
  * - GET  /webgis/layer-fields             → handleLayerFields
  * - POST /webgis/select-spatial           → handleSelectSpatial
@@ -30,22 +31,22 @@ import {
   layerWherePredicate, parseLayerWhere, parseWhereExpr, WhereExprError,
 } from './where-expr.js'
 
-/** 请求体上限（空间/属性选择与导出列表）。 */
+/** 请求体上限（空间/属性选择与导出列表）。 / Max request body size for spatial/attribute selection and export lists. */
 const MAX_SELECTION_BODY = 2 * 1024 * 1024
 
-/** 前端高亮与底部属性表预览上限（防止一次返回数十万几何压垮浏览器）。 */
+/** 前端高亮与底部属性表预览上限（防止一次返回数十万几何压垮浏览器）。 / Max preview features returned for frontend highlight and attribute drawer (prevents overwhelming browser with hundreds of thousands of geometries). */
 const PREVIEW_FEATURE_LIMIT = 2000
 
-/** 直接回传给前端的 rids 上限；超出时通过 serverSelectionId 持有全量 rids。 */
+/** 直接回传给前端的 rids 上限；超出时通过 serverSelectionId 持有全量 rids。 / Max rids returned inline to frontend; larger selections hold full rids server-side via serverSelectionId. */
 const DIRECT_RIDS_LIMIT = 50_000
 
-/** 单会话最多保留的服务端选择令牌数量（LRU 淘汰旧令牌防泄漏）。 */
+/** 单会话最多保留的服务端选择令牌数量（LRU 淘汰旧令牌防泄漏）。 / Max server selection tokens retained per session (oldest tokens evicted to prevent memory leaks). */
 const MAX_SELECTION_TOKENS = 64
 
-/** DuckDB 分批 IN (...) 查询块大小。 */
+/** DuckDB 分批 IN (...) 查询块大小。 / Batch size for chunked DuckDB `IN (...)` queries. */
 const DUCK_RID_BATCH_SIZE = 2000
 
-/** 单次选中导出要素上限（防极端百万级全选把宿主堆撑爆）。 */
+/** 单次选中导出要素上限（防极端百万级全选把宿主堆撑爆）。 / Max features exported per selection export call (guards against OOM on million-row selections). */
 const MAX_EXPORT_FEATURES = 200_000
 
 export type SelectionMode = 'new' | 'add' | 'remove' | 'subset'
@@ -64,7 +65,7 @@ function storeSelectionToken(
   rids: number[],
 ): string {
   const map: Map<string, ServerSelectionToken> = state.selectionTokens
-  // 超出容量时淘汰最早写入的令牌
+  // 超出容量时淘汰最早写入的令牌 / Evict oldest selection token when capacity is exceeded
   while (map.size >= MAX_SELECTION_TOKENS) {
     const oldest = map.keys().next().value
     if (oldest === undefined) break
@@ -81,14 +82,14 @@ function storeSelectionToken(
   return id
 }
 
-/** 图层是否为未全量物化的 DuckDB 大图层。 */
+/** 图层是否为未全量物化的 DuckDB 大图层。 / Whether the layer is a large DuckDB layer not fully materialized in GeoJSON. */
 function isUnmaterializedDuckLayer(layer: GisLayer): boolean {
   if (!layer.duckTable) return false
   if (layer.totalCount !== undefined && layer.totalCount > layer.geojson.features.length) return true
   return false
 }
 
-/** 判断图层是否可用 DuckDB 引擎查询（含未物化大表）。 */
+/** 判断图层是否可用 DuckDB 引擎查询（含未物化大表）。 / Whether the layer is queryable via DuckDB engine (including unmaterialized large tables). */
 function hasDuckQueryableTable(layer: GisLayer): boolean {
   return Boolean(layer.duckTable && (layer.duckGeom || layer.duckCoords))
 }
@@ -96,6 +97,8 @@ function hasDuckQueryableTable(layer: GisLayer): boolean {
 /**
  * 图层定义查询 → DuckDB 条件子句，选择时与选择条件用 AND 连接（定义查询之外的要素不可选）。
  * 没有定义查询、或表达式无法编译时返回 null，表示不做这层过滤。
+ * Compile layer definition query (`layer.where`) into a DuckDB SQL predicate ANDed with selection criteria
+ * (features excluded by definition query cannot be selected). Returns null if absent or uncompilable.
  */
 async function layerWhereSqlOf(layer: GisLayer, engine: ReturnType<typeof getDuckDb>): Promise<string | null> {
   const ast = parseLayerWhere(layer.where)
@@ -108,10 +111,11 @@ async function layerWhereSqlOf(layer: GisLayer, engine: ReturnType<typeof getDuc
   }
 }
 
-// ---- 集合运算（纯函数，导出供单测验证） ----
+// ---- 集合运算（纯函数，导出供单测验证） / Set operations (pure functions, exported for unit tests) ----
 
 /**
  * 规范化非负整数 ID 列表（去重 + 升序）。
+ * Normalize a list of non-negative integer IDs (deduplicated and sorted ascending).
  */
 export function normalizeIndexList(raw: unknown, maxExclusive?: number): number[] {
   if (!Array.isArray(raw)) return []
@@ -131,6 +135,11 @@ export function normalizeIndexList(raw: unknown, maxExclusive?: number): number[
  * - add：当前集合 ∪ 新命中集合
  * - remove：当前集合 \ 新命中集合
  * - subset：当前集合 ∩ 新命中集合
+ * Apply one of four GIS selection set operations:
+ * - new: replace with newly matched set
+ * - add: union of current and matched sets
+ * - remove: set difference (current \ matched)
+ * - subset: intersection of current and matched sets
  */
 export function applySelectionSetOp(
   current: readonly number[],
@@ -162,7 +171,7 @@ export function applySelectionSetOp(
   return normalizeIndexList(out)
 }
 
-/** 将导出文件名安全净化为 `<safe>.geojson`（禁止路径分隔符与目录穿越）。 */
+/** 将导出文件名安全净化为 `<safe>.geojson`（禁止路径分隔符与目录穿越）。 / Sanitize export filename to `<safe>.geojson` (strips path separators and prevents directory traversal). */
 export function sanitizeExportGeoJsonName(rawName: string | undefined, fallbackLayerName: string): string {
   const defaultBase = `${fallbackLayerName.trim() || 'layer'}_export`
   const candidate = typeof rawName === 'string' && rawName.trim() !== '' ? rawName.trim() : defaultBase
@@ -177,7 +186,7 @@ export function sanitizeExportGeoJsonName(rawName: string | undefined, fallbackL
   return `${base}.geojson`
 }
 
-// ---- DuckDB 辅助查询 ----
+// ---- DuckDB 辅助查询 / DuckDB helper queries ----
 
 function mapDuckTypeToFieldType(rawType: string): LayerFieldType {
   const t = rawType.toUpperCase()
@@ -187,7 +196,7 @@ function mapDuckTypeToFieldType(rawType: string): LayerFieldType {
   return 'unknown'
 }
 
-/** 按 __rid 列表从 DuckDB 表批量提取标准 WGS-84 Feature 数组（保留 feature.id = __rid）。 */
+/** 按 __rid 列表从 DuckDB 表批量提取标准 WGS-84 Feature 数组（保留 feature.id = __rid）。 / Batch-fetch WGS-84 GeoJSON Features from DuckDB table by `__rid` list (optionally setting `feature.id = __rid`). */
 async function fetchDuckFeaturesByRids(
   layer: GisLayer,
   rids: readonly number[],
@@ -372,26 +381,27 @@ function matchNormalLayerSpatial(layer: GisLayer, queryPoly: Polygon | MultiPoly
     const f = feats[i]
     const g = f?.geometry as Geometry | null | undefined
     if (!g) continue
-    // 点要素快速 bbox 剪枝
+    // 点要素快速 bbox 剪枝 / Fast bbox pruning for Point features
     if (g.type === 'Point' && !pointInBbox(g.coordinates, qBbox)) continue
     try {
       if (booleanIntersects(f as Feature, queryFeat)) {
         matched.push(i)
       }
     } catch {
-      // 个别退化几何跳过，不中断整体选择
+      // 个别退化几何跳过，不中断整体选择 / Skip individual degenerate geometries without aborting overall selection
     }
   }
   return matched
 }
 
 // =========================================================================
-// 6 个导出 RouteHandler
+// 6 个导出 RouteHandler / 6 exported RouteHandlers
 // =========================================================================
 
 /**
  * 1. POST /webgis/basemap
  * 同步客户端当前切换的底图状态到会话 WebgisState（供 .rgis 工程持久化使用）。
+ * Sync client's currently selected basemap into session WebgisState (for .rgis project persistence).
  */
 export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname, _sessionId, state, api) => {
   try {
@@ -442,6 +452,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
 /**
  * 2. GET /webgis/layer-fields?id=<layerId>&sampleField=<col>
  * 获取图层字段清单与推断类型；传入 sampleField 时返回该字段前 100 个唯一值。
+ * Get layer field list with inferred types; returns up to 100 distinct sample values when `sampleField` is given.
  */
 export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname, _sessionId, state) => {
     try {
@@ -509,6 +520,8 @@ export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname,
  * 3. POST /webgis/select-spatial
  * 使用 WGS-84 Polygon / MultiPolygon 对指定图层（缺省全部可见图层）做空间相交选择。
  * 兼容未物化 DuckDB 大图层（ST_Intersects 全表查询）与普通 GeoJSON 图层。
+ * Spatial intersection selection using a WGS-84 Polygon/MultiPolygon against target layers (defaults to all visible selectable layers).
+ * Supports both unmaterialized large DuckDB layers (full-table ST_Intersects) and standard GeoJSON layers.
  */
 export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathname, _sessionId, state) => {
     try {
@@ -531,7 +544,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
       const requestedIds = Array.isArray(data.layerIds)
         ? data.layerIds.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
         : []
-      // 「可选」关闭的图层不参与框选 / 套索选：显式指定的 id 与「全部可见图层」两种情况都跳过。
+      // 「可选」关闭的图层不参与框选 / 套索选：显式指定的 id 与「全部可见图层」两种情况都跳过。 / Skip layers with `selectable === false` in box/lasso selection (applies to both explicit layerIds and all visible layers).
       const targets = (requestedIds.length > 0
         ? requestedIds.map((lid) => state.layers.find((l) => l.id === lid)).filter((l): l is GisLayer => Boolean(l))
         : state.layers.filter((l) => l.visible))
@@ -587,7 +600,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
           continue
         }
 
-        // 定义查询之外的要素不可选
+        // 定义查询之外的要素不可选 / Features excluded by definition query cannot be selected
         const defPred = layerWherePredicate(layer.where)
         const matchedIndices = matchNormalLayerSpatial(layer, queryPoly)
           .filter((i) => !defPred || defPred(layer.geojson.features[i]?.properties as Record<string, unknown> | null | undefined))
@@ -614,6 +627,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
 /**
  * 4. POST /webgis/select-attr
  * 按 SQL WHERE 表达式筛选要素，并支持 new / add / remove / subset 四种集合模式。
+ * Attribute selection by SQL WHERE expression supporting `new` / `add` / `remove` / `subset` set modes.
  */
 export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, _sessionId, state) => {
     try {
@@ -659,7 +673,7 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
           const msg = err instanceof Error ? err.message : '条件表达式编译失败'
           return void jsonError(res, 400, msg)
         }
-        // 图层定义查询与本次选择条件用 AND 连接：定义查询之外的要素不可选
+        // 图层定义查询与本次选择条件用 AND 连接：定义查询之外的要素不可选 / AND layer definition query with selection predicate so filtered-out features cannot be selected
         const defSql = await layerWhereSqlOf(layer, engine)
         const rows = await engine.run(
           `SELECT ${quoteIdent(DUCK_RID)} AS __rid FROM ${layer.duckTable!} `
@@ -685,7 +699,7 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         })
       }
 
-      // 普通图层：校验引用的字段名是否至少出现在某条要素上（避免拼错静默 0 命中）
+      // 普通图层：校验引用的字段名是否至少出现在某条要素上（避免拼错静默 0 命中） / Standard GeoJSON layer: verify referenced field names appear on at least one feature (prevents silent 0-hit typos)
       const feats = layer.geojson.features
       if (feats.length > 0) {
         const knownKeys = new Set<string>()
@@ -700,7 +714,7 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         }
       }
 
-      // 定义查询之外的要素不可选
+      // 定义查询之外的要素不可选 / Features outside the definition query are not selectable
       const defPred = layerWherePredicate(layer.where)
       const matchedIndices: number[] = []
       for (let i = 0; i < feats.length; i += 1) {
@@ -730,6 +744,7 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
 /**
  * 5. POST /webgis/select-clear
  * 清理指定或全部服务端选择令牌（清空选择时调用，释放内存）。
+ * Clear specified or all server-side selection tokens to free memory when selection is cleared.
  */
 export const handleSelectClear: RouteHandler = async (req, res, _url, _pathname, _sessionId, state) => {
     try {
@@ -772,6 +787,8 @@ export const handleSelectClear: RouteHandler = async (req, res, _url, _pathname,
  * 6. POST /webgis/export-selected-features
  * 将多图层选中要素导出为标准 WGS-84 GeoJSON 文件至当前会话用户工作区目录，
  * 并同步作为新图层上图（>10 万自动接入 DuckDB Arrow 管道）。
+ * Export selected features across one or more layers as WGS-84 GeoJSON files into the session workspace directory,
+ * and simultaneously add them to the map as new layers (>100k features automatically use the DuckDB Arrow pipeline).
  */
 export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url, _pathname, sessionId, state, api) => {
     try {
@@ -852,7 +869,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
           return void jsonError(res, 400, `图层「${layer.name}」没有可导出的选中要素`)
         }
 
-        // 文件名净化 + 批次内重名去重 + 路径穿越守卫
+        // 文件名净化 + 批次内重名去重 + 路径穿越守卫 / Filename sanitization + intra-batch duplicate suffixing + path traversal guard
         const rawFileName = typeof item.fileName === 'string' ? item.fileName : undefined
         let fileName = sanitizeExportGeoJsonName(rawFileName, layer.name)
         if (usedFileNames.has(fileName.toLowerCase())) {
@@ -872,7 +889,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         const fc: FeatureCollection = { type: 'FeatureCollection', features }
         await writeFile(absPath, toGeoJSON(fc), 'utf8')
 
-        // 同步作为新图层加载到当前地图（>10万自动灌 DuckDB Arrow）
+        // 同步作为新图层加载到当前地图（>10万自动灌 DuckDB Arrow） / Simultaneously add as a new layer on the current map (>100k rows automatically ingested into DuckDB Arrow)
         const newLayerName = fileName.replace(/\.geojson$/i, '')
         let big: IngestBigResult | null = null
         try {

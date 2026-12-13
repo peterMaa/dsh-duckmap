@@ -1,4 +1,4 @@
-/* ============ DuckMap macOS Sonoma / Sequoia 双套 Vibrancy 色板 ============ */
+/* ============ DuckMap macOS Sonoma / Sequoia 双套 Vibrancy 色板 / dual Vibrancy palettes ============ */
 
 :global(:root) {
   --dm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -178,9 +178,9 @@
   }
 }
 
-/* ============ 组件样式 ============ */
+/* ============ 组件样式 / Component styles ============ */
 
-/* GIS 地图层只占地图列，并从宿主的穿透 overlay 中接收地图输入。 */
+/* GIS 地图层只占地图列，并从宿主的穿透 overlay 中接收地图输入。 / The GIS map layer occupies only the map column and receives map input from the host's pass-through overlay. */
 .gisLayer {
   position: absolute;
   inset: 0 calc(var(--webgis-chat-width, 360px) + var(--webgis-rightbar-width, 0px)) 0 var(--webgis-sidebar-width, 0px);
@@ -216,7 +216,7 @@
   height: 100%;
 }
 
-/* 模式选择器：root 可点穿透，仅卡片可交互 */
+/* 模式选择器：root 可点穿透，仅卡片可交互 / Mode selector: the root is click-through; only the card is interactive */
 .modeSelectorRoot {
   position: absolute;
   inset: 0;
@@ -293,7 +293,7 @@
   color: var(--dm-text-secondary);
 }
 
-/* 会话头部模式切换按钮 */
+/* 会话头部模式切换按钮 / Mode toggle button in the session header */
 .modeToggle {
   padding: 3px 10px;
   border-radius: 999px;
@@ -313,7 +313,10 @@
 }
 
 /* 会话标题栏里的模式切换（ModeToggle → conversation.session.header.actions）。
-   紧凑两字标签：GIS 模式下对话列只有 360px，长文案会挤掉标题。 */
+   紧凑两字标签：GIS 模式下对话列只有 360px，长文案会挤掉标题。
+   Mode toggle in the session title bar (ModeToggle -> conversation.session.header.actions).
+   Compact two-character label: in GIS mode the chat column is only 360px wide, so longer copy would crowd out the title.
+   */
 .headerModeToggle {
   appearance: none;
   font: inherit;
@@ -352,7 +355,7 @@
   border-color: transparent;
 }
 
-/* ============ MapLibre 左侧控件轨（36px 宽 / 10px 圆角 / 12px 边距 / 8px 间距，与工具栏 1:1 像素对齐） ============ */
+/* ============ MapLibre 左侧控件轨（36px 宽 / 10px 圆角 / 12px 边距 / 8px 间距，与工具栏 1:1 像素对齐） / MapLibre left control rail (36px wide / 10px radius / 12px margin / 8px gap, pixel-aligned 1:1 with the toolbar) ============ */
 
 :global(.maplibregl-map .maplibregl-ctrl-top-left) {
   top: 0;
@@ -421,7 +424,7 @@
   filter: var(--dm-ctrl-icon-filter);
 }
 
-/* 属性浮窗：选择器带 .maplibregl-popup 祖先前缀提级（高于晚注入的 maplibre-gl.css）。 */
+/* 属性浮窗：选择器带 .maplibregl-popup 祖先前缀提级（高于晚注入的 maplibre-gl.css）。 / Attribute popup: selectors are scoped with a .maplibregl-popup ancestor prefix to outrank the later-injected maplibre-gl.css. */
 :global(.maplibregl-popup .maplibregl-popup-content) {
   background: var(--dm-popup-bg);
   color: var(--dm-text);
@@ -450,7 +453,7 @@
   background: var(--dm-surface-hover);
 }
 
-/* 三角箭头与内容同色（maplibre 气泡尖角使用对侧边框，完整覆盖 8 个锚点方向）。 */
+/* 三角箭头与内容同色（maplibre 气泡尖角使用对侧边框，完整覆盖 8 个锚点方向）。 / Arrow tip matches the content color (maplibre bubble tips use the opposite border; covers all eight anchor directions). */
 :global(.maplibregl-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip),
 :global(.maplibregl-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip),
 :global(.maplibregl-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) {
@@ -471,7 +474,7 @@
   border-left-color: var(--dm-popup-bg);
 }
 
-/* 浮窗内容：标题 + 元信息 + 两列属性表 + 全部属性展开按钮 */
+/* 浮窗内容：标题 + 元信息 + 两列属性表 + 全部属性展开按钮 / Popup content: title + metadata + two-column attribute table + expand-all-attributes button */
 .popupRoot {
   max-height: 360px;
   overflow-y: auto;
@@ -551,9 +554,9 @@
   transform: scale(0.97);
 }
 
-/* ============ 图层面板（macOS Vibrancy 两行齐边设计，58px 左对齐、12px 顶齐平） ============ */
+/* ============ 图层面板（macOS Vibrancy 两行齐边设计，58px 左对齐、12px 顶齐平） / Layer panel (macOS Vibrancy two-row flush design: 58px left offset, 12px top) ============ */
 
-/* 图层面板 + 绘图工具条的定位容器（12px + 36px + 10px = 58px）。 */
+/* 图层面板 + 绘图工具条的定位容器（12px + 36px + 10px = 58px）。 / Positioning container for the layer panel plus drawing toolbar (12px + 36px + 10px = 58px). */
 .layerStack {
   position: absolute;
   left: 58px;
@@ -582,7 +585,7 @@
   animation: dmPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 两行齐边头部（兼容既有 .layerPanelHead 与语义名 .layerHeader） */
+/* 两行齐边头部（兼容既有 .layerPanelHead 与语义名 .layerHeader） / Two-row flush header (supports both the existing .layerPanelHead and the semantic .layerHeader) */
 .layerPanelHead,
 .layerHeader {
   display: flex;
@@ -600,7 +603,7 @@
   width: 100%;
 }
 
-/* 第一行折叠标题：左对齐、带极简箭头与计数胶囊 */
+/* 第一行折叠标题：左对齐、带极简箭头与计数胶囊 / First-row collapse title: left-aligned, with a minimal chevron and count pill */
 .layerPanelToggle,
 .layerTitle {
   appearance: none;
@@ -651,7 +654,7 @@
   line-height: 1;
 }
 
-/* 第二行 5 按钮等宽像素级齐边分布（从最左到最右，零悬空缩进） */
+/* 第二行 5 按钮等宽像素级齐边分布（从最左到最右，零悬空缩进） / Second row: five equal-width buttons distributed flush pixel-perfectly from far left to far right (zero dangling indent) */
 .layerPanelHeadActions,
 .layerActions {
   display: grid;
@@ -661,7 +664,7 @@
   min-width: 0;
 }
 
-/* 5 个头部操作按钮统一 macOS 中性轻质感（彻底移除刺眼蓝外框与「新建」常态实心蓝底） */
+/* 5 个头部操作按钮统一 macOS 中性轻质感（彻底移除刺眼蓝外框与「新建」常态实心蓝底） / Five header action buttons share a neutral lightweight macOS look (removes the harsh blue outline and the always-solid blue "New" background) */
 .layerImportBtn,
 .layerCreateBtn,
 .layerDrawBtn,
@@ -724,7 +727,7 @@
   box-shadow: 0 0 0 3px var(--dm-accent-ring);
 }
 
-/* 仅当绘图模式激活时，为「新建/关闭」展示柔和的 macOS 强调色态 */
+/* 仅当绘图模式激活时，为「新建/关闭」展示柔和的 macOS 强调色态 / Show a soft macOS accent state for "New/Close" only while drawing mode is active */
 .layerDrawBtnActive,
 .layerCreateBtnActive {
   background: var(--dm-accent-soft);
@@ -756,7 +759,7 @@
   padding: 6px;
 }
 
-/* 标题行：收起箭头 + DuckMap 标志 + 地图名称，最右侧是显示左侧栏的按钮 */
+/* 标题行：收起箭头 + DuckMap 标志 + 地图名称，最右侧是显示左侧栏的按钮 / Title row: collapse chevron + DuckMap logo + map name, with the show-sidebar button at the far right */
 .layerPanelTitleRow {
   display: flex;
   align-items: center;
@@ -785,7 +788,7 @@
   margin-right: -3px;
 }
 
-/* 标题行右侧的窗口按钮：尺寸、圆角、颜色和悬停背景都与 DSH 主程序左上角的按钮一致 */
+/* 标题行右侧的窗口按钮：尺寸、圆角、颜色和悬停背景都与 DSH 主程序左上角的按钮一致 / Window buttons at the right of the title row: size, radius, color, and hover background match the DSH host's top-left buttons */
 .layerChromeBtn {
   appearance: none;
   flex: none;
@@ -806,7 +809,7 @@
   background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.12));
 }
 
-/* 图层子卡片：标题行和图层列表放在菜单下方的卡片里 */
+/* 图层子卡片：标题行和图层列表放在菜单下方的卡片里 / Layer sub-card: the title row and layer list are placed in a card below the menu */
 .layerSubCard {
   display: flex;
   flex-direction: column;
@@ -845,7 +848,7 @@
   min-height: 0;
 }
 
-/* 按钮行：「清空图层」已移入「打开」菜单，这里只剩四个按钮 */
+/* 按钮行：「清空图层」已移入「打开」菜单，这里只剩四个按钮 / Button row: "Clear layers" moved into the "Open" menu, leaving four buttons here */
 .layerPanelHeadActions {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -868,7 +871,7 @@
   transition: background-color 120ms ease;
 }
 
-/* 拖动排序手柄：列表顶部 = 地图最上层 */
+/* 拖动排序手柄：列表顶部 = 地图最上层 / Drag-to-reorder handle: top of the list = topmost map layer */
 .layerGrip {
   flex: none;
   cursor: grab;
@@ -929,7 +932,7 @@
   text-overflow: ellipsis;
 }
 
-/* 折叠悬浮图标：可拖动的小按钮，点按展开面板 */
+/* 折叠悬浮图标：可拖动的小按钮，点按展开面板 / Collapsed floating icon: a draggable small button; click to expand the panel */
 .layerPanelIcon {
   position: absolute;
   width: 36px;
@@ -953,7 +956,7 @@
   cursor: grabbing;
 }
 
-/* 右键菜单 / 下拉菜单：macOS NSMenu 风格 */
+/* 右键菜单 / 下拉菜单：macOS NSMenu 风格 / Context menu / dropdown menu: macOS NSMenu style */
 .layerMenuOverlay {
   position: fixed;
   inset: 0;
@@ -1037,7 +1040,7 @@
   border-top: 1px solid var(--dm-divider);
 }
 
-/* ============ 属性抽屉 ============ */
+/* ============ 属性抽屉 / Attribute drawer ============ */
 
 .attrDrawer {
   position: absolute;
@@ -1115,7 +1118,7 @@
   padding: 4px;
 }
 
-/* ============ 地图样式抽屉（与属性抽屉互斥，全局唯一） ============ */
+/* ============ 地图样式抽屉（与属性抽屉互斥，全局唯一） / Map style drawer (mutually exclusive with the attribute drawer; globally unique) ============ */
 
 .styleDrawer {
   position: absolute;
@@ -1386,7 +1389,7 @@
   gap: 8px;
 }
 
-/* ---- 主要符号系统模式切换（单一符号 | 分级色彩） ---- */
+/* ---- 主要符号系统模式切换（单一符号 | 分级色彩） / Primary symbology mode switch (single symbol | graduated colors) ---- */
 
 .styleModeGrid {
   display: grid;
@@ -1449,7 +1452,7 @@
   font-weight: 500;
 }
 
-/* ---- 分级色彩控件（8 套连续色带、反转、分级色块与填充对象） ---- */
+/* ---- 分级色彩控件（8 套连续色带、反转、分级色块与填充对象） / Graduated-color controls (8 continuous ramps, reverse, class swatches and fill target) ---- */
 
 .styleNumInput {
   width: 72px;
@@ -1470,7 +1473,7 @@
   box-shadow: 0 0 0 3px var(--dm-accent-ring);
 }
 
-/* ---- 聚合显示（重合值）输入：数字输入 + 单位 ---- */
+/* ---- 聚合显示（重合值）输入：数字输入 + 单位 / Cluster display (coincidence tolerance) input: number field + unit ---- */
 
 .styleToleranceWrap {
   display: inline-flex;
@@ -1624,7 +1627,7 @@
   cursor: pointer;
 }
 
-/* ---- 叠加图表符号区 ---- */
+/* ---- 叠加图表符号区 / Overlay chart symbol section ---- */
 
 .styleSubLabel {
   font-size: 11.5px;
@@ -1919,12 +1922,16 @@
   cursor: default;
 }
 
-/* ============ 设置页：WebGIS 视觉模型配置卡片 ============ */
+/* ============ 设置页：WebGIS 视觉模型配置卡片 / Settings page: WebGIS vision-model config card ============ */
 /* 外观复刻 DSH 内置插件卡片（settings-plugins 包的 PluginCard + ValueField）：
    折叠头（名称/描述/chevron）+ 展开后的字段行 + 底部「放弃修改/保存」，
-   全部使用内置卡片同一套 --dsw-alias-* 设计 token，字体样式完全一致。 */
+   全部使用内置卡片同一套 --dsw-alias-* 设计 token，字体样式完全一致。
+   Appearance mirrors the built-in DSH plugin card (PluginCard + ValueField from settings-plugins):
+   collapse header (name/description/chevron) + expanded field rows + footer "Discard changes/Save",
+   all using the same --dsw-alias-* design tokens and typography as the built-in card.
+   */
 
-/* 卡片外壳（对应内置 <li>） */
+/* 卡片外壳（对应内置 <li>） / Card shell (corresponds to the built-in <li>) */
 .settingsCard {
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-3);
@@ -1942,7 +1949,7 @@
   border-color: var(--dsw-alias-label-dimmed);
 }
 
-/* 折叠头：整个头部是可点按钮，点击展开/收起 */
+/* 折叠头：整个头部是可点按钮，点击展开/收起 / Collapse header: the whole header is a clickable button that expands/collapses */
 .settingsHeader {
   appearance: none;
   width: 100%;
@@ -1995,7 +2002,7 @@
   transform: rotate(180deg);
 }
 
-/* 头部「未保存」徽标（有未保存修改时出现） */
+/* 头部「未保存」徽标（有未保存修改时出现） / Header "Unsaved" badge (shown when there are unsaved changes) */
 .settingsPending {
   white-space: nowrap;
   background: var(--dsw-alias-bg-module-platform);
@@ -2008,14 +2015,14 @@
   line-height: 17px;
 }
 
-/* 展开后的正文（字段区 + 底部按钮） */
+/* 展开后的正文（字段区 + 底部按钮） / Expanded body (field area + bottom buttons) */
 .settingsBody {
   border-top: 1px solid var(--dsw-alias-border-l2);
   margin: 0 16px;
   padding-bottom: 8px;
 }
 
-/* 字段行（复刻内置 ValueField） */
+/* 字段行（复刻内置 ValueField） / Field row (mirrors the built-in ValueField) */
 .settingsField {
   flex-direction: column;
   gap: 6px;
@@ -2107,7 +2114,7 @@
   line-height: 1.5;
 }
 
-/* 底部：失败信息 + 放弃修改 / 保存 */
+/* 底部：失败信息 + 放弃修改 / 保存 / Footer: failure message + Discard changes / Save */
 .settingsFooter {
   border-top: 1px solid var(--dsw-alias-border-l2);
   justify-content: flex-end;
@@ -2126,7 +2133,7 @@
   line-height: 1.5;
 }
 
-/* 卡片最底部署名行：作者 / 意见反馈 */
+/* 卡片最底部署名行：作者 / 意见反馈 / Card footer signature row: author / feedback */
 .settingsAbout {
   border-top: 1px solid var(--dsw-alias-border-l2);
   margin-top: 12px;
@@ -2146,7 +2153,7 @@
   text-decoration: underline;
 }
 
-/* 成功状态文本（PostGIS 卡片操作结果） */
+/* 成功状态文本（PostGIS 卡片操作结果） / Success status text (PostGIS card action result) */
 .settingsStatus {
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
@@ -2156,7 +2163,7 @@
   line-height: 1.5;
 }
 
-/* PostGIS 卡片：分组小标题（如「加载阈值」） */
+/* PostGIS 卡片：分组小标题（如「加载阈值」） / PostGIS card: group subheading (e.g. "Load threshold") */
 .settingsSectionLabel {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
@@ -2165,7 +2172,7 @@
   line-height: 1.5;
 }
 
-/* PostGIS 卡片：测试连接 / 重读库结构 / 清除 操作按钮行 */
+/* PostGIS 卡片：测试连接 / 重读库结构 / 清除 操作按钮行 / PostGIS card: action row for Test connection / Reload schema / Clear */
 .settingsActions {
   display: flex;
   flex-wrap: wrap;
@@ -2236,7 +2243,7 @@
   outline-offset: 1px;
 }
 
-/* ---- 合并卡片：子区块（视觉 / PostGIS）---- */
+/* ---- 合并卡片：子区块（视觉 / PostGIS） / Merged card: sub-sections (visual / PostGIS) ---- */
 
 .settingsSubsection {
   border-top: 1px solid var(--dsw-alias-border-l2);
@@ -2252,7 +2259,7 @@
   padding-right: 0;
 }
 
-/* ---- 启停开关行 ---- */
+/* ---- 启停开关行 / Enable/disable toggle row ---- */
 
 .settingsToggleRow {
   align-items: center;
@@ -2317,7 +2324,7 @@
   cursor: default;
 }
 
-/* 叠加地图服务列表行 */
+/* 叠加地图服务列表行 / Overlay map service list row */
 
 .settingsListRow {
   display: flex;
@@ -2362,7 +2369,7 @@
   background: var(--dsw-alias-bg-module-platform);
 }
 
-/* ============ 左下角：绘图工具条 + 底图切换器 ============ */
+/* ============ 左下角：绘图工具条 + 底图切换器 / Bottom-left: drawing toolbar + basemap switcher ============ */
 
 .mapBottomLeft {
   position: absolute;
@@ -2375,13 +2382,13 @@
   align-items: flex-start;
 }
 
-/* 底图切换器 */
+/* 底图切换器 / Basemap switcher */
 
 .baseSwitcher {
   position: relative;
 }
 
-/* 底部状态条：当前缩放 + 视窗范围（macOS 药丸样式 + 等宽数字） */
+/* 底部状态条：当前缩放 + 视窗范围（macOS 药丸样式 + 等宽数字） / Bottom status bar: current zoom + viewport extent (macOS pill style + monospaced digits) */
 .mapViewportInfo {
   position: absolute;
   left: 50%;
@@ -2406,7 +2413,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* 双击可编辑：需要接收指针事件（只占底部很小一条，不挡地图主要操作） */
+  /* 双击可编辑：需要接收指针事件（只占底部很小一条，不挡地图主要操作） / Double-click to edit: must receive pointer events (occupies only a thin bottom strip and does not block primary map interaction) */
   pointer-events: auto;
   cursor: default;
   user-select: none;
@@ -2417,7 +2424,7 @@
   font-weight: 600;
 }
 
-/* 状态条编辑态输入框：紧凑、等宽数字、非法值红框 */
+/* 状态条编辑态输入框：紧凑、等宽数字、非法值红框 / Status-bar edit input: compact, monospaced digits, red border for invalid values */
 .mapInfoInput {
   width: 9.5ch;
   margin-left: 4px;
@@ -2445,7 +2452,7 @@
   border-color: var(--dm-danger);
 }
 
-/* 测距按钮（兼容保留） */
+/* 测距按钮（兼容保留） / Measure button (kept for compatibility) */
 .measureBtn {
   font-family: var(--dm-font);
   font-size: 12px;
@@ -2477,7 +2484,7 @@
   background: var(--dm-amber-bg);
 }
 
-/* 测距读数面板：地图顶部居中（pointer-events:none 不挡地图） */
+/* 测距读数面板：地图顶部居中（pointer-events:none 不挡地图） / Measure readout panel: centered at the top of the map (pointer-events:none so it does not block the map) */
 .measureReadout {
   position: absolute;
   top: 12px;
@@ -2501,7 +2508,7 @@
   pointer-events: none;
 }
 
-/* 窄地图下测距初始提示自动收起为右上角精致 ⓘ 图标按钮，不遮挡左侧控件也不溢出 */
+/* 窄地图下测距初始提示自动收起为右上角精致 ⓘ 图标按钮，不遮挡左侧控件也不溢出 / On narrow maps the initial measuring hint collapses into a refined ⓘ icon button at the top right, avoiding overlap with left controls and overflow */
 .measureReadoutCompact {
   position: absolute;
   top: 12px;
@@ -2649,7 +2656,7 @@
   font-weight: 600;
 }
 
-/* 绘图工具条 */
+/* 绘图工具条 / Drawing toolbar */
 
 .drawToolbar {
   display: flex;
@@ -2695,10 +2702,13 @@
   font-weight: 600;
 }
 
-/* ============ GIS 布局全局规则（仅 html[data-webgis-gis] 生效） ============ */
+/* ============ GIS 布局全局规则（仅 html[data-webgis-gis] 生效） / Global GIS layout rules (only under html[data-webgis-gis]) ============ */
 
 /* DSH 用 data-global-panel 标识替换会话的主面板（例如插件页）。保留地图尺寸及相机。
-   模型选择等浮层按宿主自己的层级显示，打开时不影响地图。 */
+   模型选择等浮层按宿主自己的层级显示，打开时不影响地图。
+   DSH marks the main panel that replaces the conversation (e.g. plugin pages) with data-global-panel. Map size and camera are preserved.
+   Overlays such as the model selector render at the host's own layer and do not affect the map while open.
+   */
 :global(html:has([data-global-panel])) .gisLayer,
 :global(html:has([data-global-panel])) .modeSelectorRoot {
   visibility: hidden;
@@ -2708,20 +2718,29 @@
      直接子元素 [data-phase]（ConversationRoot）。
      ⚠️ 槽名随宿主版本变过：≤0.1.2 是 [data-slot="conversation"]，0.1.5+ 把会话并入
      'main' 槽并以 key 'conversation' 注册，锚点成了 [data-slot="main.conversation"]。
-     两个都写，兼容两代宿主。 */
+     两个都写，兼容两代宿主。
+   Chat column: embedded right panel. The conversation slot is display:contents (no box); the real box is its
+   direct child [data-phase] (ConversationRoot).
+   Note: the slot name changed across host versions: <=0.1.2 used [data-slot="conversation"], while 0.1.5+ merged the conversation into
+   the 'main' slot registered under key 'conversation', so the anchor became [data-slot="main.conversation"].
+   Both selectors are included to support both host generations.
+   */
 :global(html[data-webgis-gis]) [data-slot="conversation"] > [data-phase],
 :global(html[data-webgis-gis]) [data-slot="main.conversation"] > [data-phase] {
   width: var(--webgis-chat-width, 360px);
   flex: 0 0 auto;
   min-height: 0;
   /* centerCol 是 column flex：align-self:flex-end 即把会话推到中列右缘。
-     右侧栏展开时中列自动变窄，会话跟着左移，与地图的 right 偏移保持贴合。 */
+     右侧栏展开时中列自动变窄，会话跟着左移，与地图的 right 偏移保持贴合。
+   centerCol is a column flex container: align-self:flex-end pushes the conversation to the right edge of the center column.
+   When the right sidebar expands, the center column narrows and the conversation shifts left, staying aligned with the map's right offset.
+   */
   align-self: flex-end;
   background: var(--dsw-alias-bg-base, #1a2334);
   border-left: 1px solid var(--dsw-alias-border-l1, #2d3a4f);
 }
 
-/* 3. 会话列表保持可见（其下方是地图，需盖在地图之上） */
+/* 3. 会话列表保持可见（其下方是地图，需盖在地图之上） / 3. Keep the session list visible (the map sits beneath it and must stay below) */
 :global(html[data-webgis-gis]) [data-slot="sidebar"] > * {
   position: relative;
   z-index: 30;
@@ -2729,12 +2748,16 @@
 
 /* 4. GIS 模式隐藏右侧详情栏（仅 ≤0.1.2 的旧宿主有 details 槽）。
      0.1.5+ 的 rightbar 是有标签页的右侧栏（用户主动展开的文件预览等），**不隐藏**——
-     改为让地图让出轨道宽度（见规则 1 的 --webgis-rightbar-width）。 */
+     改为让地图让出轨道宽度（见规则 1 的 --webgis-rightbar-width）。
+   4. In GIS mode, hide the right details column (only old hosts <=0.1.2 have a details slot).
+   The 0.1.5+ rightbar is a tabbed right sidebar (e.g. file previews the user opened on purpose) and is **not hidden**;
+   instead the map yields the track width (see --webgis-rightbar-width in rule 1).
+   */
 :global(html[data-webgis-gis]) [data-slot="details"] > * {
   display: none;
 }
 
-/* ---- 出图弹窗（ExportMapDialog） ---- */
+/* ---- 出图弹窗（ExportMapDialog） / Export map dialog (ExportMapDialog) ---- */
 .exportOverlay {
   position: fixed;
   inset: 0;
@@ -2822,7 +2845,7 @@
 }
 .exportActions { display: flex; gap: 8px; }
 
-/* 设置分组（图层 / 版式与输出）：折叠头 + 右侧参数摘要 */
+/* 设置分组（图层 / 版式与输出）：折叠头 + 右侧参数摘要 / Settings group (layers / layout & output): collapse header + parameter summary on the right */
 .exportSection {
   flex: none;
   border: 1px solid var(--dm-border-glass-soft);
@@ -2859,12 +2882,12 @@
   text-align: right;
 }
 .exportSectionBody { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
-/* 「版式与输出」子卡片：内容较长时在卡片内上下滚动 */
+/* 「版式与输出」子卡片：内容较长时在卡片内上下滚动 / "Layout & output" sub-card: scrolls vertically inside the card when content is long */
 .exportSectionBodyScroll { max-height: max(180px, 44vh); overflow-y: auto; overscroll-behavior: contain; }
 .exportRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .exportRowLabel { color: var(--dm-text-secondary); font-size: 12px; min-width: 34px; }
 
-/* 出图：纸张下拉、方向/分辨率按钮组、输出像素提示 */
+/* 出图：纸张下拉、方向/分辨率按钮组、输出像素提示 / Map export: paper dropdown, orientation/resolution button groups, output-pixel hint */
 .exportSelect {
   flex: 1 1 auto;
   min-width: 0;
@@ -2910,10 +2933,10 @@
 .exportDpiUnit { font-size: 11.5px; color: var(--dm-text-muted); }
 .exportHint { margin-left: auto; font-size: 11px; color: var(--dm-text-muted); white-space: nowrap; }
 
-/* 出图：布局样式卡片（缩略图 + 名称 + 说明） */
+/* 出图：布局样式卡片（缩略图 + 名称 + 说明） / Map export: layout style cards (thumbnail + name + description) */
 .exportRowTop { display: flex; align-items: flex-start; gap: 12px; }
 .exportRowTop .exportRowLabel { padding-top: 8px; }
-/* 样式卡片：窗口较矮时在卡片组内上下滚动 */
+/* 样式卡片：窗口较矮时在卡片组内上下滚动 / Style cards: scroll vertically inside the card group when the window is short */
 .exportStyleGrid { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: max(150px, 30vh); overflow-y: auto; overscroll-behavior: contain; }
 .exportStyleCard {
   display: grid;
@@ -2942,7 +2965,7 @@
 }
 .exportStyleDesc { grid-column: 2; font-size: 11px; line-height: 1.45; color: var(--dm-text-secondary); }
 
-/* 缩略图：白底小页面，各样式自己摆放标题、副标题、地图、面板和色带 */
+/* 缩略图：白底小页面，各样式自己摆放标题、副标题、地图、面板和色带 / Thumbnail: a small white page where each style arranges its title, subtitle, map, panels, and color ramp */
 .exportThumbClassic, .exportThumbEditorial, .exportThumbMapRight, .exportThumbMapLeft {
   grid-row: 1 / span 2;
   position: relative;
@@ -2996,7 +3019,7 @@
 .exportBtnPrimary { background: var(--dm-accent-bg); border-color: transparent; color: #fff; }
 .exportBtnPrimary:hover:not(:disabled) { background: var(--dm-accent-bg-hover); }
 
-/* GIS 懒加载占位：首次进 GIS 拉 gis chunk 时的居中提示。 */
+/* GIS 懒加载占位：首次进 GIS 拉 gis chunk 时的居中提示。 / GIS lazy-load placeholder: centered hint while the gis chunk loads on first entry into GIS. */
 .gisLoading {
   position: absolute;
   inset: 0;
@@ -3008,7 +3031,7 @@
   background: var(--dm-loading-bg);
 }
 
-/* ============ GIS 布局：地图/对话列之间的拖拽分隔条 ============ */
+/* ============ GIS 布局：地图/对话列之间的拖拽分隔条 / GIS layout: draggable resizer between map and chat column ============ */
 
 .chatResizer {
   position: absolute;
@@ -3022,7 +3045,7 @@
   touch-action: none;
 }
 
-/* 悬停/拖动时给一条可见竖线提示可拖 */
+/* 悬停/拖动时给一条可见竖线提示可拖 / Show a visible vertical line on hover/drag to indicate draggability */
 .chatResizer::after {
   content: '';
   position: absolute;
@@ -3039,9 +3062,9 @@
   background: var(--dsw-alias-border-l2, #3b82f6);
 }
 
-/* ============ 对话文件拖拽上图 & 传统模式左侧唤醒热区 ============ */
+/* ============ 对话文件拖拽上图 & 传统模式左侧唤醒热区 / Chat file drop-to-map & legacy-mode left wake drop zone ============ */
 
-/* 传统模式下拖动文件时，在屏幕左侧浮现的「松手开启 GIS 窗口并上图」热区（不遮挡右侧对话输入框） */
+/* 传统模式下拖动文件时，在屏幕左侧浮现的「松手开启 GIS 窗口并上图」热区（不遮挡右侧对话输入框） / Drop zone that appears on the left of the screen when dragging a file in legacy mode ("release to open the GIS window and load the map"), without covering the chat input on the right */
 .wakeDropZone {
   position: fixed;
   top: 48px;
@@ -3099,7 +3122,7 @@
   color: var(--dm-drop-sub);
 }
 
-/* GIS 模式下拖文件进入左侧地图框的高亮蒙层 */
+/* GIS 模式下拖文件进入左侧地图框的高亮蒙层 / Highlight overlay shown when dragging a file over the left map frame in GIS mode */
 .mapDropOverlay {
   position: absolute;
   inset: 10px;
@@ -3114,7 +3137,7 @@
   backdrop-filter: blur(4px);
 }
 
-/* 地图顶部上图进度/结果通知条 */
+/* 地图顶部上图进度/结果通知条 / Notification bar at the top of the map for map-load progress/results */
 .entryToast {
   position: absolute;
   top: 14px;
@@ -3153,7 +3176,7 @@
   color: var(--dm-toast-fail-text);
 }
 
-/* ============ .rgis 工程导入方式确认弹框 ============ */
+/* ============ .rgis 工程导入方式确认弹框 / .rgis project import-mode confirmation dialog ============ */
 .projectModalBackdrop {
   position: absolute;
   inset: 0;
@@ -3256,7 +3279,7 @@
 }
 
 
-/* ============ 图层面板：极简隐形拖拽角 + 36px macOS 折叠胶囊 + 行内更多按钮 ============ */
+/* ============ 图层面板：极简隐形拖拽角 + 36px macOS 折叠胶囊 + 行内更多按钮 / Layer panel: minimal invisible resize corner + 36px macOS collapse pill + inline more button ============ */
 .layerResizeHandle {
   position: absolute;
   z-index: 3;
@@ -3276,7 +3299,7 @@
   width: 100%;
   cursor: row-resize;
 }
-/* 彻底隐藏粗蓝色 L 形折角：常态完全不可见，仅面板 hover 时柔和呈现极细 macOS 对角抓手且严格在圆角内 */
+/* 彻底隐藏粗蓝色 L 形折角：常态完全不可见，仅面板 hover 时柔和呈现极细 macOS 对角抓手且严格在圆角内 / Completely hide the thick blue L-shaped corner: invisible by default; on panel hover, softly show a very thin macOS diagonal grip strictly inside the rounded corner */
 .layerResizeCorner {
   right: 3px;
   bottom: 3px;
@@ -3303,7 +3326,7 @@
 .layerResizeCorner:hover { opacity: 0.85; }
 .layerPanelResizing { user-select: none; }
 
-/* 折叠态：严格对齐 58px 左 / 12px 顶 / 36px 高 / 10px 圆角（与左侧 NavigationControl 顶边齐平） */
+/* 折叠态：严格对齐 58px 左 / 12px 顶 / 36px 高 / 10px 圆角（与左侧 NavigationControl 顶边齐平） / Collapsed state: exactly aligns to 58px left / 12px top / 36px height / 10px radius (flush with the top edge of the left NavigationControl) */
 .layerPanelPill {
   position: absolute;
   left: 58px;
@@ -3342,7 +3365,7 @@
 }
 .layerPanelPillArrow { color: var(--dm-text-secondary); font-size: 10px; }
 
-/* 行尾「更多」按钮：左键打开菜单，替代遮挡图层名的原生 title 提示 */
+/* 行尾「更多」按钮：左键打开菜单，替代遮挡图层名的原生 title 提示 / Row-end "More" button: left-click opens the menu, replacing the native title tooltip that obscured layer names */
 .layerRowMore {
   appearance: none;
   flex: none;
@@ -3362,7 +3385,7 @@
 .layerRowMore:focus-visible { opacity: 1; }
 .layerRowMore:hover { background: var(--dm-surface-subtle-hover); color: var(--dm-text); }
 
-/* 保存工程弹框（项目名称 + 工作目录保存 / 另存 .rgis） */
+/* 保存工程弹框（项目名称 + 工作目录保存 / 另存 .rgis） / Save project dialog (project name + save to working directory / save as .rgis) */
 .saveProjectModal {
   width: min(92%, 420px);
   background: var(--dm-panel-bg-opaque);
@@ -3479,7 +3502,7 @@
   color: var(--dm-text-secondary);
 }
 
-/* ============ V-0.2.3: 通用辅助 & 图层模式徽章 ============ */
+/* ============ V-0.2.3: 通用辅助 & 图层模式徽章 / V-0.2.3: shared helpers & layer-mode badges ============ */
 
 .hiddenFileInput {
   display: none;
@@ -3500,7 +3523,7 @@
   vertical-align: middle;
 }
 
-/* ============ V-0.2.3: 地图分屏 HTML 视图（iframe panes） ============ */
+/* ============ V-0.2.3: 地图分屏 HTML 视图（iframe panes） / V-0.2.3: split-map HTML views (iframe panes) ============ */
 
 .iframeDock {
   position: relative;
@@ -3874,7 +3897,7 @@
   bottom: 48px;
 }
 
-/* ============ V-0.2.3: TripsLayer 轨迹播放控制条 ============ */
+/* ============ V-0.2.3: TripsLayer 轨迹播放控制条 / V-0.2.3: TripsLayer track playback bar ============ */
 
 .tripsBar {
   position: absolute;
@@ -3998,7 +4021,7 @@
   color: var(--dm-accent-text);
 }
 
-/* ============ V-0.2.3: 添加 3D Tiles 弹窗 ============ */
+/* ============ V-0.2.3: 添加 3D Tiles 弹窗 / V-0.2.3: Add 3D Tiles dialog ============ */
 
 .tile3dModal {
   width: 430px;
@@ -4081,7 +4104,7 @@
   line-height: 1.45;
 }
 
-/* ============ V-0.3.1: 资源配置中心（在线地图服务 / 基础底图方案 / 数据库源） ============ */
+/* ============ V-0.3.1: 资源配置中心（在线地图服务 / 基础底图方案 / 数据库源） / V-0.3.1: resource configuration center (online map services / basemap schemes / database sources) ============ */
 
 .resServiceList {
   display: flex;
@@ -4415,7 +4438,7 @@
   margin-top: 2px;
 }
 
-/* ============ V-0.3.1: 图层右键菜单重构、分组文件夹、单图层导出与属性弹窗 ============ */
+/* ============ V-0.3.1: 图层右键菜单重构、分组文件夹、单图层导出与属性弹窗 / V-0.3.1: refactored layer context menu, group folders, single-layer export and properties popup ============ */
 
 .layerGroupBlock {
   display: flex;
@@ -4514,7 +4537,7 @@
   z-index: 60;
 }
 
-/* 图层右键菜单「显示标注」的设置子菜单：比普通子菜单宽，放得下字段下拉和大小切换 */
+/* 图层右键菜单「显示标注」的设置子菜单：比普通子菜单宽，放得下字段下拉和大小切换 / Layer context menu "Show labels" settings submenu: wider than a normal submenu to fit the field dropdown and size toggle */
 .layerSubmenuLabels {
   width: 252px;
   min-width: 0;
@@ -4547,7 +4570,7 @@
   gap: 12px;
 }
 
-/* 常规页里的子卡片（显示 / 数据 / 字段）：嵌在常规卡片内部 */
+/* 常规页里的子卡片（显示 / 数据 / 字段）：嵌在常规卡片内部 / Sub-cards on the General page (Display / Data / Fields): nested inside the General card */
 .layerPropsSubCard {
   display: flex;
   flex-direction: column;
@@ -4564,7 +4587,7 @@
   color: var(--dm-text-secondary);
 }
 
-/* 「不透明度：数值」与调节条同一行：名称定宽不换行，调节条占满剩余宽度 */
+/* 「不透明度：数值」与调节条同一行：名称定宽不换行，调节条占满剩余宽度 / "Opacity: value" shares a row with the slider: the label has a fixed non-wrapping width and the slider fills the remaining space */
 .layerPropsSliderRow {
   display: flex;
   align-items: center;
@@ -4585,7 +4608,7 @@
   margin: 0;
 }
 
-/* 两个输入框同一行、等宽 */
+/* 两个输入框同一行、等宽 / Two inputs on the same row with equal width */
 .layerPropsPair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4674,7 +4697,7 @@
   gap: 11px;
 }
 
-/* 「表」下拉：自定义菜单与输入框等宽，超长表名 / 几何类型以省略号收尾 */
+/* 「表」下拉：自定义菜单与输入框等宽，超长表名 / 几何类型以省略号收尾 / "Table" dropdown: the custom menu matches the input width; long table names / geometry types are truncated with an ellipsis */
 .addDbSelectWrap {
   position: relative;
   width: 100%;

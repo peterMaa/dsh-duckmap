@@ -14,6 +14,13 @@
  * ## 边界
  * - 本文件**不依赖 Cordis / 会话状态 / DuckDB** —— worker 里跑得起来是硬要求。
  * - 入参 `GeoWorkerJob` 里的图层部分只带 `geojson`(见 `GeoInput` 的注释),层元数据不进 worker。
+ *
+ * Definitions and execution mapping for isolated compute jobs - worker and main-thread fallback run the same function.
+ * The switch previously existed twice (implicit `: opX(...)` branches at 14 call sites and the `geo-worker.ts` switch),
+ * which was bound to diverge. Extracting `runGeoJobLocal` makes both paths semantically identical by construction:
+ * the worker decodes its flat payload and calls it, and the main-thread fallback calls it directly when no executor is
+ * injected or the size gate deems isolation unneeded. Boundaries: this file must not depend on Cordis / session state /
+ * DuckDB (it has to run inside a worker), and layer inputs carry only `geojson` (see `GeoInput`) - no layer metadata.
  */
 import {
   opBuffer, opClip, opDifference, opDissolve, opIntersect, opRegularGrid, opSelectByLocation, opSimplify,
@@ -23,7 +30,7 @@ import type { BBox } from 'geojson'
 import { opAverageNearestNeighbor, opKernelDensity, opLocalMoranI, opMoranI } from './geo-stats.js'
 import { opGetisOrd } from './geo-indices.js'
 
-/** worker 支持的 job kind 字面量(`clip|intersect|difference|union` 共用一个成员)。 */
+/** worker 支持的 job kind 字面量(`clip|intersect|difference|union` 共用一个成员)。 / Job kind literals supported by the worker (`clip|intersect|difference|union` share one member). */
 export type GeoJobKind =
   | 'buffer' | 'dissolve' | 'simplify'
   | 'clip' | 'intersect' | 'difference' | 'union'
@@ -36,6 +43,12 @@ export type GeoJobKind =
  *
  * 图层型 job 只携带 `GeoInput`(即 `{ geojson }`)—— **不是** `GisLayer`。这是刻意的:
  * worker 里没有层元数据可用,类型上就写不出来,免得有人加了句 `layer.name` 而两边行为分叉。
+ *
+ * A compute job to run in isolation.
+ *
+ * Layer-bearing jobs carry only `GeoInput` (i.e. `{ geojson }`), deliberately **not** `GisLayer`:
+ * no layer metadata exists inside the worker, so the type prevents accidental `layer.name` usage that would
+ * make worker and main-thread behavior diverge.
  */
 export type GeoWorkerJob =
   | { kind: 'buffer'; layer: GeoInput; distance: number; unit: string }
@@ -45,7 +58,7 @@ export type GeoWorkerJob =
   | { kind: 'spatialJoin'; target: GeoInput; join: GeoInput; relation: 'contains' | 'within' | 'intersects' }
   | { kind: 'selectByLocation'; layer: GeoInput; relation: 'contains' | 'within' | 'intersects'; overlay?: GeoInput; bbox?: [number, number, number, number] }
   | { kind: 'voronoi'; layer: GeoInput; bbox?: BBox }
-  /** ⚠️ 唯一**没有几何入参**的 job —— 它的规模由 bbox+cellSize 决定,与图层无关。 */
+  /** ⚠️ 唯一**没有几何入参**的 job —— 它的规模由 bbox+cellSize 决定,与图层无关。 / The only job with **no geometry input** - its size is driven by bbox+cellSize, independent of any layer. */
   | { kind: 'regularGrid'; bbox: BBox; cellSize: number; unit: string }
   | { kind: 'kernelDensity'; geojson: GeoJSON.FeatureCollection; radius: number; cell: number }
   | { kind: 'ann'; geojson: GeoJSON.FeatureCollection }
@@ -55,6 +68,9 @@ export type GeoWorkerJob =
 /**
  * 在**当前线程**执行一个 job。worker 内与主线程回退共用本函数 ——
  * 所以"隔离"与"不隔离"只影响在哪个线程跑,不影响算出什么。
+ *
+ * Run a job on the **current thread**. Shared by worker code and the main-thread fallback, so
+ * "isolated" vs. "not isolated" only affects which thread executes it, never the result.
  */
 export function runGeoJobLocal(job: GeoWorkerJob): unknown {
   switch (job.kind) {

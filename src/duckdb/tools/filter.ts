@@ -1,6 +1,9 @@
 import { acquireLayer, type LayerLease } from '../layer-access.js'
 /**
  * DuckDB 工具注册：webgis_filter_layer / webgis_layer_stats / webgis_export_layer（自 src/duckdb-tools.ts 拆分）。
+ *
+ * DuckDB tool registration: webgis_filter_layer / webgis_layer_stats / webgis_export_layer
+ * (split out of src/duckdb-tools.ts).
  */
 import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -137,14 +140,14 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
               + '建议：1) 加更严的 where/bbox/radius 缩小范围；2) 用 LIMIT 只取需要的部分；3) 先 webgis_layer_stats 看分布。',
           }
         }
-        // 物化结果表（链式筛选用）+ 从上图。
+        // 物化结果表（链式筛选用）+ 从上图。 / Materialized result table (for chained filtering) + map it
         const resTable = engine.nextTableName()
         resultTable = resTable
         await engine.createFilterTable(resTable, table, clause)
         const cap = finiteInt(args.limit)
         let fc: FeatureCollection
         if (geom && !coords) {
-          // 几何图层：resTable 的几何列是原始文本（VARCHAR），需重新 ST_AsGeoJSON 投影。
+          // 几何图层：resTable 的几何列是原始文本（VARCHAR），需重新 ST_AsGeoJSON 投影。 / Geometry layer: resTable's geometry column holds raw text (VARCHAR) and must be re-projected via ST_AsGeoJSON.
           const attrs = (await engine.describe(resTable)).filter((c) => c.name !== geom.column && c.name !== DUCK_RID).map((c) => c.name)
           const selList = [...attrs.map((c) => quoteIdent(c)), buildGeomSelect(geom.column, geom.format, geom.sourceCrs)].join(', ')
           const rows = await engine.run(`SELECT ${selList} FROM ${resTable} ${cap ? `LIMIT ${cap}` : ''}`)
@@ -155,8 +158,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         }
         const clustered = decision.mode === 'cluster'
         const push = await pushResult(`筛选 - ${layer.name}`, fc, {
-          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值
-          ...(clustered && count <= DECK_FROM ? { cluster: true } : {}), // >10 万走 deck 原始点
+          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值 / Pass true (supercluster) explicitly only when the row threshold is met; otherwise omit it so the result layer decides its clustering default from coincident-point detection
+          ...(clustered && count <= DECK_FROM ? { cluster: true } : {}), // >10 万走 deck 原始点 / Above 100k use raw deck points
           duckTable: resTable,
           ...(coords ? { duckCoords: coords } : {}),
           ...(geom ? { duckGeom: { column: geom.column, format: geom.format, sourceCrs: geom.sourceCrs } } : {}),
@@ -211,7 +214,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
       const field = typeof args.field === 'string' && args.field ? args.field : null
       try {
         if (layer.materialized !== false) {
-          // 定义查询过滤：仅统计匹配 where 表达式的要素
+          // 定义查询过滤：仅统计匹配 where 表达式的要素 / Definition-query filtering: only count features matching the where expression
           let features = layer.geojson.features
           let scopeLabel = 'full_table'
           if (layer.where && layer.where.trim()) {
@@ -222,14 +225,14 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
               )
               scopeLabel = 'full_table (定义查询已过滤)'
             } catch {
-              // WHERE 解析失败：统计全集
+              // WHERE 解析失败：统计全集 / WHERE failed to parse: count the full set
             }
           }
           const value: Record<string, unknown> = { count: features.length }
           if (field) {
             if (!features.some(f => Object.hasOwn(f.properties ?? {}, field))) {
-              // 同 requireField：0 要素时报「图层空」而不是「字段不存在」（后者会让模型
-              // 转告用户"你的数据没有这一列"，而其实有——只是上一层筛空了）。
+              // 同 requireField：0 要素时报「图层空」而不是「字段不存在」（后者会让模型 / Same as requireField: with 0 features report "layer empty" rather than "field missing" (the latter makes the model
+              // 转告用户"你的数据没有这一列"，而其实有——只是上一层筛空了）。 / tell the user "your data has no such column" when it does — the previous filter just emptied it).
               return { ok: false, message: features.length === 0
                 ? `图层 ${layer.id} 没有要素（0 行），无法按字段 ${field} 统计（请先确认筛选条件是否过窄）`
                 : `字段 ${field} 不存在` }
@@ -256,7 +259,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         }
         const info = await engine.tableInfo(table!)
         if (field && !(await engine.describe(table!)).some(c => c.name === field)) return { ok: false, message: `字段 ${field} 不存在` }
-        // 定义查询过滤：编译 WHERE 为 DuckDB SQL
+        // 定义查询过滤：编译 WHERE 为 DuckDB SQL / Definition-query filtering: compile WHERE into DuckDB SQL
         let defWhereSql: string | null = null
         let duckScope = 'full_table'
         if (layer.where && layer.where.trim()) {
@@ -267,24 +270,24 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             defWhereSql = compileWhereToDuckSql(ast, allowed)
             duckScope = 'full_table (定义查询已过滤)'
           } catch {
-            // WHERE 编译失败：统计全集
+            // WHERE 编译失败：统计全集 / WHERE failed to compile: count the full set
           }
         }
         const whereClause = defWhereSql ? ` WHERE ${defWhereSql}` : ''
-        // 有定义查询时用 COUNT(*) WHERE 代替 tableInfo 的全量行数
+        // 有定义查询时用 COUNT(*) WHERE 代替 tableInfo 的全量行数 / With a definition query, use COUNT(*) WHERE instead of tableInfo's full row count
         let totalCount = info.count
         if (defWhereSql) {
           try {
             const cntRow = await runDuckRetry(engine, `SELECT count(*) AS c FROM ${table}${whereClause}`)
             totalCount = Number(cntRow[0]?.c ?? 0)
           } catch {
-            // COUNT 失败：回退全量行数
+            // COUNT 失败：回退全量行数 / COUNT failed: fall back to the full row count
           }
         }
         const value: Record<string, unknown> = { count: totalCount }
         if (field) {
           const fid = escIdent(field)
-          // count(DISTINCT) + min/max 与 avg 分开：VARCHAR 列 avg 会报错，不能拖累整体。
+          // count(DISTINCT) + min/max 与 avg 分开：VARCHAR 列 avg 会报错，不能拖累整体。 / Keep count(DISTINCT) + min/max separate from avg: avg on a VARCHAR column errors and must not take the whole stat down.
           try {
             const agg = await runDuckRetry(
               engine,
@@ -295,14 +298,14 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             value.min = normalizeValue(r.mn)
             value.max = normalizeValue(r.mx)
           } catch {
-            // 非数值/不可比较字段：distinct/min/max 失败则略过
+            // 非数值/不可比较字段：distinct/min/max 失败则略过 / Non-numeric/incomparable field: skip when distinct/min/max fails
           }
           try {
             const avgRow = await runDuckRetry(engine, `SELECT avg(${fid}) AS av FROM ${table}${whereClause}`)
             const av = avgRow[0]?.av
             value.avg = (av == null || (typeof av === 'number' && !Number.isFinite(av))) ? null : normalizeValue(av)
           } catch {
-            // 非数值字段 avg 报错，跳过
+            // 非数值字段 avg 报错，跳过 / avg errors on non-numeric fields; skip it
           }
           try {
             const top = await runDuckRetry(
@@ -311,7 +314,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             )
             value.top = top.map((r) => ({ value: normalizeValue(r.v), count: Number(r.c) }))
           } catch {
-            // 分组失败（如复杂类型）忽略
+            // 分组失败（如复杂类型）忽略 / Ignore grouping failures (e.g. complex types)
           }
         }
         return {
@@ -360,7 +363,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       const fmt = args.format === 'geojson' ? 'geojson' : 'csv'
-      // 定义查询过滤：仅导出匹配 where 表达式的要素
+      // 定义查询过滤：仅导出匹配 where 表达式的要素 / Definition-query filtering: export only features matching the where expression
       let exportFc: FeatureCollection = layer.geojson
       let exportCount = layer.featureCount
       if (layer.where && layer.where.trim()) {
@@ -372,7 +375,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           exportFc = { type: 'FeatureCollection', features: filtered }
           exportCount = filtered.length
         } catch {
-          // WHERE 解析失败：导出全集（与渲染路径一致的降级策略）
+          // WHERE 解析失败：导出全集（与渲染路径一致的降级策略） / WHERE failed to parse: export the full set (same fallback as the render path)
         }
       }
       const content = fmt === 'geojson' ? toGeoJSON(exportFc) : toCsv(exportFc)

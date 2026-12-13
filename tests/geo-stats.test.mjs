@@ -9,7 +9,7 @@ function square(w, s, e, n, props = {}) {
 
 // ---- 核密度 ----
 
-test('opKernelDensity: 点层出网格，格数=cols×rows，density 有限', () => {
+test('opKernelDensity: 点层出网格，格数=cols×rows，density 有限 / opKernelDensity: point layers produce a grid, cell count = cols x rows, density is finite', () => {
   const fc = featureCollection([point([0, 0]), point([0.05, 0.05])])
   const r = opKernelDensity(fc, 5000, 500)
   assert.equal(r.ok, true)
@@ -20,7 +20,7 @@ test('opKernelDensity: 点层出网格，格数=cols×rows，density 有限', ()
   }
 })
 
-test('opKernelDensity: 面层 → ok:false 仅支持点；格距过小 → 网格过密报错', () => {
+test('opKernelDensity: 面层 → ok:false 仅支持点；格距过小 → 网格过密报错 / opKernelDensity: polygon layers -> ok:false, points only; too small a cell size -> grid too dense error', () => {
   const poly = featureCollection([square(0, 0, 10, 10)])
   const badType = opKernelDensity(poly)
   assert.equal(badType.ok, false)
@@ -34,7 +34,7 @@ test('opKernelDensity: 面层 → ok:false 仅支持点；格距过小 → 网�
 
 // ---- 平均最近邻 ----
 
-test('opAverageNearestNeighbor: 规则格网 r>1（分散）、聚集 r<1、r=observed/expected', () => {
+test('opAverageNearestNeighbor: 规则格网 r>1（分散）、聚集 r<1、r=observed/expected / opAverageNearestNeighbor: regular grid gives r>1 (dispersed), clustering gives r<1, r=observed/expected', () => {
   const grid = featureCollection([
     point([0, 0]), point([1, 0]), point([1, 1]), point([0, 1]),
   ])
@@ -56,7 +56,7 @@ test('opAverageNearestNeighbor: 规则格网 r>1（分散）、聚集 r<1、r=ob
   if (cl.ok) assert.ok(cl.r < 1, `聚集应 r<1，实际 ${cl.r}`)
 })
 
-test('opAverageNearestNeighbor: <2 点 → ok:false', () => {
+test('opAverageNearestNeighbor: <2 点 → ok:false / opAverageNearestNeighbor: fewer than 2 points -> ok:false', () => {
   const r = opAverageNearestNeighbor(featureCollection([point([0, 0])]))
   assert.equal(r.ok, false)
   if (!r.ok) assert.match(r.message, /至少需要 2 个点/)
@@ -64,7 +64,7 @@ test('opAverageNearestNeighbor: <2 点 → ok:false', () => {
 
 // ---- Moran I ----
 
-test('opMoranI: 正自相关构造（4 高相邻 + 4 低相邻）→ I>0、z>0、p 显著', () => {
+test('opMoranI: 正自相关构造（4 高相邻 + 4 低相邻）→ I>0、z>0、p 显著 / opMoranI: positive autocorrelation setup (4 adjacent high + 4 adjacent low) -> I>0, z>0, significant p', () => {
   // n 过小（≤4）时方差公式可能为负，取 8 格保证 Var>0
   const fc = featureCollection([
     square(0, 0, 1, 1, { v: 10 }),
@@ -86,7 +86,7 @@ test('opMoranI: 正自相关构造（4 高相邻 + 4 低相邻）→ I>0、z>0�
   }
 })
 
-test('opMoranI: 无相邻 → ok:false；面类型/常量字段守卫', () => {
+test('opMoranI: 无相邻 → ok:false；面类型/常量字段守卫 / opMoranI: no neighbors -> ok:false; guards for polygon type and constant fields', () => {
   const far = featureCollection([
     square(0, 0, 1, 1, { v: 10 }),
     square(100, 100, 101, 101, { v: 1 }),
@@ -123,7 +123,7 @@ function strip(values) {
   return featureCollection(values.map((v, i) => square(i, 0, i + 1, 1, { v })))
 }
 
-test('makeWeightMatrix: queen 认共边与共点，rook 只认共边', () => {
+test('makeWeightMatrix: queen 认共边与共点，rook 只认共边 / makeWeightMatrix: queen counts shared edges and shared vertices, rook counts shared edges only', () => {
   // 两个共边方块 + 一个只在对角共点的方块
   const feats = [
     square(0, 0, 1, 1, { v: 1 }),
@@ -143,7 +143,7 @@ test('makeWeightMatrix: queen 认共边与共点，rook 只认共边', () => {
   }
 })
 
-test('makeWeightMatrix: knn 每要素连最近 k 个；distance 按阈值连；点图层默认 knn', () => {
+test('makeWeightMatrix: knn 每要素连最近 k 个；distance 按阈值连；点图层默认 knn / makeWeightMatrix: knn links each feature to its k nearest; distance links by threshold; point layers default to knn', () => {
   const pts = featureCollection([
     point([0, 0], { v: 1 }), point([0.01, 0], { v: 2 }), point([0.02, 0], { v: 3 }),
     point([1.0, 0], { v: 4 }), point([1.01, 0], { v: 5 }), point([1.02, 0], { v: 6 }),
@@ -169,7 +169,7 @@ test('makeWeightMatrix: knn 每要素连最近 k 个；distance 按阈值连；�
   assert.equal(defaultWeightFor(['Point']), 'knn')
 })
 
-test('opMoranI: 置换检验可复现（同 seed 同 p），且与正态近似同号同量级', () => {
+test('opMoranI: 置换检验可复现（同 seed 同 p），且与正态近似同号同量级 / opMoranI: permutation test is reproducible (same seed, same p) and agrees in sign and magnitude with the normal approximation', () => {
   const grid = featureCollection([
     square(0, 0, 1, 1, { v: 10 }), square(1, 0, 2, 1, { v: 9 }),
     square(0, 1, 1, 2, { v: 8 }), square(1, 1, 2, 2, { v: 7 }),
@@ -195,7 +195,7 @@ test('opMoranI: 置换检验可复现（同 seed 同 p），且与正态近似�
   }
 })
 
-test('opLocalMoranI: 高值小簇出 HH、低值小簇出 LL（镜像对称），写 lisa_* 属性且同 seed 可复现', () => {
+test('opLocalMoranI: 高值小簇出 HH、低值小簇出 LL（镜像对称），写 lisa_* 属性且同 seed 可复现 / opLocalMoranI: a small high cluster yields HH and a small low cluster yields LL (mirror symmetry), writes lisa_* properties and is reproducible with the same seed', () => {
   // 一排 10 个方块：前 3 个是高值小簇（其余为低值）→ 中间的应判为 HH；
   // 镜像配置（前 3 个低值小簇）→ 中间的应判为 LL。小簇是少数时条件置换才显著，这是 LISA 的正常语义。
   const mk = (vals) => featureCollection(vals.map((v, i) => square(i, 0, i + 1, 1, { v })))
@@ -225,7 +225,7 @@ test('opLocalMoranI: 高值小簇出 HH、低值小簇出 LL（镜像对称）�
   if (rLo.ok) assert.ok(rLo.counts.LL >= 1, `低值小簇应出现 LL，实际 ${JSON.stringify(rLo.counts)}`)
 })
 
-test('opLocalMoranI / opMoranI: 点图层用 knn 可算；无相邻关系时报错', () => {
+test('opLocalMoranI / opMoranI: 点图层用 knn 可算；无相邻关系时报错 / opLocalMoranI / opMoranI: point layers compute with knn; an error is reported when there are no neighbor relations', () => {
   const pts = featureCollection([
     point([0, 0], { v: 10 }), point([0.01, 0], { v: 11 }), point([0.02, 0], { v: 9 }),
     point([1, 0], { v: 1 }), point([1.01, 0], { v: 2 }), point([1.02, 0], { v: 1 }),
@@ -239,7 +239,7 @@ test('opLocalMoranI / opMoranI: 点图层用 knn 可算；无相邻关系时报�
   if (!none.ok) assert.match(none.message, /没有相邻关系/)
 })
 
-test('opMoranI / opLocalMoranI: 字段含空值必须明确报错——不能把 null 当 0 悄悄算（回归）', () => {
+test('opMoranI / opLocalMoranI: 字段含空值必须明确报错——不能把 null 当 0 悄悄算（回归） / opMoranI / opLocalMoranI: nulls in the field must raise an explicit error; null must not be silently treated as 0 (regression)', () => {
   const withNull = featureCollection([
     point([0, 0], { v: 10 }), point([0.01, 0], { v: 11 }), point([0.02, 0], { v: null }),
     point([0.03, 0], { v: 9 }),

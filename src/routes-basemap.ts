@@ -1,9 +1,13 @@
 /**
  * /webgis/basemap-extract 路由（POST）：客户端回传「按当前视窗从底图矢量瓦片提取的要素」。
+ * /webgis/basemap-extract route (POST): client posts back vector features extracted from basemap tiles within the current viewport.
  *
  * 与 /webgis/export-image 同构：host 工具置请求 → 客户端执行 → 回传同 seq 的结果。
  * 提取本身在浏览器完成（maplibre 已把瓦片解码成带经纬度的 GeoJSON，零网络请求），
  * host 只接收结果并落成图层。
+ * Isomorphic to /webgis/export-image: host tool sets request -> client executes -> posts back result with matching seq.
+ * Extraction runs in the browser (MapLibre already decoded tiles into lng/lat GeoJSON with zero extra network requests);
+ * host simply receives the result and materializes layers.
  */
 import { json, jsonError, MAX_PICK_BODY, readBody } from './http-utils.js'
 import type { BasemapExportGroup } from './session-state.js'
@@ -21,7 +25,7 @@ export const handleBasemapExtract: RouteHandler = (req, res, _url, _pathname, _s
       const seq = Number(data.seq)
       if (!Number.isInteger(seq) || seq <= 0) return void jsonError(res, 400, 'seq 参数非法')
 
-      // 客户端报告失败（栅格底图 / 视野内无该图层 / 筛选后为空）→ 立刻解除等待，不必干等超时。
+      // 客户端报告失败（栅格底图 / 视野内无该图层 / 筛选后为空）→ 立刻解除等待，不必干等超时。 / Client reported failure (raster basemap / layer absent in viewport / empty after filter) -> unblock waiter immediately instead of timing out.
       if (data.ok === false) {
         state.basemapError = typeof data.message === 'string' && data.message
           ? data.message.slice(0, 400)

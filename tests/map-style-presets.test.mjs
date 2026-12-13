@@ -40,7 +40,7 @@ import {
 } from '../lib/client/chart-symbols.js'
 import { buildThematic } from '../lib/thematic.js'
 
-test('MAP_STYLE_PRESETS 包含 8 套预设且默认首个为「简单线条」', () => {
+test('MAP_STYLE_PRESETS 包含 8 套预设且默认首个为「简单线条」 / MAP_STYLE_PRESETS contains 8 presets with "simple-line" as default first preset', () => {
   assert.equal(MAP_STYLE_PRESETS.length, 8)
   assert.equal(DEFAULT_STYLE_PRESET_ID, 'simple-line')
   assert.equal(MAP_STYLE_PRESETS[0].id, 'simple-line')
@@ -63,7 +63,7 @@ test('MAP_STYLE_PRESETS 包含 8 套预设且默认首个为「简单线条」',
   }
 })
 
-test('defaultVisualStyle 与 applyPresetToStyle 保留用户开关/标注字段偏好', () => {
+test('defaultVisualStyle 与 applyPresetToStyle 保留用户开关/标注字段偏好 / defaultVisualStyle and applyPresetToStyle preserve user toggle and label field preferences', () => {
   const def = defaultVisualStyle()
   assert.equal(def.presetId, 'simple-line')
   assert.equal(def.showBorder, true)
@@ -90,7 +90,7 @@ test('defaultVisualStyle 与 applyPresetToStyle 保留用户开关/标注字段�
   assert.equal(backSimple.labelField, '区划名称')
 })
 
-test('sanitizeVisualStyle 边界钳制与非法输入兜底', () => {
+test('sanitizeVisualStyle 边界钳制与非法输入兜底 / sanitizeVisualStyle clamps bounds and falls back on invalid inputs', () => {
   assert.equal(sanitizeVisualStyle(null), null)
   assert.equal(sanitizeVisualStyle([]), null)
   const clean = sanitizeVisualStyle({
@@ -120,7 +120,7 @@ test('sanitizeVisualStyle 边界钳制与非法输入兜底', () => {
   assert.equal(clean.labelColor, '#112233')
 })
 
-test('detectLabelFieldsFromProps 与 pickDefaultLabelField 优先识别中文/英文地名列', () => {
+test('detectLabelFieldsFromProps 与 pickDefaultLabelField 优先识别中文/英文地名列 / detectLabelFieldsFromProps and pickDefaultLabelField prioritize Chinese/English place-name columns', () => {
   const res1 = detectLabelFieldsFromProps([
     { __i: 0, __layer: 'x', adcode: 640100, area: 123.4, 名称: '银川市', remark: '首府' },
     { __i: 1, __layer: 'x', adcode: 640200, area: 98.1, 名称: '石嘴山市', remark: '' },
@@ -136,7 +136,7 @@ test('detectLabelFieldsFromProps 与 pickDefaultLabelField 优先识别中文/�
   assert.equal(pickDefaultLabelField([]), undefined)
 })
 
-test('labelSizePx / labelSizeFromPx 档位互转', () => {
+test('labelSizePx / labelSizeFromPx 档位互转 / Convert between label size tiers and pixel sizes', () => {
   assert.equal(labelSizePx('sm'), 11)
   assert.equal(labelSizePx('md'), 13)
   assert.equal(labelSizePx('lg'), 16)
@@ -145,7 +145,7 @@ test('labelSizePx / labelSizeFromPx 档位互转', () => {
   assert.equal(labelSizeFromPx(16), 'lg')
 })
 
-test('map-render-spec：palettePaint、makeRenderLayer、makeOutlineLayer 与 makeLabelLayer', () => {
+test('map-render-spec：palettePaint、makeRenderLayer、makeOutlineLayer 与 makeLabelLayer / palettePaint, makeRenderLayer, makeOutlineLayer, and makeLabelLayer', () => {
   assert.ok(ALL_RENDER_SUFFIXES.includes('label'))
   assert.ok(ALL_RENDER_SUFFIXES.includes('outline'))
 
@@ -177,7 +177,7 @@ test('map-render-spec：palettePaint、makeRenderLayer、makeOutlineLayer 与 ma
   assert.ok(ALL_RENDER_SUFFIXES.includes('chart'))
 })
 
-test('CONTINUOUS_COLOR_RAMPS：8 套连续色带、任意级数平滑插值与反转色带', () => {
+test('CONTINUOUS_COLOR_RAMPS：8 套连续色带、任意级数平滑插值与反转色带 / 8 continuous color ramps, smooth interpolation for arbitrary class counts, and reversed ramps', () => {
   assert.equal(CONTINUOUS_COLOR_RAMPS.length, 8)
   for (const r of CONTINUOUS_COLOR_RAMPS) {
     assert.ok(r.stops.length >= 5, `${r.id} 至少 5 个色标停靠点`)
@@ -191,7 +191,7 @@ test('CONTINUOUS_COLOR_RAMPS：8 套连续色带、任意级数平滑插值与�
   assert.equal(formatGraduatedRange(null, 10), '≤ 10')
 })
 
-test('buildThematic：支持 8 套连续色带、反转色带及 min/max 边界记录', () => {
+test('buildThematic：支持 8 套连续色带、反转色带及 min/max 边界记录 / Support 8 continuous color ramps, reversed ramps, and min/max bounds recording', () => {
   const fc = {
     type: 'FeatureCollection',
     features: [2, 2.2, 2.56, 2.9, 3.33, 3.75].map((v, i) => ({
@@ -210,7 +210,7 @@ test('buildThematic：支持 8 套连续色带、反转色带及 min/max 边界�
   assert.deepEqual(rev.spec.colors, [...fwd.spec.colors].reverse())
 })
 
-test('detectNumericFieldsFromProps 与图表符号校验/锚点/缩放/标注计算', () => {
+test('detectNumericFieldsFromProps 与图表符号校验/锚点/缩放/标注计算 / detectNumericFieldsFromProps and chart symbol validation, anchor, scaling, and label computation', () => {
   const numFields = detectNumericFieldsFromProps([
     { __i: 0, 名称: '山东', 调研面积_万亩: 16, 调研产量_万吨: '60', 有效: true },
     { __i: 1, 名称: '江苏', 调研面积_万亩: 30, 调研产量_万吨: 87, 有效: false },
@@ -246,20 +246,20 @@ test('detectNumericFieldsFromProps 与图表符号校验/锚点/缩放/标注计
   assert.equal(sanitized.outlineColor, '#333333')
   assert.equal(sanitized.outlineWidth, 4)
 
-  // 凹多边形锚点落在内部
+  // 凹多边形锚点落在内部 / Concave/polygon anchor falls inside interior
   const anchor = featureAnchor({
     type: 'Polygon',
     coordinates: [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]],
   })
   assert.deepEqual(anchor, [2, 2])
 
-  // 4 种标注格式
+  // 4 种标注格式 / 4 label formatting modes
   assert.equal(formatChartLabel(16, 76, 'none'), '')
   assert.equal(formatChartLabel(16, 76, 'value'), '16')
   assert.equal(formatChartLabel(16, 76, 'percent'), '21%')
   assert.equal(formatChartLabel(16, 76, 'value_percent'), '16(21%)')
 
-  // 按总和缩放 vs 固定大小
+  // 按总和缩放 vs 固定大小 / Scale by sum vs fixed size
   const fc = {
     type: 'FeatureCollection',
     features: [
@@ -288,11 +288,11 @@ test('detectNumericFieldsFromProps 与图表符号校验/锚点/缩放/标注计
   assert.equal(fixedItems[1].size, 34)
 })
 
-test('map-render-spec：图层整体不透明度与样式透明度相乘；可见范围判定与 maplibre 范围属性', () => {
+test('map-render-spec：图层整体不透明度与样式透明度相乘；可见范围判定与 maplibre 范围属性 / Multiply layer opacity with style opacity; zoom visibility check and MapLibre zoom range props', () => {
   const near = (a, b) => Math.abs(a - b) < 1e-9
   const neon = applyPresetToStyle('cyber-neon', { showBorder: true })
 
-  // 有样式：样式填充透明度 × 图层透明度；无样式：缺省值 × 图层透明度
+  // 有样式：样式填充透明度 × 图层透明度；无样式：缺省值 × 图层透明度 / With style: style fillOpacity * layer opacity; without style: default * layer opacity
   const styledFill = makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899', visualStyle: neon, opacity: 0.5 })
   assert.ok(near(styledFill.paint['fill-opacity'], neon.fillOpacity * 0.5))
   const plainFill = makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899', opacity: 0.5 })
@@ -304,25 +304,25 @@ test('map-render-spec：图层整体不透明度与样式透明度相乘；可�
   assert.equal(makeOutlineLayer('gis-a-outline', 'gis-a', { color: '#ec4899', opacity: 0.5 }, true).paint['line-opacity'], 0.5)
   assert.equal(makeLabelLayer('gis-a-label', 'gis-a', { color: '#ec4899', visualStyle: neon, opacity: 0.5 }, '名称', true).paint['text-opacity'], 0.5)
 
-  // 热力 / 蜂窝 / 聚合圈：在各自原有不透明度上乘图层透明度
+  // 热力 / 蜂窝 / 聚合圈：在各自原有不透明度上乘图层透明度 / Heatmap / hexbin / cluster circle: multiply base opacity by layer opacity
   assert.ok(near(makeHeatLayer('gis-a-heat', 'gis-a', 0, 0.5).paint['heatmap-opacity'], 0.85 * 0.5))
   assert.ok(near(makeHexLayer('gis-a-hex', 'gis-a', 10, 100, 0.5).paint['fill-extrusion-opacity'], 0.82 * 0.5))
   assert.equal(makeClusterLayer('gis-a-cluster', 'gis-a', '#3b82f6', 0.5).paint['circle-opacity'], 0.5)
   assert.equal(makeClusterCountLayer('gis-a-cluster-count', 'gis-a', 0.5).paint['text-opacity'], 0.5)
 
-  // 缺省不改变原有表现
+  // 缺省不改变原有表现 / Omitting opacity preserves original default behavior
   assert.equal(makeHeatLayer('gis-a-heat', 'gis-a', 0).paint['heatmap-opacity'], 0.85)
   assert.equal(makeHexLayer('gis-a-hex', 'gis-a', 10, 100).paint['fill-extrusion-opacity'], 0.82)
   assert.equal(makeRenderLayer('gis-a-fill', 'gis-a', 'fill', { color: '#ec4899' }).paint['fill-opacity'], 0.45)
 
-  // layerOpacityOf：缺省与非法值按 1，越界值钳制
+  // layerOpacityOf：缺省与非法值按 1，越界值钳制 / layerOpacityOf: default/invalid values resolve to 1, out-of-range values are clamped
   assert.equal(layerOpacityOf({}), 1)
   assert.equal(layerOpacityOf({ opacity: 'x' }), 1)
   assert.equal(layerOpacityOf({ opacity: Number.NaN }), 1)
   assert.equal(layerOpacityOf({ opacity: 2 }), 1)
   assert.equal(layerOpacityOf({ opacity: -1 }), 0)
 
-  // inZoomRange：min ≤ zoom < max；缺省边界 0 / 24；未设置范围恒为 true
+  // inZoomRange：min ≤ zoom < max；缺省边界 0 / 24；未设置范围恒为 true / inZoomRange: min <= zoom < max; default bounds 0 / 24; always true when unset
   const zr = { min: 5, max: 12 }
   assert.equal(inZoomRange(zr, 4.99), false)
   assert.equal(inZoomRange(zr, 5), true)
@@ -332,11 +332,11 @@ test('map-render-spec：图层整体不透明度与样式透明度相乘；可�
   assert.equal(inZoomRange({ min: 3 }, 2), false)
   assert.equal(inZoomRange({ min: 3 }, 3), true)
   assert.equal(inZoomRange({ min: 3 }, 23.5), true)
-  // 只设 min：max 取缺省 24，超过 24 不可见
+  // 只设 min：max 取缺省 24，超过 24 不可见 / Only min set: max defaults to 24, invisible above 24
   assert.equal(inZoomRange({ min: 3 }, 30), false)
   assert.equal(inZoomRange({ max: 18 }, 18.5), false)
 
-  // zoomRangeZoomProps：未设置时显式给出 0 / 24（供清除范围后复位）
+  // zoomRangeZoomProps：未设置时显式给出 0 / 24（供清除范围后复位） / zoomRangeZoomProps: explicitly return 0 / 24 when unset (for resetting cleared range)
   assert.deepEqual(zoomRangeZoomProps(undefined), { minzoom: 0, maxzoom: 24 })
   assert.deepEqual(zoomRangeZoomProps(zr), { minzoom: 5, maxzoom: 12 })
 })

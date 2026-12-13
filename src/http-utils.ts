@@ -1,6 +1,8 @@
 /**
  * /webgis/* HTTP 层工具：JSON 响应、请求体读取、附件下载、浏览器信任围栏与静态资源白名单。
  * 拆分自 src/index.ts（原模块级函数与请求体上限常量）。
+ * HTTP utilities for /webgis/* routes: JSON responses, body reader, attachment downloads, browser trust boundary, and static asset allowlist.
+ * Extracted from src/index.ts (former module-level helpers and body size constants).
  */
 import { readFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +11,9 @@ import { fileURLToPath } from 'node:url'
  * 安全 JSON 序列化：
  * - 自动将 BigInt 转为安全整数或十进制字符串（防止 DuckDB/PostGIS BIGINT 触发 TypeError）；
  * - 遇到循环引用时自动替换为 '[Circular]'，避免抛错导致响应流半途中断。
+ * Safe JSON serialization:
+ * - Converts BigInt to safe Number or decimal string (prevents TypeError on DuckDB/PostGIS BIGINT values);
+ * - Replaces circular references with '[Circular]' to avoid mid-stream response errors.
  */
 export function safeJsonStringify(body: unknown): string {
   const replacer = (_key: string, value: unknown): unknown => {
@@ -45,7 +50,7 @@ export function json(res: import('node:http').ServerResponse, body: unknown): vo
     if (!res.writableEnded) res.end()
     return
   }
-  // 先完成序列化再写响应头，确保即便 body 序列化异常也不会导致 headersSent 后二次 writeHead 触发 ERR_HTTP_HEADERS_SENT
+  // 先完成序列化再写响应头，确保即便 body 序列化异常也不会导致 headersSent 后二次 writeHead 触发 ERR_HTTP_HEADERS_SENT / Serialize payload before writeHead so serialization errors never trigger a second writeHead (ERR_HTTP_HEADERS_SENT).
   const payload = safeJsonStringify(body)
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   res.end(payload)
@@ -61,17 +66,17 @@ export function jsonError(res: import('node:http').ServerResponse, status: numbe
   res.end(payload)
 }
 
-/** pick 上报请求体上限：坐标 + 要素 + base64 截图（1024px PNG 通常 < 2MB，留足余量）。 */
+/** pick 上报请求体上限：坐标 + 要素 + base64 截图（1024px PNG 通常 < 2MB，留足余量）。 / Max body size for pick reports: coords + features + base64 screenshot (1024px PNG is usually < 2MB, with generous headroom). */
 export const MAX_PICK_BODY = 16 * 1024 * 1024
 
-/** 图层面板操作请求体上限。 */
+/** 图层面板操作请求体上限。 / Max body size for layer panel action requests. */
 export const MAX_LAYER_ACTION_BODY = 64 * 1024
-/** 导入请求体上限：base64 膨胀 4/3，解码后字节数另按 MAX_IMPORT_BYTES 限。 */
+/** 导入请求体上限：base64 膨胀 4/3，解码后字节数另按 MAX_IMPORT_BYTES 限。 / Max import request body size: accounts for 4/3 base64 expansion; decoded bytes are capped separately by MAX_IMPORT_BYTES. */
 export const MAX_IMPORT_BODY = 48 * 1024 * 1024
-/** 导入文件解码后的字节上限（与 loadShapefile / readDatasetText 一致）。 */
+/** 导入文件解码后的字节上限（与 loadShapefile / readDatasetText 一致）。 / Max decoded byte size for imported files (aligned with loadShapefile / readDatasetText). */
 export const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 
-/** 附件下载文件名：Content-Disposition 需要 ASCII 兜底 + UTF-8 编码名。 */
+/** 附件下载文件名：Content-Disposition 需要 ASCII 兜底 + UTF-8 编码名。 / Attachment download filenames: Content-Disposition requires an ASCII fallback plus a UTF-8 encoded filename. */
 export function exportName(name: string, ext: string): { ascii: string; utf8enc: string; sanitized: string; asciiBase: string } {
   const bad = new Set(['"', '\\', '/', ':', '*', '?', '<', '>', '|'])
   const cleaned = Array.from(name)
@@ -88,7 +93,7 @@ export function exportName(name: string, ext: string): { ascii: string; utf8enc:
   }
 }
 
-/** 以附件形式下载响应体（统一转为 Buffer 并附带 content-length，确保桌面端/浏览器准确保存字节流）。 */
+/** 以附件形式下载响应体（统一转为 Buffer 并附带 content-length，确保桌面端/浏览器准确保存字节流）。 / Send response body as a downloadable attachment (converted to Buffer with content-length so desktop/browsers save exact bytes). */
 export function download(
   res: import('node:http').ServerResponse,
   body: string | Uint8Array,
@@ -112,7 +117,7 @@ export function download(
   res.end(buf)
 }
 
-/** 读取请求体为 UTF-8 字符串，超限则拒绝（防止超大 body）。 */
+/** 读取请求体为 UTF-8 字符串，超限则拒绝（防止超大 body）。 / Read request body as UTF-8 string and reject if maxBytes is exceeded (guards against oversized payloads). */
 export function readBody(req: import('node:http').IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -140,13 +145,13 @@ export function notFound(res: import('node:http').ServerResponse, message: strin
   res.end(message)
 }
 
-/** 读请求头为单字符串（数组/缺失返回 undefined）。 */
+/** 读请求头为单字符串（数组/缺失返回 undefined）。 / Read a single string header value (returns undefined if missing or an array). */
 export function headerString(req: import('node:http').IncomingMessage, name: string): string | undefined {
   const v = req.headers[name]
   return typeof v === 'string' && v ? v : undefined
 }
 
-/** 主机名是否回环（localhost / [::1] / 127.x.x.x）。 */
+/** 主机名是否回环（localhost / [::1] / 127.x.x.x）。 / Check whether hostname is loopback (localhost / [::1] / 127.x.x.x). */
 function isLoopbackHostname(hostname: string): boolean {
   if (hostname === 'localhost' || hostname === '[::1]') return true
   const parts = hostname.split('.')
@@ -154,7 +159,7 @@ function isLoopbackHostname(hostname: string): boolean {
   return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
 }
 
-/** 请求 Host 头是否为本机回环地址（用于无 Origin 或 sandboxed opaque Origin 的令牌化只读静态资产）。 */
+/** 请求 Host 头是否为本机回环地址（用于无 Origin 或 sandboxed opaque Origin 的令牌化只读静态资产）。 / Check if request Host header resolves to a local loopback address (used for tokenized read-only static assets with absent or opaque sandboxed Origin). */
 export function isLoopbackHost(req: import('node:http').IncomingMessage): boolean {
   const host = req.headers.host
   if (typeof host !== 'string' || !host) return false
@@ -172,6 +177,10 @@ export function isLoopbackHost(req: import('node:http').IncomingMessage): boolea
  * - Host 头必须解析为回环地址（防 DNS rebinding——rebinding 时 Host 是攻击者域名）；
  * - sec-fetch-site: cross-site 直接拒绝（跨站请求，含跨站 POST 的 CSRF 面）；
  * - Origin 若存在必须等于请求主机（同源）；无 Origin（非浏览器/同源 GET）放行。
+ * Browser trust boundary for /webgis/* routes (modeled after DSH /api isTrustedApiRequest):
+ * - Host header must resolve to a loopback address (prevents DNS rebinding where Host is attacker domain);
+ * - Rejects `sec-fetch-site: cross-site` immediately (blocks cross-site requests and POST CSRF);
+ * - If Origin is present, its host must match Host (same-origin); absent Origin (non-browser or same-origin GET) is allowed.
  */
 export function isTrustedLocalRequest(req: import('node:http').IncomingMessage): boolean {
   if (!isLoopbackHost(req)) return false
@@ -188,10 +197,13 @@ export function isTrustedLocalRequest(req: import('node:http').IncomingMessage):
 
 /**
  * 白名单静态资源服务（文件名固定；earcut-worker.js → earcut-worker.min.js 实际文件）。
+ * Allowlisted static asset server (fixed filenames; earcut-worker.js maps to earcut-worker.min.js).
  *
  * ⚠️ 缓存策略：chunk 的 URL 固定（`/webgis/assets/gis.js`，没有版本号或 hash），所以**不能**用
  * `max-age` 直接长缓存 —— 重新构建后浏览器会继续跑旧 chunk 最长一小时，表现为「代码改了但没生效」。
  * 这里用 `no-cache` + ETag：每次都向 host 校验（内容没变就是一次廉价的 304），构建一变立刻生效。
+ * Cache strategy: chunk URLs are fixed (no version or hash), so long `max-age` caching must not be used
+ * (otherwise browsers run stale chunks after rebuilds). Using `no-cache` + ETag forces cheap 304 revalidation and picks up rebuilds immediately.
  */
 export async function serveAsset(
   req: import('node:http').IncomingMessage,
@@ -211,7 +223,7 @@ export async function serveAsset(
       : file.endsWith('.wasm')
         ? 'application/wasm'
         : 'application/javascript; charset=utf-8'
-    // ETag 用内容长度 + 修改时间：构建一次变一次，够用且不用算哈希
+    // ETag 用内容长度 + 修改时间：构建一次变一次，够用且不用算哈希 / ETag from byte length + mtimeMs: changes on every rebuild without hashing overhead
     const { mtimeMs } = await stat(path)
     const etag = `W/"${body.byteLength}-${Math.round(mtimeMs)}"`
     if (req.headers['if-none-match'] === etag) {

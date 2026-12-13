@@ -31,7 +31,7 @@ import {
 } from './map-export.js'
 import type { WebgisT } from './webgis-i18n.js'
 
-/** 出图弹窗输入图层摘要（结构兼容 MapView LayerSummary 所需字段）。 */
+/** 出图弹窗输入图层摘要（结构兼容 MapView LayerSummary 所需字段）。 / Input layer summary for ExportMapDialog (structurally compatible with MapView LayerSummary). */
 interface ExportLayerSummary {
   id: string
   name: string
@@ -45,10 +45,10 @@ interface ExportLayerSummary {
   bbox?: [number, number, number, number] | null
 }
 
-/** 正在进行的动作：预览 / 导出（下载）/ 发给 Agent。 */
+/** 正在进行的动作：预览 / 导出（下载）/ 发给 Agent。 / In-progress action: preview / export (download) / send to Agent. */
 type BusyKind = 'preview' | 'export' | 'send' | null
 
-/** host 出图请求预填（webgis_export_map 参数；结构兼容 session ExportRequestParams）。 */
+/** host 出图请求预填（webgis_export_map 参数；结构兼容 session ExportRequestParams）。 / Host map export prefill (webgis_export_map params; compatible with session ExportRequestParams). */
 export interface ExportPrefill {
   title?: string
   subtitle?: string
@@ -95,7 +95,7 @@ function fmtPx(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
-/** 纸张选项的文字：纸张带毫米尺寸，屏幕尺寸带像素，跟随窗口不带。 */
+/** 纸张选项的文字：纸张带毫米尺寸，屏幕尺寸带像素，跟随窗口不带。 / Paper option label: paper shows mm size, screen presets show px, window mode shows title only. */
 function paperOptionLabel(paper: ExportPaperDef, t: WebgisT): string {
   if (paper.group === 'window') return t('export.paperWindow')
   if (paper.group === 'paper') return `${paper.id.toUpperCase()} · ${paper.w} × ${paper.h} mm`
@@ -103,7 +103,7 @@ function paperOptionLabel(paper: ExportPaperDef, t: WebgisT): string {
   return `${name} · ${paper.w} × ${paper.h}`
 }
 
-/** 折叠头摘要里用的短名称。 */
+/** 折叠头摘要里用的短名称。 / Short paper name used in collapsed section summary. */
 function paperShortName(paper: ExportPaperDef, t: WebgisT): string {
   if (paper.group === 'window') return t('export.paperWindow')
   if (paper.group === 'paper') return paper.id.toUpperCase()
@@ -130,6 +130,11 @@ function downloadCanvas(canvas: HTMLCanvasElement, filename: string): void {
  * 底部动作条固定（预览 / 导出 / 发给 Agent），弹窗打开时自动渲染一次初始预览。
  * 导出会临时 fit 到「全部可见图层」范围（若选 all）并恢复相机；
  * 截图前把地图容器临时调成页面上地图矩形的宽高比，地图铺满不留白边。
+ *
+ * Map export dialog: configure title/subtitle/layers/elements/extent/paper/orientation/DPI/style/2x HD, and preview / export / send to Agent.
+ * Settings are grouped into collapsible "Layers" and "Layout & Output" sections with live parameter summaries;
+ * fixed footer action bar renders an initial preview automatically on open.
+ * Temporarily fits to all visible layers (when extent='all') and restores camera; resizes map container aspect ratio before capture to avoid whitespace.
  */
 export function ExportMapDialog(props: {
   open: boolean
@@ -137,11 +142,11 @@ export function ExportMapDialog(props: {
   layers: ExportLayerSummary[]
   mapRef: { current: MapLibreMap | null }
   t: WebgisT
-  /** 每次导出（下载或发给 Agent）都回调一次：上传 host → 解除 webgis_export_map 的等待 + 更新「最近一次出图」。 */
+  /** 每次导出（下载或发给 Agent）都回调一次：上传 host → 解除 webgis_export_map 的等待 + 更新「最近一次出图」。 / Invoked on every export (download or send to Agent): uploads to host to resolve pending webgis_export_map and update last export. */
   onExported?: (dataUrl: string, width: number, height: number, title: string) => void | Promise<void>
-  /** 「发给 Agent」成功后的回调（父组件负责关窗与提示）。 */
+  /** 「发给 Agent」成功后的回调（父组件负责关窗与提示）。 / Callback after "Send to Agent" succeeds (parent handles closing and toast). */
   onSentToAgent?: () => void
-  /** host 出图请求预填（webgis_export_map）。 */
+  /** host 出图请求预填（webgis_export_map）。 / Host export request prefill (webgis_export_map). */
   prefill?: ExportPrefill | null
 }): JSX.Element | null {
   const { t } = props
@@ -154,7 +159,7 @@ export function ExportMapDialog(props: {
   const [showScale, setShowScale] = useState(true)
   const [showLocator, setShowLocator] = useState(true)
   const [note, setNote] = useState(() => t('export.attribution'))
-  /** 版权注记是否为「未显式提供」状态：默认值跟随语言切换，AI 显式 note 不覆盖。 */
+  /** 版权注记是否为「未显式提供」状态：默认值跟随语言切换，AI 显式 note 不覆盖。 / Whether attribution note is pristine (default follows locale switches; explicit AI note is preserved). */
   const notePristineRef = useRef(true)
   const [extent, setExtent] = useState<'view' | 'all'>('view')
   const [paper, setPaper] = useState<ExportPaperId>('A4')
@@ -164,17 +169,17 @@ export function ExportMapDialog(props: {
   const [scale2, setScale2] = useState(false)
   const [busyKind, setBusyKind] = useState<BusyKind>(null)
   const [err, setErr] = useState('')
-  /** 两个设置分组的折叠态（默认展开）。 */
+  /** 两个设置分组的折叠态（默认展开）。 / Collapsed state of the two settings sections (expanded by default). */
   const [openLayers, setOpenLayers] = useState(true)
   const [openOutput, setOpenOutput] = useState(true)
   const previewRef = useRef<HTMLCanvasElement | null>(null)
 
-  // 语言切换：版权注记仍是默认值时跟着换语言（显式 note 由 AI 提供，不覆盖）。
+  // 语言切换：版权注记仍是默认值时跟着换语言（显式 note 由 AI 提供，不覆盖）。 / Locale switch: update default attribution note if pristine (do not overwrite explicit AI note).
   useEffect(() => {
     if (notePristineRef.current) setNote(t('export.attribution'))
   }, [t])
 
-  // 打开时默认全选可见图层；有 host 预填（AI 工具参数）则按预填初始化
+  // 打开时默认全选可见图层；有 host 预填（AI 工具参数）则按预填初始化 / Select all visible layers on open by default, or initialize from host prefill (AI tool params)
   useEffect(() => {
     if (!props.open) return
     const ids = props.layers.filter((l) => l.visible !== false).map((l) => l.id)
@@ -213,7 +218,7 @@ export function ExportMapDialog(props: {
   const canOrient = paperSupportsOrientation(paper)
   const effOrientation: ExportOrientation = canOrient ? orientation : 'landscape'
 
-  /** 若选 all：把相机临时 fit 到选中层并集 bbox；返回恢复函数。 */
+  /** 若选 all：把相机临时 fit 到选中层并集 bbox；返回恢复函数。 / When extent='all', temporarily fit camera to union bbox of selected layers and return a restore callback. */
   const prepareExtent = async (map: MapLibreMap): Promise<() => void> => {
     if (extent !== 'all') return () => {}
     const chosen = props.layers.filter((l) => selected.has(l.id) && l.bbox)
@@ -234,7 +239,7 @@ export function ExportMapDialog(props: {
     return restore
   }
 
-  /** 组装 PNG（预览或导出共用），返回画布。 */
+  /** 组装 PNG（预览或导出共用），返回画布。 / Compose PNG canvas (shared by preview and export). */
   const build = useCallback(async (): Promise<HTMLCanvasElement | null> => {
     const map = props.mapRef.current
     if (!map) return null
@@ -255,7 +260,7 @@ export function ExportMapDialog(props: {
           note: note.trim() || undefined,
           locator: showLocator,
         }
-        // 先按目标尺寸算出版式，得到地图矩形的宽高比；截图时把地图容器调成这个比例
+        // 先按目标尺寸算出版式，得到地图矩形的宽高比；截图时把地图容器调成这个比例 / Compute target layout first to get map rect aspect ratio, then resize map container accordingly during capture
         const preset = exportOutputSize(paper, effOrientation, dpi, win)
         const preLayout = layoutPage(
           paperDef.group === 'window' ? win.w * scale : preset.w,
@@ -267,7 +272,7 @@ export function ExportMapDialog(props: {
         if (!raster) throw new Error(t('export.captureFailed'))
         const out = paperDef.group === 'window' ? { w: raster.width, h: raster.height } : preset
         const layout = layoutPage(out.w, out.h, items, layoutOpts)
-        // 比例尺：每输出像素的米数 = 每个地图 CSS 像素的米数 ÷ 设备像素比 × 每个光栅像素铺到的输出像素数
+        // 比例尺：每输出像素的米数 = 每个地图 CSS 像素的米数 ÷ 设备像素比 × 每个光栅像素铺到的输出像素数 / Scale bar: meters per output px = (meters per CSS px / devicePixelRatio) * (output px per raster px)
         const mPerCss = metersPerPixel(map.getCenter().lat, map.getZoom())
         const mPerOut = (mPerCss / (window.devicePixelRatio || 1)) * exportPixelsPerRasterPixel(layout, raster)
         let locatorRaster: HTMLCanvasElement | null = null
@@ -302,7 +307,7 @@ export function ExportMapDialog(props: {
     }
   }
 
-  // 打开弹窗后自动渲染一次初始预览（与导出同一条组装路径，参数改动用户可再点预览刷新）。
+  // 打开弹窗后自动渲染一次初始预览（与导出同一条组装路径，参数改动用户可再点预览刷新）。 / Render initial preview automatically after opening (uses same pipeline as export; user can click Preview after edits).
   const previewOnceRef = useRef<() => Promise<void>>(async () => {})
   previewOnceRef.current = runPreview
   useEffect(() => {
@@ -321,9 +326,10 @@ export function ExportMapDialog(props: {
       // 两条路**都要上报 host**。曾经只有「发给 Agent」上报，于是用户在 AI 等待期间点
       // 「导出」（拿到文件就满足了）时，host 收不到任何消息 → 干等到 60s 超时，看起来像卡死。
       // 上报的另一个收益：任何一次手动导出都会更新「最近一次出图」，webgis_get_export_map 随时能取到。
+      // Both paths MUST report to host so pending webgis_export_map calls resolve even if user clicks "Export PNG", and last export stays updated for webgis_get_export_map.
       if (props.onExported) await props.onExported(dataUrl, canvas.width, canvas.height, title)
       else if (toAi) downloadCanvas(canvas, exportFilename(title))
-      // 纯下载路径额外给用户落一份文件
+      // 纯下载路径额外给用户落一份文件 / Pure download path also saves a local file for the user
       if (!toAi) downloadCanvas(canvas, exportFilename(title))
       if (toAi) props.onSentToAgent?.()
     } finally {
@@ -331,11 +337,11 @@ export function ExportMapDialog(props: {
     }
   }
 
-  /** 当前设置下的输出像素（「跟随窗口」取地图窗口当前大小）。 */
+  /** 当前设置下的输出像素（「跟随窗口」取地图窗口当前大小）。 / Output pixel dimensions under current settings ('window' uses current map container size). */
   const mapContainer = props.mapRef.current?.getContainer()
   const outSize = exportOutputSize(paper, effOrientation, dpi, { w: mapContainer?.clientWidth ?? 0, h: mapContainer?.clientHeight ?? 0 })
 
-  /** 折叠头摘要：组件 · 范围 · 纸张与方向 · 分辨率 · 样式。 */
+  /** 折叠头摘要：组件 · 范围 · 纸张与方向 · 分辨率 · 样式。 / Collapsed header summary: elements · extent · paper & orientation · DPI · style. */
   const outputSummary = ((): string => {
     const comps = [showLegend ? t('export.legend') : '', showNorth ? t('export.north') : '', showScale ? t('export.scale') : '']
       .filter(Boolean)
@@ -370,7 +376,7 @@ export function ExportMapDialog(props: {
             <input className={styles.exportInput} value={subtitle} onChange={(e) => setSubtitle(e.target.value)} placeholder={t('export.subtitlePh')} />
           </label>
 
-          {/* 分组 1：图层（折叠头右侧回显已选数量） */}
+          {/* 分组 1：图层（折叠头右侧回显已选数量） / Group 1: Layers (shows selected count on right of header) */}
           <div className={styles.exportSection}>
             <button type="button" className={styles.exportSectionHead} onClick={() => setOpenLayers((v) => !v)}>
               <span className={styles.exportSectionArrow} aria-hidden="true">{openLayers ? '▾' : '▸'}</span>
@@ -392,7 +398,7 @@ export function ExportMapDialog(props: {
             )}
           </div>
 
-          {/* 分组 2：版式与输出（组件 / 范围 / 纸张 / 方向 / 分辨率 / 样式） */}
+          {/* 分组 2：版式与输出（组件 / 范围 / 纸张 / 方向 / 分辨率 / 样式） / Group 2: Layout & Output (elements / extent / paper / orientation / DPI / style) */}
           <div className={styles.exportSection}>
             <button type="button" className={styles.exportSectionHead} onClick={() => setOpenOutput((v) => !v)}>
               <span className={styles.exportSectionArrow} aria-hidden="true">{openOutput ? '▾' : '▸'}</span>

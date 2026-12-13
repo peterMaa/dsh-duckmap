@@ -2,6 +2,9 @@
  * 设置卡配置路由：vision-config / postgis-config / postgis-action（GUI 卡片读写）。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
  * 密码不落盘：文件只存凭据引用 passwordRef，真实值存 DSH 凭据存储/环境变量（api.ctx.credentials）。
+ * Settings card config routes: vision-config / postgis-config / postgis-action (read/write for GUI settings cards).
+ * Extracted from src/index.ts monolithic HTTP route handler with zero behavior changes.
+ * Passwords never touch disk: config files store only credential reference passwordRef, while real secrets live in DSH credential store or env vars (api.ctx.credentials).
  */
 import { writeFile } from 'node:fs/promises'
 import { json, jsonError, readBody } from './http-utils.js'
@@ -18,7 +21,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
 export const handleVisionConfigGet: RouteHandler = (_req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 读视觉模型配置（GUI 卡片用；优先 GUI 值，其次插件配置）
+  // 读视觉模型配置（GUI 卡片用；优先 GUI 值，其次插件配置） / Read vision model config (for GUI card; GUI value takes precedence over plugin config)
   const vc = api.visionCfg.get()
   json(res, {
     provider: vc?.provider ?? api.config.vision?.provider ?? '',
@@ -29,9 +32,9 @@ export const handleVisionConfigGet: RouteHandler = (_req, res, _url, _pathname, 
 }
 
 export const handleVisionConfigPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 写视觉模型配置（GUI 卡片保存）：校验并持久化。
-  // 未提供的可选字段（baseURL/apiKeyEnv）保留旧值——GUI 卡片只发 provider/model，
-  // 不会覆盖手动在配置文件里设的直连端点。
+  // 写视觉模型配置（GUI 卡片保存）：校验并持久化。 / Write vision model config (saved from GUI card): validate and persist.
+  // 未提供的可选字段（baseURL/apiKeyEnv）保留旧值——GUI 卡片只发 provider/model， / Unspecified optional fields (baseURL/apiKeyEnv) preserve existing values—GUI card only submits provider/model
+  // 不会覆盖手动在配置文件里设的直连端点。 / so manually configured direct endpoints in the file are not overwritten.
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)
@@ -65,12 +68,12 @@ export const handleVisionConfigPost: RouteHandler = (req, res, _url, _pathname, 
 }
 
 export const handleAmapConfigGet: RouteHandler = (_req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 高德密钥不回显明文：仅返回「前 4 + **** + 后 4」掩码与是否已配置。
+  // 高德密钥不回显明文：仅返回「前 4 + **** + 后 4」掩码与是否已配置。 / Do not echo plaintext AMap key: return only masked "first 4 + **** + last 4" and configured flag.
   json(res, amapView(api.effectiveAmap()))
 }
 
 export const handleAmapConfigPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 保存或清除高德开放平台 Web 服务 Key；密钥存入 DSH 凭据存储，磁盘仅保留引用。
+  // 保存或清除高德开放平台 Web 服务 Key；密钥存入 DSH 凭据存储，磁盘仅保留引用。 / Save or clear AMap Open Platform Web Service key; store secret in DSH credential store and keep only reference on disk.
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)
@@ -105,12 +108,12 @@ export const handleAmapConfigPost: RouteHandler = (req, res, _url, _pathname, _s
 }
 
 export const handleTiandituConfigGet: RouteHandler = (_req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 密钥不回显：只给掩码与是否已设置，让设置页能显示「前 4 + **** + 后 4」。
+  // 密钥不回显：只给掩码与是否已设置，让设置页能显示「前 4 + **** + 后 4」。 / Do not echo plaintext key: return only masked value and configured flag ("first 4 + **** + last 4") for settings UI.
   json(res, tiandituView(api.effectiveTianditu()))
 }
 
 export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 保存天地图服务选择与密钥。留空或提交当前掩码 = 保留原密钥（避免掩码覆盖真实值）。
+  // 保存天地图服务选择与密钥。留空或提交当前掩码 = 保留原密钥（避免掩码覆盖真实值）。 / Save Tianditu service toggles and key. Empty input or current mask preserves existing key (prevents overwriting real secret with mask).
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)
@@ -121,7 +124,7 @@ export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname
       const vector = typeof data.vector === 'boolean' ? data.vector : current.vector
       const imagery = typeof data.imagery === 'boolean' ? data.imagery : current.imagery
       let key = current.key
-      // 掩码串本身（或被改动的掩码）一律视为「不修改密钥」，避免把掩码写回凭据。
+      // 掩码串本身（或被改动的掩码）一律视为「不修改密钥」，避免把掩码写回凭据。 / Treat masked strings (or edited masks) as "keep existing key" so masked text is never written back as the credential.
       if (keyInput && !keyInput.includes('****') && keyInput !== tiandituView(current).keyMask) {
         await api.ctx.credentials.set(credentialRef(TIANDITU_KEY_REF), keyInput).catch((err: unknown) => {
           api.ctx.logger.warn('[webgis] 天地图密钥写入凭据存储失败: %s', err instanceof Error ? err.message : String(err))
@@ -130,7 +133,7 @@ export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname
       }
       const next: TiandituConfig = { key, vector, imagery }
       api.tiandituCfg.set(next)
-      // 落盘只写凭据引用与服务选择，绝不写明文密钥。
+      // 落盘只写凭据引用与服务选择，绝不写明文密钥。 / Persist only credential reference and service toggles to disk, never plaintext keys.
       await writeFile(api.tiandituFile, JSON.stringify({ keyRef: TIANDITU_KEY_REF, vector, imagery }), 'utf8').catch((err: unknown) => {
         api.ctx.logger.warn('[webgis] 天地图配置持久化失败: %s', err instanceof Error ? err.message : String(err))
       })
@@ -203,7 +206,7 @@ export const handleTile3DConfigPost: RouteHandler = (req, res, _url, _pathname, 
 }
 
 export const handlePostgisConfigGet: RouteHandler = (_req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 读 PostGIS 连接配置（GUI 卡片用；密码不回显，只给是否已设置；阈值给默认值）
+  // 读 PostGIS 连接配置（GUI 卡片用；密码不回显，只给是否已设置；阈值给默认值） / Read PostGIS connection config (for GUI card; password not echoed, returns passwordSet boolean and default cluster thresholds)
   const cfg = api.effectivePostgis()
   json(res, {
     host: cfg.host ?? '',
@@ -220,7 +223,7 @@ export const handlePostgisConfigGet: RouteHandler = (_req, res, _url, _pathname,
 }
 
 export const handlePostgisConfigPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // 写 PostGIS 连接配置（GUI 卡片保存）：持久化到 GUI 文件；密码留空 = 保留旧密码。
+  // 写 PostGIS 连接配置（GUI 卡片保存）：持久化到 GUI 文件；密码留空 = 保留旧密码。 / Write PostGIS connection config (GUI card save): persist to GUI file; empty password preserves existing password.
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)
@@ -245,22 +248,22 @@ export const handlePostgisConfigPost: RouteHandler = (req, res, _url, _pathname,
       if (Object.keys(cluster).length > 0) next.cluster = cluster
       const cur = api.postgisCfg.get()
       if (password) {
-        // 密码写入 DSH 凭据存储（不落 GUI 配置文件），内存持有解析值用于本次连接。
+        // 密码写入 DSH 凭据存储（不落 GUI 配置文件），内存持有解析值用于本次连接。 / Store password in DSH credential store (never in GUI config file), keeping resolved value in memory for active connections.
         await api.ctx.credentials.set(credentialRef(api.postgisPasswordRef), password).catch((err: unknown) => {
           api.ctx.logger.warn('[webgis] PostGIS 密码写入凭据存储失败: %s', err instanceof Error ? err.message : String(err))
         })
         next.password = password
       } else if (cur?.password) {
-        next.password = cur.password // 密码留空 = 保留旧密码（内存中）
+        next.password = cur.password // 密码留空 = 保留旧密码（内存中） / Empty password = keep existing password (in memory)
       }
       api.postgisCfg.set(next)
-      // 落盘：只存凭据引用，绝不写明文密码。
+      // 落盘：只存凭据引用，绝不写明文密码。 / Disk persistence: store only credential reference, never plaintext password.
       const toFile = { ...next, passwordRef: api.postgisPasswordRef } as Record<string, unknown>
       delete toFile.password
       await writeFile(api.postgisFile, JSON.stringify(toFile), 'utf8').catch((err: unknown) => {
         api.ctx.logger.warn('[webgis] PostGIS 配置持久化失败: %s', err instanceof Error ? err.message : String(err))
       })
-      // 连接目标变了 → 库结构缓存作废（避免引用别的库的表）
+      // 连接目标变了 → 库结构缓存作废（避免引用别的库的表） / Connection target changed -> invalidate cached DB schema (avoids referencing tables from another DB)
       if (configKey(api.effectivePostgis()) !== prevKey) await api.db.clearSchema()
       json(res, { ok: true })
     } catch (err) {
@@ -270,7 +273,7 @@ export const handlePostgisConfigPost: RouteHandler = (req, res, _url, _pathname,
 }
 
 export const handlePostgisAction: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
-  // PostGIS 操作：test 测试连接 / scan 重新读取库结构 / clear 清除库结构
+  // PostGIS 操作：test 测试连接 / scan 重新读取库结构 / clear 清除库结构 / PostGIS actions: test connection / scan (reload DB schema) / clear cached DB schema
   return void (async () => {
     try {
       const raw = await readBody(req, 16 * 1024)

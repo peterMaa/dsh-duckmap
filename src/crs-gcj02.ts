@@ -5,16 +5,24 @@
  *
  * 架构约定：dsh-duckmap 全栈内存态、DuckDB、PostGIS 与 GeoJSON 导出始终以标准 WGS-84 为唯一真源；
  * 仅在前端激活 GCJ-02 底图渲染/交互拾取时做双向无损变换，以及导入显式 GCJ-02/BD-09 数据源时归一至 WGS-84。
+ *
+ * Common Chinese coordinate system conversions (pure math, no network; shared by host and client):
+ * - WGS-84 <-> GCJ-02 (encrypted "Mars" coordinates used by AMap basemaps and geocoding APIs).
+ * - BD-09 -> GCJ-02 / WGS-84 (normalizes imported Baidu Map coordinates).
+ *
+ * Architecture rule: in-memory state, DuckDB, PostGIS and GeoJSON exports in dsh-duckmap always use standard
+ * WGS-84 as the single source of truth. Conversions happen only when rendering/interacting with a GCJ-02
+ * basemap in the frontend, and when normalizing imported GCJ-02/BD-09 datasets to WGS-84.
  */
 
 const PI = Math.PI
 const X_PI = (PI * 3000.0) / 180.0
-/** 克拉索夫斯基椭球长半轴（m）。 */
+/** 克拉索夫斯基椭球长半轴（m）。 / Krasovsky 1940 ellipsoid semi-major axis (m). */
 const A = 6378245.0
-/** 第一偏心率平方。 */
+/** 第一偏心率平方。 / First eccentricity squared. */
 const EE = 0.00669342162296594323
 
-/** 粗略判断是否在中国境外（境外不做 GCJ-02 偏移）。 */
+/** 粗略判断是否在中国境外（境外不做 GCJ-02 偏移）。 / Rough check for coordinates outside China (no GCJ-02 offset applied abroad). */
 export function outOfChina(lng: number, lat: number): boolean {
   if (!Number.isFinite(lng) || !Number.isFinite(lat)) return true
   return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271
@@ -48,14 +56,14 @@ function delta(lng: number, lat: number): [number, number] {
   return [dLng, dLat]
 }
 
-/** WGS-84 → GCJ-02（高德火星坐标）。境外原样返回。 */
+/** WGS-84 → GCJ-02（高德火星坐标）。境外原样返回。 / WGS-84 -> GCJ-02 (AMap "Mars" coordinates); returned unchanged outside China. */
 export function wgs84ToGcj02(lng: number, lat: number): [number, number] {
   if (outOfChina(lng, lat)) return [lng, lat]
   const [dLng, dLat] = delta(lng, lat)
   return [lng + dLng, lat + dLat]
 }
 
-/** GCJ-02 → WGS-84（两步不动点精确反解，往返误差 < 1e-7° ≈ 0.01m）。境外原样返回。 */
+/** GCJ-02 → WGS-84（两步不动点精确反解，往返误差 < 1e-7° ≈ 0.01m）。境外原样返回。 / GCJ-02 -> WGS-84 (accurate inverse via fixed-point iteration, round-trip error < 1e-7 deg ~ 0.01 m); returned unchanged outside China. */
 export function gcj02ToWgs84(lng: number, lat: number): [number, number] {
   if (outOfChina(lng, lat)) return [lng, lat]
   let wLng = lng
@@ -68,7 +76,7 @@ export function gcj02ToWgs84(lng: number, lat: number): [number, number] {
   return [wLng, wLat]
 }
 
-/** BD-09（百度坐标）→ GCJ-02。 */
+/** BD-09（百度坐标）→ GCJ-02。 / BD-09 (Baidu coordinates) -> GCJ-02. */
 export function bd09ToGcj02(bdLng: number, bdLat: number): [number, number] {
   const x = bdLng - 0.0065
   const y = bdLat - 0.006
@@ -77,7 +85,7 @@ export function bd09ToGcj02(bdLng: number, bdLat: number): [number, number] {
   return [z * Math.cos(theta), z * Math.sin(theta)]
 }
 
-/** BD-09（百度坐标）→ WGS-84。 */
+/** BD-09（百度坐标）→ WGS-84。 / BD-09 (Baidu coordinates) -> WGS-84. */
 export function bd09ToWgs84(bdLng: number, bdLat: number): [number, number] {
   const [gLng, gLat] = bd09ToGcj02(bdLng, bdLat)
   return gcj02ToWgs84(gLng, gLat)
@@ -94,6 +102,9 @@ function mapCoordsRecursive(coords: unknown, fn: (lng: number, lat: number) => [
 
 /**
  * 递归非原地转换任意 GeoJSON 对象（FeatureCollection / Feature / Geometry）中的所有坐标对，保留高程与全部属性。
+ *
+ * Recursively convert every coordinate pair in any GeoJSON object (FeatureCollection / Feature / Geometry)
+ * without mutating the input, preserving elevation and all other properties.
  */
 export function transformGeoJsonCoords<T>(geo: T, fn: (lng: number, lat: number) => [number, number]): T {
   if (!geo || typeof geo !== 'object') return geo

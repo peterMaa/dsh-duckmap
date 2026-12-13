@@ -49,12 +49,12 @@ const GEOMS = {
 }
 
 for (const [name, geom] of Object.entries(GEOMS)) {
-  test(`几何往返：${name}`, () => {
+  test(`几何往返：${name} / Geometry round-trip: ${name}`, () => {
     roundTrip(FC(F(geom, { a: 1 })), name)
   })
 }
 
-test('几何往返：带洞多边形（环序与内外环必须原样保留）', () => {
+test('几何往返：带洞多边形（环序与内外环必须原样保留） / polygon with holes keeps ring order and inner/outer roles verbatim', () => {
   const poly = {
     type: 'Polygon',
     coordinates: [
@@ -66,7 +66,7 @@ test('几何往返：带洞多边形（环序与内外环必须原样保留）',
   roundTrip(FC(F(poly, {})), '带洞多边形')
 })
 
-test('几何往返：MultiPolygon 每个多边形都带洞（验证 partOuter 分组）', () => {
+test('几何往返：MultiPolygon 每个多边形都带洞（验证 partOuter 分组） / MultiPolygon with holes in every polygon verifies partOuter grouping', () => {
   const mp = {
     type: 'MultiPolygon',
     coordinates: [
@@ -91,17 +91,17 @@ test('几何往返：MultiPolygon 每个多边形都带洞（验证 partOuter �
   assert.equal(r.flat.geomStart[1], 6, '该要素应占用 6 个部件')
 })
 
-test('几何往返：3D 坐标（stride=3，不补零）', () => {
+test('几何往返：3D 坐标（stride=3，不补零） / 3D coordinates use stride=3 with no zero padding', () => {
   const g = { type: 'LineString', coordinates: [[113.1, 23.1, 50], [113.2, 23.2, 60]] }
   const r = roundTrip(FC(F(g, {})), '3D')
   assert.equal(r.flat.stride, 3)
 })
 
-test('几何往返：geometry 为 null（opSpatialJoin 不 clean 就遍历，必须原样保留）', () => {
+test('几何往返：geometry 为 null（opSpatialJoin 不 clean 就遍历，必须原样保留） / null geometry must survive as-is because opSpatialJoin iterates without cleaning', () => {
   roundTrip(FC(F(null, { a: 1 }), F(GEOMS.Point, { b: 2 })), 'null 几何混合')
 })
 
-test('几何往返：空坐标数组（LineString []、Polygon []、Polygon [[]]）', () => {
+test('几何往返：空坐标数组（LineString []、Polygon []、Polygon [[]]） / empty coordinate arrays (LineString [], Polygon [], Polygon [[]])', () => {
   roundTrip(
     FC(
       F({ type: 'LineString', coordinates: [] }, {}),
@@ -114,7 +114,7 @@ test('几何往返：空坐标数组（LineString []、Polygon []、Polygon [[]]
   )
 })
 
-test('几何往返：GeometryCollection 走 escape 侧信道（不作为整单拒绝理由）', () => {
+test('几何往返：GeometryCollection 走 escape 侧信道（不作为整单拒绝理由） / GeometryCollection goes through the escape side channel rather than rejecting the batch', () => {
   const gc = {
     type: 'GeometryCollection',
     geometries: [{ type: 'Point', coordinates: [1, 2] }, { type: 'LineString', coordinates: [[0, 0], [1, 1]] }],
@@ -125,12 +125,12 @@ test('几何往返：GeometryCollection 走 escape 侧信道（不作为整单�
   assert.ok(r.flat.escape, '存在 GC 时应分配 escape 侧信道')
 })
 
-test('几何往返：坐标精度（1e6 量级 + 多位小数不得被 Float64 截断）', () => {
+test('几何往返：坐标精度（1e6 量级 + 多位小数不得被 Float64 截断） / 1e6-scale coordinates with many decimals are not truncated by Float64', () => {
   const g = { type: 'Point', coordinates: [1234567.890123456, -987654.321098765] }
   roundTrip(FC(F(g, {})), '大数精度')
 })
 
-test('几何往返：NaN / -0 等特殊数值原样保留', () => {
+test('几何往返：NaN / -0 等特殊数值原样保留 / special values such as NaN and -0 survive unchanged', () => {
   const g = { type: 'MultiPoint', coordinates: [[NaN, 0], [-0, 1]] }
   const r = roundTrip(FC(F(g, {})), 'NaN/-0')
   assert.ok(Number.isNaN(r.flat.coords[0]), 'NaN 应保留')
@@ -141,7 +141,7 @@ test('几何往返：NaN / -0 等特殊数值原样保留', () => {
 // 属性：四态 + 标量列
 // ---------------------------------------------------------------------------
 
-test('属性往返：四态各自保留（{} / null / 键缺失 / 有键）', () => {
+test('属性往返：四态各自保留（{} / null / 键缺失 / 有键） / all four states preserved: {} / null / key absent / keys present', () => {
   const fc = FC(
     F(GEOMS.Point, {}),
     F(GEOMS.Point, null),
@@ -151,14 +151,14 @@ test('属性往返：四态各自保留（{} / null / 键缺失 / 有键）', ()
   roundTrip(fc, '属性四态')
 })
 
-test('属性往返：键缺失 vs 值为 null 必须可区分（JSON.stringify 下前者键消失）', () => {
+test('属性往返：键缺失 vs 值为 null 必须可区分（JSON.stringify 下前者键消失） / an absent key stays distinguishable from a null value, since JSON.stringify drops the former', () => {
   const fc = FC(F(GEOMS.Point, { a: null }), { type: 'Feature', geometry: GEOMS.Point })
   const r = roundTrip(fc, 'absent vs null')
   assert.equal(r.flat.props.propsKind[0], 2, '第一条 properties 有键')
   assert.equal(r.flat.props.propsKind[1], 3, '第二条 properties 键缺失')
 })
 
-test('属性往返：部分要素缺某个键（三态 mask 的 absent 分支）', () => {
+test('属性往返：部分要素缺某个键（三态 mask 的 absent 分支） / some features lack a key, exercising the absent branch of the tri-state mask', () => {
   const fc = FC(
     F(GEOMS.Point, { name: 'a', extra: 1 }),
     F(GEOMS.Point, { name: 'b' }),
@@ -170,7 +170,7 @@ test('属性往返：部分要素缺某个键（三态 mask 的 absent 分支）
   assert.deepStrictEqual([...r.flat.props.masks[i]], [2, 0, 0, 0], 'extra 只在第一条 present')
 })
 
-test('属性往返：中文与 emoji 字符串（UTF-8 列 + offsets）', () => {
+test('属性往返：中文与 emoji 字符串（UTF-8 列 + offsets） / Chinese and emoji strings round-trip through the UTF-8 column and offsets', () => {
   const fc = FC(
     F(GEOMS.Point, { name: '兰州市', tag: '🏙️' }),
     F(GEOMS.Point, { name: '天水市', tag: '🌾' }),
@@ -179,7 +179,7 @@ test('属性往返：中文与 emoji 字符串（UTF-8 列 + offsets）', () => 
   roundTrip(fc, '中文/emoji')
 })
 
-test('属性往返：数值/布尔/字符串混合列并存', () => {
+test('属性往返：数值/布尔/字符串混合列并存 / numeric, boolean, and string columns coexist', () => {
   const fc = FC(
     F(GEOMS.Point, { n: 1.5, s: 'x', b: true }),
     F(GEOMS.Point, { n: -2, s: 'yy', b: false }),
@@ -188,7 +188,7 @@ test('属性往返：数值/布尔/字符串混合列并存', () => {
   roundTrip(fc, '多类型列')
 })
 
-test('属性往返：属性键序跨要素不一致 → 归一化并记 notes（不静默）', () => {
+test('属性往返：属性键序跨要素不一致 → 归一化并记 notes（不静默） / inconsistent key order across features is normalized and noted, never silently', () => {
   const fc = FC(F(GEOMS.Point, { a: 1, b: 2 }), F(GEOMS.Point, { b: 2, a: 1 }))
   const r = enc(fc)
   assert.ok(r.notes.some((n) => n.includes('键序')), '键序归一化必须出现在 notes 里')
@@ -201,7 +201,7 @@ test('属性往返：属性键序跨要素不一致 → 归一化并记 notes（
 // id / bbox / 空集合
 // ---------------------------------------------------------------------------
 
-test('往返：要素 id（字符串与数字）与集合/要素 bbox', () => {
+test('往返：要素 id（字符串与数字）与集合/要素 bbox / feature ids as strings and numbers, plus collection and feature bboxes', () => {
   const fc = {
     type: 'FeatureCollection',
     bbox: [0, 0, 10, 10],
@@ -214,15 +214,15 @@ test('往返：要素 id（字符串与数字）与集合/要素 bbox', () => {
   roundTrip(fc, 'id/bbox')
 })
 
-test('往返：空 FeatureCollection', () => {
+test('往返：空 FeatureCollection / an empty FeatureCollection round-trips', () => {
   roundTrip(FC(), '空集合')
 })
 
-test('往返：单点', () => {
+test('往返：单点 / a single point round-trips', () => {
   roundTrip(FC(F(GEOMS.Point, { a: 1 })), '单点')
 })
 
-test('往返：不携带 id/bbox 时不分配侧信道（不该为空字段付内存）', () => {
+test('往返：不携带 id/bbox 时不分配侧信道（不该为空字段付内存） / no side channels are allocated without id or bbox, so no memory is paid for empty fields', () => {
   const r = enc(FC(F(GEOMS.Point, { a: 1 })))
   assert.equal(r.flat.ids, null)
   assert.equal(r.flat.featureBbox, null)
@@ -234,7 +234,7 @@ test('往返：不携带 id/bbox 时不分配侧信道（不该为空字段付�
 // 拒绝理由：必须整单退回 structuredClone，且理由具体
 // ---------------------------------------------------------------------------
 
-test('拒绝：非标量属性值（对象/数组/undefined）→ 整单不扁平化', () => {
+test('拒绝：非标量属性值（对象/数组/undefined）→ 整单不扁平化 / non-scalar property values (object, array, undefined) skip flattening for the whole batch', () => {
   for (const bad of [{ nested: { x: 1 } }, { arr: [1, 2] }, { u: undefined }]) {
     const r = encodeFeatureCollection(FC(F(GEOMS.Point, bad)))
     assert.equal(r.ok, false, `${JSON.stringify(bad)} 应被拒`)
@@ -242,13 +242,13 @@ test('拒绝：非标量属性值（对象/数组/undefined）→ 整单不扁�
   }
 })
 
-test('拒绝：同一个键在不同要素上类型不一致', () => {
+test('拒绝：同一个键在不同要素上类型不一致 / the same key has inconsistent types across features', () => {
   const r = encodeFeatureCollection(FC(F(GEOMS.Point, { v: 1 }), F(GEOMS.Point, { v: 'n/a' })))
   assert.equal(r.ok, false)
   assert.ok(r.reasons[0].includes('类型不一致'), r.reasons.join('; '))
 })
 
-test('拒绝：坐标维数混用（2D 与 3D 同层）', () => {
+test('拒绝：坐标维数混用（2D 与 3D 同层） / mixed coordinate dimensionality, 2D and 3D in one layer', () => {
   const r = encodeFeatureCollection(
     FC(F({ type: 'Point', coordinates: [1, 2] }, {}), F({ type: 'Point', coordinates: [1, 2, 3] }, {})),
   )
@@ -256,7 +256,7 @@ test('拒绝：坐标维数混用（2D 与 3D 同层）', () => {
   assert.ok(r.reasons.some((x) => x.includes('维数不一致')), r.reasons.join('; '))
 })
 
-test('拒绝：坐标形状非法（长度 4 / 非数字 / 非数组）', () => {
+test('拒绝：坐标形状非法（长度 4 / 非数字 / 非数组） / invalid coordinate shapes: length 4, non-numeric, or not an array', () => {
   for (const g of [
     { type: 'Point', coordinates: [1, 2, 3, 4] },
     { type: 'Point', coordinates: [1, 'x'] },
@@ -268,7 +268,7 @@ test('拒绝：坐标形状非法（长度 4 / 非数字 / 非数组）', () => 
   }
 })
 
-test('拒绝时 reasons 逐条可读（不是一句「不支持」）', () => {
+test('拒绝时 reasons 逐条可读（不是一句「不支持」） / rejection reasons are itemized and readable rather than one unsupported message', () => {
   const r = encodeFeatureCollection(FC(F({ type: 'Point', coordinates: [1, 2, 3, 4] }, {})))
   assert.equal(r.ok, false)
   for (const line of r.reasons) assert.ok(line.length > 0 && typeof line === 'string')
@@ -278,7 +278,7 @@ test('拒绝时 reasons 逐条可读（不是一句「不支持」）', () => {
 // transferList 红线：不得 detach 调用方持有的数据
 // ---------------------------------------------------------------------------
 
-test('transfer 列表里都是本函数新分配的 buffer，转移后调用方数据完好', () => {
+test('transfer 列表里都是本函数新分配的 buffer，转移后调用方数据完好 / the transfer list holds only newly allocated buffers, so caller data stays intact after transfer', () => {
   const fc = FC(F(GEOMS.Polygon, { a: 1 }), F(GEOMS.MultiPolygon, { a: 2 }))
   const snapshot = structuredClone(fc)
   const r = enc(fc)
@@ -298,7 +298,7 @@ test('transfer 列表里都是本函数新分配的 buffer，转移后调用方�
   assert.equal(r.flat.geomType.length, 0, '转移后原 flat 应已 detach（调用方不得再用）')
 })
 
-test('同一输入编码两次结果一致（无隐藏状态）', () => {
+test('同一输入编码两次结果一致（无隐藏状态） / encoding the same input twice gives identical results, with no hidden state', () => {
   const fc = FC(F(GEOMS.Polygon, { a: 1 }), F(GEOMS.Point, { b: 'x' }))
   const a = enc(fc)
   const b = enc(fc)
@@ -307,7 +307,7 @@ test('同一输入编码两次结果一致（无隐藏状态）', () => {
   assert.deepStrictEqual(a.flat.props.keys, b.flat.props.keys)
 })
 
-test('规模：1 万要素往返正确且不依赖 worker', () => {
+test('规模：1 万要素往返正确且不依赖 worker / 10k features round-trip correctly without a worker', () => {
   const features = []
   for (let i = 0; i < 10000; i++) {
     features.push(F({ type: 'Point', coordinates: [113 + i * 1e-4, 23 + i * 1e-4] }, { i, name: `p${i}`, flag: i % 2 === 0 }))
@@ -320,7 +320,7 @@ test('规模：1 万要素往返正确且不依赖 worker', () => {
 // 实测暴露出来的两类问题：小 N 单测抓不到，必须专门钉住
 // ---------------------------------------------------------------------------
 
-test('往返逐字节一致（JSON.stringify 相等）—— 两种要素键序都必须保持', () => {
+test('往返逐字节一致（JSON.stringify 相等）—— 两种要素键序都必须保持 / round-trip is byte-identical under JSON.stringify, preserving both feature key orders', () => {
   // 原来解码统一输出 {type,geometry,properties}，而输入常见 {type,properties,geometry} ——
   // 字段值一样、JSON 字节不同。deepStrictEqual 不看键序，所以只有逐字节比才抓得到。
   const geom = { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }
@@ -336,7 +336,7 @@ test('往返逐字节一致（JSON.stringify 相等）—— 两种要素键序�
   }
 })
 
-test('大 N 解码必须线性 —— 守卫 O(n²) 回归', () => {
+test('大 N 解码必须线性 —— 守卫 O(n²) 回归 / large-N decoding stays linear, guarding against O(n²) regressions', () => {
   // 曾经的 bug：字符串列为了定位"第几个 present 值"对每行回扫 mask → O(n²)。
   // 实测 20 万面要 26.75 秒、把隔离执行变成 52× 的性能灾难。小 N 完全测不出来。
   const n = 50_000
@@ -354,7 +354,7 @@ test('大 N 解码必须线性 —— 守卫 O(n²) 回归', () => {
   assert.ok(ms < 5000, `解码 5 万面耗时 ${ms.toFixed(0)}ms —— 疑似退化成 O(n²)`)
 })
 
-test('大 N 编解码：多列 + 缺值 + 混合类型在规模下仍逐字节一致', () => {
+test('大 N 编解码：多列 + 缺值 + 混合类型在规模下仍逐字节一致 / large-N encode/decode stays byte-identical with many columns, missing values, and mixed types', () => {
   const n = 20_000
   const features = []
   for (let i = 0; i < n; i++) {

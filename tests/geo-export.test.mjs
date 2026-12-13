@@ -24,7 +24,7 @@ const polyFc = () => featureCollection([
 
 // ---- CSV（WKT 列）----
 
-test('toCsv: 属性列 + geom_wkt 末列，对象列 JSON 化，WKT 坐标正确', () => {
+test('toCsv: 属性列 + geom_wkt 末列，对象列 JSON 化，WKT 坐标正确 / toCsv: property columns plus geom_wkt as the last column, object columns JSON-encoded, WKT coordinates correct', () => {
   const csv = toCsv(featureCollection([
     point([116.4, 39.9], { name: 'a', tags: { x: 1 } }),
     feature({ type: 'Point', coordinates: [1, 2], properties: { name: 'b', note: null } }),
@@ -43,7 +43,7 @@ test('toCsv: 属性列 + geom_wkt 末列，对象列 JSON 化，WKT 坐标正确
   assert.ok(!empty.includes('undefined'))
 })
 
-test('toCsv → loadCsvText 往返：WKT 列被识别为几何，面/多面还原', () => {
+test('toCsv → loadCsvText 往返：WKT 列被识别为几何，面/多面还原 / toCsv -> loadCsvText round trip: the WKT column is recognized as geometry, polygons and multipolygons restored', () => {
   const parsed = loadCsvText(toCsv(polyFc()))
   assert.equal(parsed.features.length, 2)
   assert.equal(parsed.features[0].geometry.type, 'Polygon')
@@ -54,7 +54,7 @@ test('toCsv → loadCsvText 往返：WKT 列被识别为几何，面/多面还�
 
 // ---- SHP / DBF 字节布局 ----
 
-test('toShpZip: 含 shp/dbf/prj/cpg 四条目，cpg=UTF-8，prj=WGS84', () => {
+test('toShpZip: 含 shp/dbf/prj/cpg 四条目，cpg=UTF-8，prj=WGS84 / toShpZip: contains the four entries shp/dbf/prj/cpg, cpg=UTF-8, prj=WGS84', () => {
   const zip = toShpZip(polyFc(), 'test')
   const files = unzipSync(zip)
   assert.ok(files['test.shp'])
@@ -64,7 +64,7 @@ test('toShpZip: 含 shp/dbf/prj/cpg 四条目，cpg=UTF-8，prj=WGS84', () => {
   assert.equal(strFromU8(files['test.prj']), PRJ_WGS84)
 })
 
-test('writeShp: 头字节正确（9994 大端 / 1000 小端 / 长度=字*2 / type=5）', () => {
+test('writeShp: 头字节正确（9994 大端 / 1000 小端 / 长度=字*2 / type=5） / writeShp: header bytes correct (9994 big-endian / 1000 little-endian / length = words*2 / type=5)', () => {
   const shp = writeShp(polyFc())
   assert.equal(shp.readInt32BE(0), 9994)
   assert.equal(shp.readInt32LE(28), 1000)
@@ -77,7 +77,7 @@ test('writeShp: 头字节正确（9994 大端 / 1000 小端 / 长度=字*2 / typ
   assert.ok(recBytes > 0)
 })
 
-test('writeDbf: 记录数/字段描述符（C/N 类型、长度）/EOF 0x1A', () => {
+test('writeDbf: 记录数/字段描述符（C/N 类型、长度）/EOF 0x1A / writeDbf: record count / field descriptors (C/N type, length) / EOF 0x1A', () => {
   const dbf = writeDbf(polyFc())
   assert.equal(dbf.readUInt32LE(4), 2)
   const headerLen = dbf.readUInt16LE(8)
@@ -97,7 +97,7 @@ test('writeDbf: 记录数/字段描述符（C/N 类型、长度）/EOF 0x1A', ()
 
 // ---- shpjs 往返 ----
 
-test('shpjs 往返：Point 层坐标一致（getShapefile 吃整个 zip）', async () => {
+test('shpjs 往返：Point 层坐标一致（getShapefile 吃整个 zip） / shpjs round trip: Point layer coordinates match (getShapefile accepts the whole zip)', async () => {
   const gj = await getShapefile(Buffer.from(toShpZip(ptFc(), 'pts')))
   const fc = Array.isArray(gj) ? gj[0] : gj
   assert.equal(fc.features.length, 2)
@@ -106,7 +106,7 @@ test('shpjs 往返：Point 层坐标一致（getShapefile 吃整个 zip）', asy
   assert.ok(Math.abs(c0[1] - 39.9) < 1e-6)
 })
 
-test('shpjs 往返：Polygon 层（带洞面读回为 Polygon，外环+洞坐标一致）', async () => {
+test('shpjs 往返：Polygon 层（带洞面读回为 Polygon，外环+洞坐标一致） / shpjs round trip: Polygon layer (a polygon with a hole reads back as Polygon, outer ring and hole coordinates match)', async () => {
   const gj = await getShapefile(Buffer.from(toShpZip(polyFc(), 'pl')))
   const fc = Array.isArray(gj) ? gj[0] : gj
   assert.equal(fc.features.length, 2)
@@ -122,7 +122,7 @@ test('shpjs 往返：Polygon 层（带洞面读回为 Polygon，外环+洞坐标
 
 // ---- 边界 ----
 
-test('toShpZip: 空 FC / 全 GeometryCollection → 抛错', () => {
+test('toShpZip: 空 FC / 全 GeometryCollection → 抛错 / toShpZip: empty FC / all GeometryCollection -> throws', () => {
   assert.throws(() => toShpZip(featureCollection([])), /没有可写入/)
   const gc = featureCollection([
     feature({ type: 'GeometryCollection', geometries: [] }, { name: 'x' }),

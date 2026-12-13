@@ -14,6 +14,22 @@
  * ## 为什么要扁平
  * structuredClone 搬 20 万面要"序列化 + 全量复制 + 反序列化"三趟、约 602MB，实测占掉一次
  * simplify 的 16s 里约 11s；而重建成 GeoJSON 这步放在 worker 线程上做，主线程就不必付。
+ *
+ * Isolated execution unit for heavy GIS computations (each V8 isolate runs a single job and is terminated afterwards).
+ *
+ * ## Must not depend on
+ * Cordis, session state, or DuckDB connections — otherwise the worker cannot start. The main thread writes layers only after
+ * the worker returns successfully, so **terminating a worker never leaves partial results**.
+ *
+ * ## How data goes in and out
+ * - In: `workerData` is a **flat payload** (typed arrays); buffers are transferred zero-copy via the main thread's `transferList`.
+ *   If a geometry on the host side cannot be flattened, the bare job is structured-cloned instead — detectable via `isFlatJob`.
+ * - Out: the result is **flattened the same way** and sent back with `postMessage`, again zero-copy.
+ *   **The return trip matters as much as the outbound trip**: optimizing only one direction saves half (the two structuredClone calls each cost the same order of magnitude).
+ *
+ * ## Why flatten
+ * structuredClone over 200k polygons takes three passes (serialize + full copy + deserialize) and about 602MB, measured at
+ * roughly 11s of a 16s simplify; rebuilding GeoJSON on the worker thread keeps that cost off the main thread.
  */
 import { parentPort, workerData } from 'node:worker_threads'
 import { decodeJob, encodeResult, isFlatJob } from './geo-job-codec.js'
@@ -21,7 +37,7 @@ import { runGeoJobLocal, type GeoWorkerJob } from './geo-job-ops.js'
 
 function main(): void {
   const incoming = workerData as unknown
-  // 扁平载荷 → 还原成 job；否则是宿主退回克隆的裸 job，直接用。
+  // 扁平载荷 → 还原成 job；否则是宿主退回克隆的裸 job，直接用。 / Flat payload -> decode back into a job; otherwise it is a bare cloned job from the host, used as-is.
   const job = (isFlatJob(incoming) ? decodeJob(incoming) : incoming) as unknown as GeoWorkerJob
   const value = runGeoJobLocal(job)
   const { flat, transfer } = encodeResult(value)
@@ -31,7 +47,7 @@ function main(): void {
 try {
   main()
 } catch (error) {
-  // 业务异常（如"网格过密"）正常路径下由 op 自己作为返回值给出；能落到这里的是意外异常。
-  // 走 `err` 信封而不是抛出去 —— 抛出会触发 worker 的 'error' 事件，宿主那边拿不到可读信息。
+  // 业务异常（如"网格过密"）正常路径下由 op 自己作为返回值给出；能落到这里的是意外异常。 / Business errors (e.g. "grid too dense") are returned by the op itself on the normal path; only unexpected errors reach here.
+  // 走 `err` 信封而不是抛出去 —— 抛出会触发 worker 的 'error' 事件，宿主那边拿不到可读信息。 / Send an `err` envelope instead of throwing — a throw triggers the worker's 'error' event and the host loses readable details.
   parentPort?.postMessage({ t: 'err', message: error instanceof Error ? error.message : String(error) })
 }

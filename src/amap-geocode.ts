@@ -4,6 +4,12 @@
  * - 政区转面（District Polygon）：优先调用高德 `/v3/config/district?extensions=all` 拉取真实边界多边形并转为 WGS-84，
  *   离线或未配 Key 时降级内置政区近似多边形；
  * - 无坐标业务表（Excel / CSV）自动空间化：识别「详细地址」列 vs「省/市/区县」列，自动决策转点（Point）或转面（Polygon）。
+ *
+ * Unified spatial-location resolution and geocoding engine (offline China province/city/district matching + Amap open-platform Web Service API):
+ * - Address to point (Geocoding): prefers Amap `/v3/geocode/geo` (GCJ-02 automatically corrected to WGS-84); falls back to the built-in province/city/district database when no key is set or offline;
+ * - District to polygon: prefers Amap `/v3/config/district?extensions=all` to fetch real boundary polygons and convert them to WGS-84;
+ *   falls back to built-in approximate admin polygons when offline or without a key;
+ * - Automatic spatialization of coordinate-less business tables (Excel / CSV): distinguishes "detailed address" columns from "province/city/district" columns and decides between points (Point) and polygons (Polygon).
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import { gcj02ToWgs84 } from './crs-gcj02.js'
@@ -17,11 +23,11 @@ import {
 export type AutoGeometryMode = 'auto' | 'point' | 'polygon'
 
 export interface GeocodeColumns {
-  /** 街道/门牌/POI 详细地址列。 */
+  /** 街道/门牌/POI 详细地址列。 / Street / house-number / POI detailed-address column. */
   addressCol: string | null
-  /** 省 / 市 / 区县 / 区域列（按粒度从粗到细排列）。 */
+  /** 省 / 市 / 区县 / 区域列（按粒度从粗到细排列）。 / Province / city / district / region columns (ordered from coarse to fine granularity). */
   regionCols: string[]
-  /** 名称/单位/项目名辅助定位列（仅在存在政区上下文但无显式地址列时辅助地理编码）。 */
+  /** 名称/单位/项目名辅助定位列（仅在存在政区上下文但无显式地址列时辅助地理编码）。 / Name / company / project-name columns used as auxiliary locators (only when admin-region context exists but no explicit address column). */
   nameCol: string | null
 }
 
@@ -42,7 +48,7 @@ export interface TableGeocodeResult {
   note: string
 }
 
-// ---- 进程级 LRU 缓存：同一地址/政区在同一会话或多轮分析中零重复请求 ----
+// ---- 进程级 LRU 缓存：同一地址/政区在同一会话或多轮分析中零重复请求 ---- / ---- Process-level LRU cache: zero duplicate requests for the same address/district within a session or across analysis rounds ----
 const GEOCODE_CACHE = new Map<string, { lng: number; lat: number; formatted: string; level: string }>()
 const DISTRICT_POLY_CACHE = new Map<string, { geom: Geometry; name: string; adcode: string }>()
 const CACHE_LIMIT = 4000
@@ -55,7 +61,7 @@ function setBoundedCache<V>(map: Map<string, V>, k: string, v: V): void {
   map.set(k, v)
 }
 
-/** 识别表头中的详细地址列与省市区政区列。 */
+/** 识别表头中的详细地址列与省市区政区列。 / Detect the detailed-address column and the province/city/district columns from the headers. */
 export function detectAddressAndRegionColumns(
   headers: string[],
   explicitAddress?: string,
@@ -117,7 +123,7 @@ function findNameCol(headers: string[]): string | null {
   return headers.find((h) => re.test(h.trim())) ?? null
 }
 
-/** 调用高德 Web 服务地理编码 `/v3/geocode/geo` 并转为 WGS-84 坐标。失败返回 null。 */
+/** 调用高德 Web 服务地理编码 `/v3/geocode/geo` 并转为 WGS-84 坐标。失败返回 null。 / Call the Amap Web Service geocoding `/v3/geocode/geo` and convert to WGS-84 coordinates. Returns null on failure. */
 export async function geocodeAddressWithAmap(
   address: string,
   amapKey: string,
@@ -163,7 +169,7 @@ export async function geocodeAddressWithAmap(
   }
 }
 
-/** 解析高德行政区查询返回的 `polyline` 字符串（`|` 分隔多环/飞地，`;` 分隔顶点，GCJ-02 转 WGS-84）。 */
+/** 解析高德行政区查询返回的 `polyline` 字符串（`|` 分隔多环/飞地，`;` 分隔顶点，GCJ-02 转 WGS-84）。 / Parse the `polyline` string returned by Amap's district query (`|` separates rings/enclaves, `;` separates vertices; GCJ-02 converted to WGS-84). */
 export function parseAmapDistrictPolyline(polyline: string): Geometry | null {
   const blocks = polyline.split('|').map((s) => s.trim()).filter(Boolean)
   const rings: Array<Array<[number, number]>> = []
@@ -193,7 +199,7 @@ export function parseAmapDistrictPolyline(polyline: string): Geometry | null {
   }
 }
 
-/** 调用高德 `/v3/config/district?extensions=all` 获取政区真实边界（已纠偏为 WGS-84）。失败返回 null。 */
+/** 调用高德 `/v3/config/district?extensions=all` 获取政区真实边界（已纠偏为 WGS-84）。失败返回 null。 / Call Amap `/v3/config/district?extensions=all` to fetch real district boundaries (already corrected to WGS-84). Returns null on failure. */
 export async function fetchDistrictPolygonWithAmap(
   keyword: string,
   amapKey: string,
@@ -230,7 +236,7 @@ export async function fetchDistrictPolygonWithAmap(
   }
 }
 
-/** 轻量并发池：限制对高德 Web API 的并发请求数，避免瞬间触发 QPS 限流。 */
+/** 轻量并发池：限制对高德 Web API 的并发请求数，避免瞬间触发 QPS 限流。 / Lightweight concurrency pool: caps concurrent requests to the Amap Web API to avoid triggering QPS rate limits in a burst. */
 async function mapConcurrent<T, R>(items: T[], concurrency: number, worker: (item: T, idx: number) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length)
   let cursor = 0
@@ -246,6 +252,8 @@ async function mapConcurrent<T, R>(items: T[], concurrency: number, worker: (ite
 
 /**
  * 将不含经纬度列的业务表格行自动空间化为点图层（Point）或政区面图层（Polygon）。
+ *
+ * Automatically spatialize business-table rows without lon/lat columns into a point layer (Point) or an administrative-area polygon layer (Polygon).
  */
 export async function resolveRowsToGeoFeatures(
   rows: Array<Record<string, unknown>>,
@@ -258,7 +266,7 @@ export async function resolveRowsToGeoFeatures(
     opts.regionField,
   )
   if (!addressCol && regionCols.length === 0) {
-    // 最后一搏：扫描前 20 行各字符串列，看是否有某列高比例命中中国省市区县库
+    // 最后一搏：扫描前 20 行各字符串列，看是否有某列高比例命中中国省市区县库 / Last resort: scan the first 20 rows of each string column to see whether any column has a high hit rate against the China province/city/district database
     let bestCol: string | null = null
     let bestHits = 0
     const probeRows = rows.slice(0, 20)
@@ -286,8 +294,8 @@ export async function resolveRowsToGeoFeatures(
   const amapKey = (opts.amapKey ?? '').trim()
   const reqMode: AutoGeometryMode = opts.geometryMode ?? 'auto'
 
-  // 自动判断转面（Polygon）还是转点（Point）：
-  // 当表格没有街道级地址列（且无具体门店/项目名称列或各行对应独立行政区统计指标）时，自动转行政区面图层！
+  // 自动判断转面（Polygon）还是转点（Point）： / Auto-decide between polygon (Polygon) and point (Point):
+  // 当表格没有街道级地址列（且无具体门店/项目名称列或各行对应独立行政区统计指标）时，自动转行政区面图层！ / When the table has no street-level address column (and no specific store/project-name column or per-row independent admin-area statistic), automatically convert to an administrative-area polygon layer!
   const leafRegionCol = regionCols[regionCols.length - 1] ?? null
   let resolvedMode: 'point' | 'polygon' = 'point'
   if (reqMode === 'polygon') {
@@ -299,7 +307,7 @@ export async function resolveRowsToGeoFeatures(
       .map((r) => String(r[leafRegionCol] ?? '').trim())
       .filter(Boolean)
     const uniqueRatio = regionValues.length > 0 ? new Set(regionValues).size / regionValues.length : 0
-    // 区域汇总统计表（每行一个省/市/区县，唯一率 ≥ 60% 且无独立 POI 选址语义）→ 自动转面图层！
+    // 区域汇总统计表（每行一个省/市/区县，唯一率 ≥ 60% 且无独立 POI 选址语义）→ 自动转面图层！ / Regional aggregate table (one province/city/district per row, unique ratio ≥ 60% and no standalone POI siting semantics) → automatically convert to a polygon layer!
     if (uniqueRatio >= 0.6) resolvedMode = 'polygon'
   }
 
@@ -366,7 +374,7 @@ export async function resolveRowsToGeoFeatures(
     }
   }
 
-  // ---- 转点模式（Point）：优先高德地理编码精确落点，无 Key / 失败行由内置省市区县库兜底 ----
+  // ---- 转点模式（Point）：优先高德地理编码精确落点，无 Key / 失败行由内置省市区县库兜底 ---- / ---- Point mode: prefer exact Amap geocoding; rows without a key or that fail fall back to the built-in province/city/district database ----
   const builtPoints = await mapConcurrent(rows, 5, async (row) => {
     const regionParts = regionCols.map((c) => String(row[c] ?? '').trim()).filter(Boolean)
     const regionPrefix = regionParts.join('')

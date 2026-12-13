@@ -1,4 +1,4 @@
-/** 执行端解析全表/物化图层；临时表由调用者在 finally 释放。 */
+/** 执行端解析全表/物化图层；临时表由调用者在 finally 释放。 / Resolve a full-table or materialized layer for DuckDB execution; temporary tables must be released by the caller in `finally`. */
 import type { GisLayer } from '../geo-processing.js'
 import type { DuckDbEngine } from './engine.js'
 import { detectCoordColumns, detectGeomColumn, detectGeomFormat } from './geometry.js'
@@ -9,7 +9,7 @@ export async function acquireLayer(engine: DuckDbEngine, original: GisLayer): Pr
   let layer = { ...original }
   let temporary: string | undefined
   try {
-    // 已物化层以当前 GeoJSON 为准（用户可能已写属性，旧表不再权威）。
+    // 已物化层以当前 GeoJSON 为准（用户可能已写属性，旧表不再权威）。 / For materialized layers, use current GeoJSON as source of truth (user edits may have made any old table stale).
     if (layer.materialized !== false) {
       temporary = engine.nextTableName()
       const info = await engine.createTableFromGeoJson(temporary, layer.geojson)
@@ -39,6 +39,9 @@ export async function acquireLayer(engine: DuckDbEngine, original: GisLayer): Pr
     // 但 **0 要素**必须拦：此时 geojson 建出的表连列元数据都没有（只剩一列 geom），
     // 于是上层会报「字段 group 不存在」（其实图层有那列）、「几何族无法确认（需 spatial 扩展）」
     // （其实扩展好着，是图层空）——模型会把这些错因照转给用户。说清真正的原因。
+    // Do **not** throw here if geometry/coords cannot be detected—pure attribute `where` filtering is valid on non-spatial tables.
+    // However, **0 features** must be rejected: a table built from an empty GeoJSON lacks attribute column metadata,
+    // which would otherwise cause misleading downstream errors ("field does not exist" or "spatial extension missing").
     if (temporary && layer.geojson.features.length === 0) {
       throw new Error(`图层 ${layer.id} 没有要素（0 行），无法在其上做筛选/统计（请先确认筛选条件是否过窄）`)
     }

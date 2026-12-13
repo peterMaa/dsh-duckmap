@@ -9,7 +9,7 @@ import {
   needsTiandituKey,
 } from '../lib/basemaps.js'
 
-test('底图目录：已彻底移除 Carto，默认高德标准地图，id 唯一且两类齐全', () => {
+test('底图目录：已彻底移除 Carto，默认高德标准地图，id 唯一且两类齐全 / Basemap catalog: Carto removed, Amap standard as default, unique IDs and both categories present', () => {
   const ids = new Set(BASE_MAPS.map((d) => d.id))
   assert.equal(ids.size, BASE_MAPS.length, 'id 唯一')
   for (const d of BASE_MAPS) {
@@ -35,7 +35,7 @@ test('底图目录：已彻底移除 Carto，默认高德标准地图，id 唯�
   assert.ok(BASE_MAPS.some((d) => d.kind === 'style'), '保留 OpenFreeMap 矢量样式底图')
 })
 
-test('天地图矢量底图：矢量分组、带注记 URL、瓦片模板含 {tk} 占位', () => {
+test('天地图矢量底图：矢量分组、带注记 URL、瓦片模板含 {tk} 占位 / Tianditu vector basemap: vector category, label URL, and {tk} placeholder in tile template', () => {
   const tdt = BASE_MAPS.find((d) => d.id === 'tianditu-vec')
   assert.ok(tdt, '目录含 tianditu-vec')
   assert.equal(tdt.category, '矢量')
@@ -51,7 +51,7 @@ test('天地图矢量底图：矢量分组、带注记 URL、瓦片模板含 {tk
   assert.ok(!needsTiandituKey(dft), '高德默认底图免密钥即用')
 })
 
-test('天地图影像底图：影像分组、img_w + cia_w 注记、需要密钥', () => {
+test('天地图影像底图：影像分组、img_w + cia_w 注记、需要密钥 / Tianditu imagery basemap: imagery category, img_w + cia_w labels, requires key', () => {
   const img = BASE_MAPS.find((d) => d.id === 'tianditu-img')
   assert.ok(img, '目录含 tianditu-img')
   assert.equal(img.category, '影像')
@@ -61,12 +61,12 @@ test('天地图影像底图：影像分组、img_w + cia_w 注记、需要密钥
   assert.ok(needsTiandituKey(img), '标记为需要密钥')
 })
 
-test('fillTiandituKey：填充 {tk} 占位，无占位原样', () => {
+test('fillTiandituKey：填充 {tk} 占位，无占位原样 / fillTiandituKey: replaces {tk} placeholder, leaves string unchanged when absent', () => {
   assert.equal(fillTiandituKey('https://x/tile?tk={tk}', 'abc123'), 'https://x/tile?tk=abc123')
   assert.equal(fillTiandituKey('https://x/{z}/{x}/{y}.png', 'abc123'), 'https://x/{z}/{x}/{y}.png')
 })
 
-test('baseMapAction: 样式→setStyleUrl；光栅+base源→setTiles；光栅无base源→setStyleRaster', () => {
+test('baseMapAction: 样式→setStyleUrl；光栅+base源→setTiles；光栅无base源→setStyleRaster / baseMapAction: style -> setStyleUrl; raster + base source -> setTiles; raster without base source -> setStyleRaster', () => {
   const style = BASE_MAPS.find((d) => d.kind === 'style')
   const raster = BASE_MAPS.find((d) => d.id === 'esri-imagery')
   assert.ok(style && raster)
@@ -76,7 +76,7 @@ test('baseMapAction: 样式→setStyleUrl；光栅+base源→setTiles；光栅�
   assert.deepEqual(baseMapAction(raster, false), { kind: 'setStyleRaster', url: raster.url })
 })
 
-test('baseMapAction: 注记层有无匹配才 setTiles，不匹配整样式重建', () => {
+test('baseMapAction: 注记层有无匹配才 setTiles，不匹配整样式重建 / baseMapAction: setTiles only when label layer presence matches, otherwise rebuild raster style', () => {
   const amapImg = BASE_MAPS.find((d) => d.id === 'amap-img')
   const esri = BASE_MAPS.find((d) => d.id === 'esri-imagery')
   assert.ok(amapImg && esri)
@@ -86,7 +86,7 @@ test('baseMapAction: 注记层有无匹配才 setTiles，不匹配整样式重�
 })
 
 
-test('底图精简：矢量 3 个（高德地图/天地图/OSM Liberty），影像 3 个（高德影像/天地图影像/Esri影像）', () => {
+test('底图精简：矢量 3 个（高德地图/天地图/OSM Liberty），影像 3 个（高德影像/天地图影像/Esri影像） / Streamlined basemaps: 3 vector (Amap/Tianditu/OSM Liberty) and 3 imagery (Amap/Tianditu/Esri)', () => {
   const vec = BASE_MAPS.filter((d) => d.category === '矢量').map((d) => d.id)
   const img = BASE_MAPS.filter((d) => d.category === '影像').map((d) => d.id)
   assert.deepEqual(vec, ['default', 'tianditu-vec', 'openfreemap-liberty'], '矢量分组顺序与数量')

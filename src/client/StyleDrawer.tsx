@@ -30,13 +30,13 @@ import { sessionUrl } from './sessionUrl.js'
 import { DEFAULT_CLUSTER_TOLERANCE_M } from '../coincident-cluster.js'
 
 const PERSIST_DEBOUNCE_MS = 180
-/** 本地拖动/改色后的回显保护期，防止 1s 轮询在请求落盘前把控件弹回旧值。 */
+/** 本地拖动/改色后的回显保护期，防止 1s 轮询在请求落盘前把控件弹回旧值。 / Local guard window after slider/color edits so 1s polling does not snap controls back before persistence completes. */
 const LOCAL_GUARD_MS = 700
 
 type SymbologyMode = 'single' | 'graduated' | 'cluster'
 type GraduatedMethod = 'jenks' | 'quantile' | 'equal'
 
-/** 根据标签主色明度自动选对比度高的光晕色（浅字配深晕、深字配白晕）。 */
+/** 根据标签主色明度自动选对比度高的光晕色（浅字配深晕、深字配白晕）。 / Pick high-contrast halo color automatically from label luminance (dark halo for light text, white halo for dark text). */
 function autoHaloColor(hex: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
   if (!m) return '#ffffff'
@@ -48,12 +48,12 @@ function autoHaloColor(hex: string): string {
   return luminance >= 165 ? '#0f172a' : '#ffffff'
 }
 
-/** 格式化线宽：1.50 → 1.5px，1.75 → 1.75px，2.00 → 2px。 */
+/** 格式化线宽：1.50 → 1.5px，1.75 → 1.75px，2.00 → 2px。 / Format stroke width: 1.50 -> 1.5px, 1.75 -> 1.75px, 2.00 -> 2px. */
 function fmtWidthPx(w: number): string {
   return `${w.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}px`
 }
 
-/** 从 LayerSummary 派生当前有效 visualStyle（缺省回退至「简单线条」并继承图层底色）。 */
+/** 从 LayerSummary 派生当前有效 visualStyle（缺省回退至「简单线条」并继承图层底色）。 / Derive effective visualStyle from LayerSummary (falls back to default preset inheriting layer colors). */
 function resolveInitialStyle(layer: LayerSummary): LayerVisualStyle {
   const detected = pickDefaultLabelField(layer.labelFields)
   if (layer.visualStyle) {
@@ -70,7 +70,7 @@ function resolveInitialStyle(layer: LayerSummary): LayerVisualStyle {
   })
 }
 
-/** 计算每一级的可读区间文案（如 `2 – 2.56`）。 */
+/** 计算每一级的可读区间文案（如 `2 – 2.56`）。 / Build human-readable range labels for each graduated class (e.g. `2 – 2.56`). */
 function classRangeLabels(th: ThematicSpec): string[] {
   const n = th.colors.length
   const out: string[] = []
@@ -87,13 +87,13 @@ export interface StyleDrawerProps {
   sessionId?: string
   t: WebgisT
   onClose: () => void
-  /** 60fps 乐观即时应用 visualStyle（直接刷新 MapLibre/Deck 画布并同步本地 layers 摘要）。 */
+  /** 60fps 乐观即时应用 visualStyle（直接刷新 MapLibre/Deck 画布并同步本地 layers 摘要）。 / 60fps optimistic visualStyle update (refreshes MapLibre/Deck canvas immediately and syncs local layer summary). */
   onOptimisticStyle: (layerId: string, next: LayerVisualStyle, clearThematic: boolean) => void
-  /** 60fps 乐观即时应用分级色彩（ThematicSpec 或 undefined）。 */
+  /** 60fps 乐观即时应用分级色彩（ThematicSpec 或 undefined）。 / 60fps optimistic graduated color update (ThematicSpec or undefined). */
   onOptimisticThematic: (layerId: string, thematic: ThematicSpec | undefined) => void
-  /** 乐观同步叠加图表符号配置（ChartSymbolSpec 或 undefined）。 */
+  /** 乐观同步叠加图表符号配置（ChartSymbolSpec 或 undefined）。 / Optimistic overlay chart symbol sync (ChartSymbolSpec or undefined). */
   onOptimisticChart: (layerId: string, chart: ChartSymbolSpec | undefined) => void
-  /** 乐观同步聚合显示设置（开关 / 重合值）：立即用缓存数据重建气泡，不重拉数据。 */
+  /** 乐观同步聚合显示设置（开关 / 重合值）：立即用缓存数据重建气泡，不重拉数据。 / Optimistic coincident-cluster sync (enabled / tolerance): rebuilds bubbles immediately from cached data. */
   onOptimisticCluster: (layerId: string, patch: { cluster?: boolean; clusterTolerance?: number }) => void
 }
 
@@ -102,6 +102,11 @@ export interface StyleDrawerProps {
  * - 主要符号系统切换：单一符号（8 套预设 + 自定义色）/ 分级色彩（选字段、方法、分类数、8 套连续色带、反转色带、单级重改填充色）
  * - 通用边界、填充透明度、描边宽度（地名标注在图层面板右键菜单的「显示标注」里）
  * - 叠加图表符号（饼形 / 条形、多字段、按总和缩放或固定、4 种标注模式、背景与轮廓）
+ *
+ * Map Style / Symbology right drawer (singleton):
+ * - Primary symbology: Single Symbol (8 presets + custom colors) / Graduated Colors (field, method, classes, 8 continuous ramps, reverse, per-class color override) / Cluster (for point layers)
+ * - Border toggle, fill opacity, and stroke width (feature labels live in LayerPanel's "Show Labels" context submenu)
+ * - Overlay chart symbols (pie / bar, multi-field, sum-scaled or fixed size, 4 label modes, background & outline)
  */
 export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const { layer, sessionId, t, onClose, onOptimisticStyle, onOptimisticThematic, onOptimisticChart, onOptimisticCluster } = props
@@ -113,23 +118,23 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const hasPoint = layer.geometryTypes.some((g) => g.includes('Point'))
   const hasLine = layer.geometryTypes.some((g) => g.includes('LineString'))
   const isLineOnly = hasLine && !hasPolygon && !hasPoint
-  // ---- 聚合显示（重合值归并）：纯点、maplibre、原始点模式的图层才可用 ----
+  // ---- 聚合显示（重合值归并）：纯点、maplibre、原始点模式的图层才可用 / Coincident clustering: available only for pure-point MapLibre layers in 'points' mode ----
   const canCluster = layer.geometryTypes.length > 0
     && layer.geometryTypes.every((g) => g === 'Point' || g === 'MultiPoint')
     && layer.renderer !== 'deck'
     && (layer.mode ?? 'points') === 'points'
-  /** 聚合显示当前开关（跟随图层摘要：乐观更新与 1s 轮询都会刷新这个 prop）。 */
+  /** 聚合显示当前开关（跟随图层摘要：乐观更新与 1s 轮询都会刷新这个 prop）。 / Current cluster enabled state (follows layer summary from optimistic updates and 1s polling). */
   const clusterOn = layer.cluster === true
 
-  // ---- 单一符号与通用样式草稿 ----
+  // ---- 单一符号与通用样式草稿 / Single-symbol & common visual style draft ----
   const [draft, setDraft] = useState<LayerVisualStyle>(() => resolveInitialStyle(layer))
-  // ---- 主要符号系统模式（单一符号 | 分级色彩） ----
+  // ---- 主要符号系统模式（单一符号 | 分级色彩） / Primary symbology mode (single | graduated) ----
   const [mode, setMode] = useState<SymbologyMode>(() =>
     layer.thematic && layer.thematic.method !== 'category' ? 'graduated' : 'single',
   )
-  /** 主要符号系统展示态：聚合开启时第三张卡片激活（与单一/分级互斥）。 */
+  /** 主要符号系统展示态：聚合开启时第三张卡片激活（与单一/分级互斥）。 / Active primary symbology card: 'cluster' overrides single/graduated when clustering is on. */
   const activeMode: SymbologyMode = clusterOn ? 'cluster' : mode
-  // ---- 分级色彩草稿状态 ----
+  // ---- 分级色彩草稿状态 / Graduated colors draft state ----
   const [gradField, setGradField] = useState<string>(() => layer.thematic?.field || numericFields[0] || '')
   const [gradMethod, setGradMethod] = useState<GraduatedMethod>(() =>
     layer.thematic?.method === 'quantile' || layer.thematic?.method === 'equal' ? layer.thematic.method : 'jenks',
@@ -144,13 +149,13 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const [gradSpec, setGradSpec] = useState<ThematicSpec | undefined>(() => layer.thematic)
   const [gradErr, setGradErr] = useState<string>('')
   const [gradBusy, setGradBusy] = useState<boolean>(false)
-  /** 图 2 风格的「填充对象」选择：'all' 表示全部级，数字下标表示指定某一级。 */
+  /** 图 2 风格的「填充对象」选择：'all' 表示全部级，数字下标表示指定某一级。 / Target class selector for fill override: 'all' for all classes, or numeric index for a single class. */
   const [fillTarget, setFillTarget] = useState<'all' | number>('all')
 
-  // ---- 叠加图表符号草稿 ----
+  // ---- 叠加图表符号草稿 / Overlay chart symbol draft ----
   const [chartDraft, setChartDraft] = useState<ChartSymbolSpec | undefined>(() => layer.chartSymbol)
 
-  // ---- 聚合显示（重合值）草稿：跟随图层摘要回显，输入期本地保护 ----
+  // ---- 聚合显示（重合值）草稿：跟随图层摘要回显，输入期本地保护 / Cluster tolerance draft: follows layer summary with local edit guard ----
   const [tolDraft, setTolDraft] = useState<string>(() => String(layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M))
 
   const lastEditAtRef = useRef<number>(0)
@@ -194,7 +199,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     })
   }
 
-  // ---- 聚合显示（重合值归并）提交：乐观更新（用缓存数据重建气泡）+ 落盘 update-props ----
+  // ---- 聚合显示（重合值归并）提交：乐观更新（用缓存数据重建气泡）+ 落盘 update-props / Submit cluster settings: optimistic bubble rebuild from cache + persist via update-props ----
   const sendClusterPersist = (layerId: string, patch: { cluster?: boolean; clusterTolerance?: number }): void => {
     void fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
       method: 'POST',
@@ -205,13 +210,13 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     })
   }
 
-  /** 开关是离散动作：立即乐观重建 + 落盘，无需防抖。 */
+  /** 开关是离散动作：立即乐观重建 + 落盘，无需防抖。 / Toggle is discrete: rebuild optimistically and persist immediately without debounce. */
   const applyCluster = (patch: { cluster?: boolean; clusterTolerance?: number }): void => {
     onOptimisticCluster(layer.id, patch)
     sendClusterPersist(layer.id, patch)
   }
 
-  /** 重合值输入：防抖 180ms 提交，连续敲键盘只触发一次气泡重建与一次落盘。 */
+  /** 重合值输入：防抖 180ms 提交，连续敲键盘只触发一次气泡重建与一次落盘。 / Debounce tolerance input by 180ms so rapid typing triggers a single bubble rebuild and persist. */
   const commitTolerance = (raw: string): void => {
     const n = Math.round(Number(raw))
     const tol = Number.isFinite(n) && n > 0 ? Math.max(1, Math.min(10_000, n)) : DEFAULT_CLUSTER_TOLERANCE_M
@@ -258,7 +263,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     }
   }
 
-  // 切换绑定图层时重置草稿并冲刷上一层队列
+  // 切换绑定图层时重置草稿并冲刷上一层队列 / Flush pending edits for previous layer and reset drafts when bound layer changes
   useEffect(() => {
     if (lastLayerIdRef.current !== layer.id) {
       flushPending()
@@ -297,7 +302,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
 
   useEffect(() => () => flushPending(), [])
 
-  // ---- 提交单一符号/通用视觉样式 ----
+  // ---- 提交单一符号/通用视觉样式 / Commit single-symbol & common visual style ----
   const commitStyle = (next: LayerVisualStyle, opts: { clearThematic?: boolean; immediate?: boolean } = {}): void => {
     const clearThematic = opts.clearThematic === true
     lastEditAtRef.current = Date.now()
@@ -329,7 +334,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     }, PERSIST_DEBOUNCE_MS)
   }
 
-  // ---- 提交分级色彩到 Host 计算断点与着色 ----
+  // ---- 提交分级色彩到 Host 计算断点与着色 / Submit graduated color request to host to compute class breaks & palette ----
   const requestGraduated = async (params: {
     field: string
     method: GraduatedMethod
@@ -382,7 +387,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     if (nextMode === activeMode) return
     setGradErr('')
     if (nextMode === 'cluster') {
-      // 开启「聚合显示」：与分级色彩互斥，先清专题配色；气泡按重合值归并（重合值默认 100 米，可调）
+      // 开启「聚合显示」：与分级色彩互斥，先清专题配色；气泡按重合值归并（重合值默认 100 米，可调） / Enable clustering: mutually exclusive with graduated colors -> clear thematic first; merge coincident points within tolerance (default 100m)
       if (layer.thematic) {
         lastEditAtRef.current = Date.now()
         setGradSpec(undefined)
@@ -396,7 +401,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       applyCluster({ cluster: true, clusterTolerance: layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M })
       return
     }
-    // 从聚合显示切回单一/分级：关闭聚合（mode 状态只记单一/分级，聚合激活态由 clusterOn 派生）
+    // 从聚合显示切回单一/分级：关闭聚合（mode 状态只记单一/分级，聚合激活态由 clusterOn 派生） / Switch back from cluster to single/graduated: disable clustering (active cluster state derives from clusterOn)
     if (clusterOn) applyCluster({ cluster: false })
     setMode(nextMode)
     if (nextMode === 'single') {
@@ -410,7 +415,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       }).catch(() => {})
       return
     }
-    // 切换至「分级色彩」：默认给一个不透明一点的填充可见度（若当前为极淡 15%，用户可再微调）
+    // 切换至「分级色彩」：默认给一个不透明一点的填充可见度（若当前为极淡 15%，用户可再微调） / Switch to graduated colors: boost fillOpacity to 0.72 if currently very faint (< 0.25)
     const targetField = gradField && numericFields.includes(gradField) ? gradField : (numericFields[0] ?? '')
     if (!targetField) {
       setGradErr(t('style.gradNoNumericFields'))
@@ -451,7 +456,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const onSelectGradRamp = (rampId: string): void => {
     setGradRamp(rampId)
     if (gradSpec && gradSpec.field === gradField) {
-      // 乐观即时刷新颜色，同时落盘
+      // 乐观即时刷新颜色，同时落盘 / Refresh ramp colors optimistically and persist to host
       const nextColors = sampleContinuousRamp(rampId, gradSpec.colors.length, gradReversed)
       const nextSpec: ThematicSpec = { ...gradSpec, colors: nextColors, ramp: rampId, reversed: gradReversed }
       lastEditAtRef.current = Date.now()
@@ -503,7 +508,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     })
   }
 
-  // ---- 单一符号控件回调 ----
+  // ---- 单一符号控件回调 / Single-symbol control callbacks ----
   const onSelectPreset = (presetId: StylePresetId): void => {
     const next = applyPresetToStyle(presetId, draft)
     commitStyle(next, { clearThematic: true, immediate: true })
@@ -536,7 +541,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     commitStyle({ ...draft, labelColor, labelHaloColor: autoHaloColor(labelColor) })
   }
 
-  // ---- 叠加图表符号回调 ----
+  // ---- 叠加图表符号回调 / Overlay chart symbol callbacks ----
   const commitChart = (next: ChartSymbolSpec | undefined, immediate = false): void => {
     lastChartEditAtRef.current = Date.now()
     setChartDraft(next)
@@ -639,7 +644,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       </div>
 
       <div className={styles.styleDrawerBody}>
-        {/* 0. 主要符号系统切换：单一符号 | 分级色彩 | 聚合显示（纯点图层） */}
+        {/* 0. 主要符号系统切换：单一符号 | 分级色彩 | 聚合显示（纯点图层） / 0. Primary symbology switcher: Single Symbol | Graduated Colors | Cluster (point layers) */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.symbologyTitle')}</div>
           <div
@@ -686,7 +691,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </div>
         </section>
 
-        {/* 1A. 单一符号：8 套着色方案预设 */}
+        {/* 1A. 单一符号：8 套着色方案预设 / 1A. Single Symbol: 8 color scheme presets */}
         {activeMode === 'single' && (
           <section className={styles.styleSection}>
             <div className={styles.styleSectionTitle}>{t('style.presetsTitle')}</div>
@@ -720,7 +725,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </section>
         )}
 
-        {/* 1B. 分级色彩：字段、方法、分类数、8 套连续色带 + 反转色带 + 单级重改填充色 */}
+        {/* 1B. 分级色彩：字段、方法、分类数、8 套连续色带 + 反转色带 + 单级重改填充色 / 1B. Graduated Colors: field, method, class count, 8 continuous ramps + reverse + per-class color override */}
         {activeMode === 'graduated' && (
           <section className={styles.styleSection}>
             {numericFields.length === 0 ? (
@@ -811,7 +816,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
 
                 {gradErr && <div className={styles.styleError}>{gradErr}</div>}
 
-                {/* 分级区间列表：每级点击色块直接重新改填充颜色 */}
+                {/* 分级区间列表：每级点击色块直接重新改填充颜色 / Graduated class list: click swatch on each class to override its fill color */}
                 {gradSpec && gradSpec.colors.length > 0 && (
                   <>
                     <div className={styles.styleClassList}>
@@ -835,7 +840,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
                       ))}
                     </div>
 
-                    {/* 图 2 风格：填充对象快捷改色（所有分类 / 任意单级） */}
+                    {/* 图 2 风格：填充对象快捷改色（所有分类 / 任意单级） / Quick fill override box (all classes or any single class) */}
                     <div className={styles.styleFillOverrideBox}>
                       <div className={styles.styleRow}>
                         <span className={styles.styleRowLabel}>{t('style.gradFillTarget')}</span>
@@ -871,7 +876,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </section>
         )}
 
-        {/* 1C. 聚合显示（纯点图层）：开关 + 重合值（米）+ 重合统计提示；放大不拆散、点击气泡看明细 */}
+        {/* 1C. 聚合显示（纯点图层）：开关 + 重合值（米）+ 重合统计提示；放大不拆散、点击气泡看明细 / 1C. Coincident cluster (pure-point layers): toggle + tolerance (m) + stats; stays merged on zoom, click bubble for details */}
         {canCluster && activeMode === 'cluster' && (
           <section className={styles.styleSection}>
             <div className={styles.styleRow}>
@@ -923,7 +928,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </section>
         )}
 
-        {/* 2. 边界显示（地名标注已移到图层面板的右键菜单「显示标注」） */}
+        {/* 2. 边界显示（地名标注已移到图层面板的右键菜单「显示标注」） / 2. Border visibility (feature labels moved to LayerPanel "Show Labels" context submenu) */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.borderSection')}</div>
 
@@ -941,7 +946,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </div>
         </section>
 
-        {/* 3. 填充透明度 & 描边宽度 */}
+        {/* 3. 填充透明度 & 描边宽度 / 3. Fill opacity & stroke width */}
         <section className={styles.styleSection}>
           <div className={styles.styleSliderRow} title={isLineOnly ? t('style.fillOnlyPolygonOrPoint') : undefined}>
             <span className={`${styles.styleSliderLabel}${isLineOnly ? ` ${styles.styleMuted}` : ''}`}>
@@ -977,7 +982,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </div>
         </section>
 
-        {/* 4. 自定义颜色（单一符号：线条/填充/地名；分级色彩：线条/地名） */}
+        {/* 4. 自定义颜色（单一符号：线条/填充/地名；分级色彩：线条/地名） / 4. Custom colors (Single: stroke/fill/label; Graduated/Cluster: stroke/label) */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.customColors')}</div>
           <div className={activeMode === 'single' ? styles.styleColorGrid : styles.styleColorGridTwo}>
@@ -1028,7 +1033,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </div>
         </section>
 
-        {/* 5. 叠加图表符号（图 3：饼形/条形、多字段、按总和缩放/固定、4 种标注、背景与轮廓） */}
+        {/* 5. 叠加图表符号（图 3：饼形/条形、多字段、按总和缩放/固定、4 种标注、背景与轮廓） / 5. Overlay chart symbols (pie/bar, multi-field, sum-scaled/fixed size, 4 label modes, background & outline) */}
         <section className={styles.styleSection}>
           <div className={styles.styleRow}>
             <span className={styles.styleSectionTitle}>{t('style.chartSection')}</span>
@@ -1118,7 +1123,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
                 </button>
               </div>
 
-              {/* 大小（按总和缩放 / 固定） */}
+              {/* 大小（按总和缩放 / 固定） / Size (scaled by sum / fixed) */}
               <div className={styles.styleRow}>
                 <span className={styles.styleRowLabel}>{t('style.chartSize')}</span>
                 <select
@@ -1184,7 +1189,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
                 </div>
               )}
 
-              {/* 标注（无 / Value / 百分比 / Value 和百分比） */}
+              {/* 标注（无 / Value / 百分比 / Value 和百分比） / Chart labels (None / Value / Percent / Value & Percent) */}
               <div className={styles.styleRow}>
                 <span className={styles.styleRowLabel}>{t('style.chartLabel')}</span>
                 <select
@@ -1199,7 +1204,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
                 </select>
               </div>
 
-              {/* 背景与轮廓 */}
+              {/* 背景与轮廓 / Background & outline */}
               <div className={styles.styleRow}>
                 <label className={styles.styleCheckLabel}>
                   <input

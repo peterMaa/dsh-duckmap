@@ -4,6 +4,12 @@
  * - 每层可编辑导出文件名（默认 `{图层名}_export.geojson`）；
  * - 单一主按钮：「导出 GeoJSON 并上图」——写入当前 DSH 会话工作区目录并自动作为新图层上图；
  * - 导出成功后经 `onExported(files, workDir)` 回调上层（预填 `所选空间要素已导出：{图层名}_export.geojson` 到对话输入框）。
+ *
+ * "Export Features" dialog (aligned with RustGIS clean modal style + multi-layer selection spec):
+ * - Lists all layers that currently have selected features, all checked by default;
+ * - Editable export filename per layer (defaults to `{layerName}_export.geojson`);
+ * - Single primary action: "Export GeoJSON & Add to Map" — writes to current DSH workspace and loads as new layer;
+ * - Invokes `onExported(files, workDir)` on success to prefill the chat composer.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
@@ -33,13 +39,13 @@ export interface ExportFeaturesDialogProps {
   onExported?: (files: ExportedFeatureFile[], workDir: string) => void
 }
 
-/** 构造默认导出文件名 `{图层名}_export.geojson`。 */
+/** 构造默认导出文件名 `{图层名}_export.geojson`。 / Build default export filename `{layerName}_export.geojson`. */
 function defaultFileName(layerName: string): string {
   const clean = layerName.trim().replace(/[\\/:*?"<>|]/g, '_') || 'layer'
   return `${clean}_export.geojson`
 }
 
-/** 提交前确保文件名带 .geojson 后缀且不含非法路径字符。 */
+/** 提交前确保文件名带 .geojson 后缀且不含非法路径字符。 / Ensure filename has .geojson suffix and no illegal path characters before submission. */
 function normalizeGeoJsonName(raw: string, fallbackLayerName: string): string {
   const trimmed = raw.trim().replace(/[\\/:*?"<>|]/g, '_')
   if (!trimmed) return defaultFileName(fallbackLayerName)
@@ -72,7 +78,7 @@ export function ExportFeaturesDialog(props: ExportFeaturesDialogProps): JSX.Elem
   const [error, setError] = useState('')
   const wasOpenRef = useRef(false)
 
-  // 仅在弹窗从关 → 开时初始化全选与默认文件名，避免后台轮询刷新 layers 冲掉用户正在编辑的文件名与勾选
+  // 仅在弹窗从关 → 开时初始化全选与默认文件名，避免后台轮询刷新 layers 冲掉用户正在编辑的文件名与勾选 / Initialize check-all and default filenames only on closed -> open transition so background polling doesn't overwrite user edits
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
@@ -90,7 +96,7 @@ export function ExportFeaturesDialog(props: ExportFeaturesDialogProps): JSX.Elem
     setFileNames(nextNames)
   }, [open, selectedItems])
 
-  // 打开期间若有图层被外部删除，仅剔除失效勾选 ID，保留用户已编辑文件名
+  // 打开期间若有图层被外部删除，仅剔除失效勾选 ID，保留用户已编辑文件名 / While open, prune removed layer IDs without overwriting user-edited filenames
   useEffect(() => {
     if (!open) return
     const valid = new Set(selectedItems.map((s) => s.layerId))
@@ -197,7 +203,7 @@ export function ExportFeaturesDialog(props: ExportFeaturesDialogProps): JSX.Elem
             className={styles.modalClose}
             disabled={busy}
             onClick={onClose}
-            aria-label="Close"
+            aria-label={isEn ? 'Close' : '关闭'}
           >
             ×
           </button>

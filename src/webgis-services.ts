@@ -3,12 +3,17 @@
  *
  * **不含 node 内置模块**（客户端会 import 本模块的类型/逻辑），文件 I/O 在
  * `webgis-services-io.ts`（仅 host 侧）。持久化 `~/.dsh/webgis-services.json`。
+ *
+ * Overlay map services (WMTS / WMS / XYZ) pure logic: validation, manifest CRUD and parsing.
+ *
+ * **No node built-ins** (the client imports this module's types/logic); file I/O lives in
+ * `webgis-services-io.ts` (host side only). Persists to `~/.dsh/webgis-services.json`.
  */
 
 export interface OverlayService {
   id: string
   name: string
-  /** xyz=普通瓦片；wmts=Web-Mercator KVP 模板（{z}/{x}/{y}）；wms=GetMap 模板（maplibre 替换 {bbox-epsg-3857}）。 */
+  /** xyz=普通瓦片；wmts=Web-Mercator KVP 模板（{z}/{x}/{y}）；wms=GetMap 模板（maplibre 替换 {bbox-epsg-3857}）。 / xyz = plain tiles; wmts = Web-Mercator KVP template ({z}/{x}/{y}); wms = GetMap template (maplibre substitutes {bbox-epsg-3857}). */
   kind: 'xyz' | 'wmts' | 'wms'
   url: string
   tileSize?: number
@@ -17,7 +22,7 @@ export interface OverlayService {
 
 const KINDS = new Set<string>(['xyz', 'wmts', 'wms'])
 
-/** 解析文件内容为服务清单；非法/缺失字段的条目丢弃。 */
+/** 解析文件内容为服务清单；非法/缺失字段的条目丢弃。 / Parse file contents into a service manifest; entries with invalid or missing fields are dropped. */
 export function parseServices(raw: string): OverlayService[] {
   try {
     const parsed = JSON.parse(raw) as { services?: unknown }
@@ -33,7 +38,7 @@ export function parseServices(raw: string): OverlayService[] {
   }
 }
 
-/** 校验并归一化一条服务输入（来自设置卡片）；`id` 可选（新增时由 nextServiceId 生成）。 */
+/** 校验并归一化一条服务输入（来自设置卡片）；`id` 可选（新增时由 nextServiceId 生成）。 / Validate and normalize one service input from the settings card; `id` is optional (nextServiceId generates one on insert). */
 export function validateService(input: unknown): { ok: true; svc: OverlayService } | { ok: false; message: string } {
   const raw = (input ?? {}) as { id?: unknown; name?: unknown; kind?: unknown; url?: unknown; tileSize?: unknown; visible?: unknown }
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 200) : ''
@@ -61,7 +66,7 @@ export function validateService(input: unknown): { ok: true; svc: OverlayService
   }
 }
 
-/** 新增/替换一条服务（有 id 且已存在 → 原位替换；否则追加）。 */
+/** 新增/替换一条服务（有 id 且已存在 → 原位替换；否则追加）。 / Insert or replace a service (existing id -> replace in place; otherwise append). */
 export function upsertService(list: OverlayService[], svc: OverlayService): OverlayService[] {
   const id = svc.id || nextServiceId(list)
   const entry = { ...svc, id }
@@ -74,17 +79,17 @@ export function upsertService(list: OverlayService[], svc: OverlayService): Over
   return [...list, entry]
 }
 
-/** 删除指定 id 的服务。 */
+/** 删除指定 id 的服务。 / Remove the service with the given id. */
 export function removeService(list: OverlayService[], id: string): OverlayService[] {
   return list.filter((s) => s.id !== id)
 }
 
-/** 切换指定 id 服务的可见性。 */
+/** 切换指定 id 服务的可见性。 / Toggle visibility of the service with the given id. */
 export function setServiceVisibility(list: OverlayService[], id: string, visible: boolean): OverlayService[] {
   return list.map((s) => (s.id === id ? { ...s, visible } : s))
 }
 
-/** 生成下一个服务 id（`svc-<n>`，取现有最大数字后缀 +1）。 */
+/** 生成下一个服务 id（`svc-<n>`，取现有最大数字后缀 +1）。 / Generate the next service id (`svc-<n>`: largest existing numeric suffix + 1). */
 export function nextServiceId(list: OverlayService[]): string {
   let max = 0
   for (const s of list) {

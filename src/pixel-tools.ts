@@ -1,23 +1,23 @@
 /**
- * 像素↔经纬度换算工具（`webgis_project` / `webgis_unproject`）。
+ * 像素↔经纬度换算工具（`webgis_project` / `webgis_unproject`）。 / Pixel <-> lng/lat conversion tools (`webgis_project` / `webgis_unproject`).
  *
- * ## ⚠️ 已停止开放（2026-09-13 用户决定）
+ * ## ⚠️ 已停止开放（2026-09-13 用户决定） / ## ⚠️ No longer exposed (user decision, 2026-09-13)
  *
- * `index.ts` **默认不调用本模块**（`PIXEL_TOOLS_ENABLED = false`）。代码保留，只是不注册成工具、
- * 模型看不到。要重新开放，把那个常量改成 `true` 即可。
+ * `index.ts` **默认不调用本模块**（`PIXEL_TOOLS_ENABLED = false`）。代码保留，只是不注册成工具、 / `index.ts` **does not call this module by default** (`PIXEL_TOOLS_ENABLED = false`). The code is kept but not registered as tools,
+ * 模型看不到。要重新开放，把那个常量改成 `true` 即可。 / so the model cannot see it. To re-enable, set that constant to `true`.
  *
- * ## 为什么关掉
- * 实测**视觉模型不具备像素坐标测量能力**（16% 图宽 ≈ 234m 误差），而程序化像素扫描 ≈11m，
- * 好一个数量级。让模型估像素、再用这两个工具换算，这条路本身不成立 —— 误差主要来自模型那一侧，
- * 不是换算公式。视觉功能只保留「识别语义」（这是什么地方 / 图上有什么）。
+ * ## 为什么关掉 / ## Why it was disabled
+ * 实测**视觉模型不具备像素坐标测量能力**（16% 图宽 ≈ 234m 误差），而程序化像素扫描 ≈11m， / Measured results show the **vision model cannot measure pixel coordinates** (~234m error at 16% image width), while programmatic pixel scanning is ~11m,
+ * 好一个数量级。让模型估像素、再用这两个工具换算，这条路本身不成立 —— 误差主要来自模型那一侧， / an order of magnitude better. Letting the model estimate pixels and then converting with these tools does not work — the error comes mainly from the model,
+ * 不是换算公式。视觉功能只保留「识别语义」（这是什么地方 / 图上有什么）。 / not the conversion formula. Vision features keep only "semantic recognition" (what place this is / what is on the map).
  *
- * ## 保留代码的原因
- * `projectLngLatToCss` / `unprojectCssToLngLat`（`geo.ts`）**不能删** —— `screenshot-utils.ts`
- * 算截图地理范围还在用；`PickScreenshot` 的 viewport/scale 也是截图链路的公共产物。
- * 所以摘掉的只是「把换算暴露给模型」这一层。
+ * ## 保留代码的原因 / ## Why the code is kept
+ * `projectLngLatToCss` / `unprojectCssToLngLat`（`geo.ts`）**不能删** —— `screenshot-utils.ts` / `projectLngLatToCss` / `unprojectCssToLngLat` (`geo.ts`) **must not be deleted** — `screenshot-utils.ts` still uses them
+ * 算截图地理范围还在用；`PickScreenshot` 的 viewport/scale 也是截图链路的公共产物。 / to compute screenshot geographic extents; `PickScreenshot`'s viewport/scale are also shared outputs of the screenshot pipeline.
+ * 所以摘掉的只是「把换算暴露给模型」这一层。 / So only the layer that "exposes conversions to the model" was removed.
  *
- * ⚠️ 停止开放后 `webgis_get_pick` 的返回文案里**不得再提示模型去调这两个工具**（否则模型会
- * 对着不存在的工具名产生幻觉 —— 见 ARCHITECTURE §6「工具描述必须与代码一致」）。
+ * ⚠️ 停止开放后 `webgis_get_pick` 的返回文案里**不得再提示模型去调这两个工具**（否则模型会 / ⚠️ After disabling, the `webgis_get_pick` response text **must not suggest that the model call these two tools** (otherwise the model would
+ * 对着不存在的工具名产生幻觉 —— 见 ARCHITECTURE §6「工具描述必须与代码一致」）。 / hallucinate non-existent tool names — see ARCHITECTURE §6 "tool descriptions must match the code").
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -26,9 +26,9 @@ import type { WebgisState } from './session-state.js'
 import { text } from './wait-utils.js'
 
 /**
- * 注册像素换算工具（`webgis_project` / `webgis_unproject`）。
+ * 注册像素换算工具（`webgis_project` / `webgis_unproject`）。 / Register pixel conversion tools (`webgis_project` / `webgis_unproject`).
  *
- * @param stateFor 按会话解析状态；两个工具都读该会话最近一次截图（`pick.screenshot`）。
+ * @param stateFor 按会话解析状态；两个工具都读该会话最近一次截图（`pick.screenshot`）。 / @param stateFor Resolves state per session; both tools read that session's most recent screenshot (`pick.screenshot`).
  */
 export function registerPixelTools(
   ctx: Context,

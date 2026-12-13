@@ -21,6 +21,11 @@ export interface LayerExportModalProps {
  * - 格式：GeoJSON / CSV / Shapefile (ZIP)
  * - 当图层存在选中要素时可勾选「仅导出当前选中要素」
  * - 支持自定义文件名，并支持「导出到工作区」或「下载到本地」
+ *
+ * Context menu "Export Features..." single-layer export modal:
+ * - Formats: GeoJSON / CSV (WKT) / Shapefile (ZIP)
+ * - Optional "Export selected features only" checkbox when the layer has active selections
+ * - Custom filename with choice of exporting to workspace or downloading locally
  */
 export function LayerExportModal({
   layer,

@@ -23,6 +23,12 @@ export interface AddOnlineServiceModalProps {
  * 2) WMS / WMTS / XYZ：手填或从插件设置「在线地图服务」目录快速选择，作为当前地图的栅格图层叠加；
  * 3) S3：公开 S3 桶或预签名 URL（GeoJSON / CSV / GeoParquet）；
  * 4) 3D Tiles：公开 URL / Cesium Ion / Google 3D / 本地目录（原入口迁入）。
+ *
+ * Unified "Add ▸ Online Service" modal for the layer module:
+ * 1) URL: a public GeoJSON / Trips JSON / CSV / tileset.json address;
+ * 2) WMS / WMTS / XYZ: enter manually or pick from the "Online Map Services" catalog in plugin settings, overlaid as raster layers on the current map;
+ * 3) S3: a public S3 bucket or presigned URL (GeoJSON / CSV / GeoParquet);
+ * 4) 3D Tiles: public URL / Cesium Ion / Google 3D / local directory (migrated from the former entry point).
  */
 export function AddOnlineServiceModal({
   open,
@@ -36,7 +42,7 @@ export function AddOnlineServiceModal({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  // URL / S3 / WMS 状态
+  // URL / S3 / WMS 状态 / URL / S3 / WMS state
   const [urlInput, setUrlInput] = useState('')
   const [layerName, setLayerName] = useState('')
   const [rasterKind, setRasterKind] = useState<'wms' | 'wmts' | 'xyz'>('wms')
@@ -44,7 +50,7 @@ export function AddOnlineServiceModal({
   const [opacity, setOpacity] = useState('0.9')
   const [catalogServices, setCatalogServices] = useState<CatalogMapService[]>([])
 
-  // 3D Tiles 状态
+  // 3D Tiles 状态 / 3D Tiles state
   const [t3Provider, setT3Provider] = useState<Tile3DProvider>('url')
   const [t3Url, setT3Url] = useState('')
   const [t3IonId, setT3IonId] = useState('')

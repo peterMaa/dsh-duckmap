@@ -60,7 +60,7 @@ export const ESRI_TOPO_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/serv
 export const ESRI_STREET_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
 export const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 
-/** 内置在线地图服务目录（只读）。 */
+/** 内置在线地图服务目录（只读）。 / Built-in online map service catalog (read-only). */
 export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
   {
     id: 'default',
@@ -182,7 +182,7 @@ function isHttpUrl(u: string): boolean {
   return /^https?:\/\/\S+/i.test(u)
 }
 
-/** 校验并归一化一条自定义地图服务。 */
+/** 校验并归一化一条自定义地图服务。 / Validate and normalize one custom map service. */
 export function validateCustomMapService(
   input: unknown,
 ): { ok: true; service: CustomMapService } | { ok: false; message: string } {
@@ -280,7 +280,7 @@ export function removeCustomMapService(list: CustomMapService[], id: string): Cu
   return list.filter((x) => x.id !== id)
 }
 
-/** 将旧版 `~/.dsh/webgis-services.json` 中的叠加服务无损迁移为自定义在线地图服务。 */
+/** 将旧版 `~/.dsh/webgis-services.json` 中的叠加服务无损迁移为自定义在线地图服务。 / Losslessly migrate overlay services from a legacy `~/.dsh/webgis-services.json` into custom online map services. */
 export function migrateOverlayToCustomServices(overlays: OverlayService[]): CustomMapService[] {
   const out: CustomMapService[] = []
   const seen = new Set<string>()
@@ -332,7 +332,7 @@ export function catalogServiceToBaseMapDef(s: CatalogMapService): BaseMapDef {
   }
 }
 
-/** 构建完整在线地图服务目录（内置服务 + 自定义服务）。 */
+/** 构建完整在线地图服务目录（内置服务 + 自定义服务）。 / Build the full online map service catalog (built-in services + custom services). */
 export function buildFullServiceCatalog(
   customServices: CustomMapService[],
   opts?: { tiandituVector?: boolean; tiandituImagery?: boolean },
@@ -346,7 +346,7 @@ export function buildFullServiceCatalog(
   return [...builtins, ...customServices.map(customToCatalogService)]
 }
 
-/** 构造一条用于连通性测试的具体请求 URL（替换瓦片/BBOX/密钥占位符）。 */
+/** 构造一条用于连通性测试的具体请求 URL（替换瓦片/BBOX/密钥占位符）。 / Build a concrete request URL for a connectivity test (substitutes tile/BBOX/key placeholders). */
 export function sampleTileUrlForTest(url: string, kind: CustomServiceKind, tiandituKey = ''): string {
   let out = url.replaceAll('{tk}', encodeURIComponent(tiandituKey))
   if (kind === 'style') return out

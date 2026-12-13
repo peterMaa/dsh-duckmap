@@ -1,6 +1,8 @@
 /**
  * 出图结果上传 / 最近一次出图下载：export-image（POST）/ attachment（GET）。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
+ * Map export upload & latest export download routes: export-image (POST) / attachment (GET).
+ * Extracted from src/index.ts monolithic route handler with zero behavior changes.
  */
 import {
   download, exportName, json, jsonError, MAX_PICK_BODY, notFound, readBody,
@@ -9,15 +11,15 @@ import { decodeDataUrl } from './screenshot-utils.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
 export const handleExportImage: RouteHandler = (req, res, _url, _pathname, _sessionId, state, api) => {
-  // 出图结果上传：客户端把合成好的 PNG dataUrl 传回 → 附件持久化 + 存最近一次出图。
-  // 带 seq（来自 exportRequest）则通知等待中的 webgis_export_map；不带（GUI 手动导出）也给 AI 用 get_export_map 取。
+  // 出图结果上传：客户端把合成好的 PNG dataUrl 传回 → 附件持久化 + 存最近一次出图。 / Upload exported map image: client posts composited PNG dataUrl -> persist as attachment and store latest export.
+  // 带 seq（来自 exportRequest）则通知等待中的 webgis_export_map；不带（GUI 手动导出）也给 AI 用 get_export_map 取。 / If seq is present (from exportRequest), notify waiting webgis_export_map; otherwise (manual GUI export), store for AI retrieval via get_export_map.
   return void (async () => {
     try {
       const raw = await readBody(req, MAX_PICK_BODY)
       const data = JSON.parse(raw) as {
         seq?: unknown; title?: unknown; width?: unknown; height?: unknown; dataUrl?: unknown; cancelSeq?: unknown
       }
-      // 用户关掉了出图弹窗：解除等待（只在 seq 对得上当前请求时才认，避免误取消后来的请求）。
+      // 用户关掉了出图弹窗：解除等待（只在 seq 对得上当前请求时才认，避免误取消后来的请求）。 / User closed export modal: unblock waiter (only if cancelSeq matches active request to avoid canceling a newer request).
       const cancelSeq = Number(data.cancelSeq)
       if (Number.isInteger(cancelSeq) && cancelSeq > 0) {
         if (state.exportRequest && state.exportRequest.seq === cancelSeq) {
@@ -46,7 +48,7 @@ export const handleExportImage: RouteHandler = (req, res, _url, _pathname, _sess
 }
 
 export const handleAttachment: RouteHandler = (req, res, _url, _pathname, _sessionId, state, api) => {
-  // 最近一次出图 PNG 下载（取字节，走附件存储；给外部/AI 使用）。
+  // 最近一次出图 PNG 下载（取字节，走附件存储；给外部/AI 使用）。 / Download latest exported map PNG (reads bytes from attachment storage for external/AI use).
   return void (async () => {
     try {
       const img = state.exportImage

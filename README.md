@@ -1,18 +1,14 @@
 # DuckMap
 
-A WebGIS plugin for **DeepSeek Harness (DSH)** that embeds an interactive map directly
-inside the conversation: load data in one tap, inspect and style layers visually, run
-spatial analysis through dialogue, and exchange projects seamlessly with **RustGIS**.
+A DuckDB + WebGIS plugin for **DeepSeek Harness (DSH)** that embeds an interactive spatial analysis workspace directly inside the conversation: load data in one tap, inspect and style layers visually, run spatial compute through natural dialogue, and exchange projects seamlessly with **RustGIS**.
 
-This repository is a fork of [`dsh-webgis`](https://github.com/Mekansm1/DSH-WebGIS) by
-**Frank Wang**, evolved around **one-tap mapping** — minimizing the distance between
-"I have a file or table" and "it is styled, analyzed, and exportable on the map".
+DuckMap is built around **one-tap mapping** — minimizing the distance between *"I have files, tables, or spatial databases"* and *"They are styled, filtered, analyzed, and publication-ready on an interactive map"*. Through **Interactive Analysis**, humans and AI agents collaborate to explore spatiotemporal patterns while making model outputs directly verifiable on the map.
 
-- Every tool result becomes a live layer that subsequent tools and UI controls can keep processing.
-- Large datasets stay smooth: count first, render in tiers via DuckDB + GeoArrow + deck.gl, materialize on demand.
-- Rich cartography right in the browser: 8 single-symbol presets, graduated choropleth ramps, and HiDPI pie/bar chart overlays.
-- Bidirectional **RustGIS (`.rgis` / `.rgisx` / `.rgispkg`)** project interoperability and publication-ready PNG map export.
-- Vector basemaps are readable data: rivers, roads, buildings, place names, and POIs can be extracted from the current view into analyzable layers.
+- **Live layer pipeline**: every tool output becomes an interactive map layer that subsequent tools and UI controls can keep refining.
+- **Smooth massive-data engine**: count first, render in tiers via DuckDB + GeoArrow + deck.gl, and materialize on demand.
+- **Desktop-grade cartography in the browser**: 8 single-symbol presets, graduated choropleth ramps, HiDPI pie/bar chart overlays, coincident-point clustering, animated `TripsLayer` trajectories, and `Tile3DLayer` 3D scenes.
+- **Full layer & query governance**: layer groups, cross-session copy/paste, per-layer `0–24` zoom visibility ranges, selectability locks, and persistent SQL `WHERE` definition queries shared across rendering, tables, exports, statistics, and AI tools.
+- **Bidirectional RustGIS interoperability**: save one-click workspace bundles or `.rgis` / `.rgispkg` projects (preserving basemaps, groups, styles, and filters) and produce publication-ready multi-layout PNG map exports.
 
 Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
@@ -22,19 +18,19 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
 | Item | Requirement |
 | --- | --- |
+| Plugin Version | `0.2.2.1` |
 | DSH | `0.2.2` line — built and verified against `0.2.2-rc.5` |
 | Node.js | `>= 24.9.0` |
-| DSH surface | Web profile (`webServer` service) |
-| DuckDB runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
+| DSH Surface | Web profile (`webServer` service) |
+| DuckDB Runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
 
-The plugin identifier is **`dsh-duckmap`** (display name **DuckMap**) everywhere: package
-name, loader row in `cordis.patch.yml`, browser module id, and map surface registration.
+The plugin identifier is **`dsh-duckmap`** (display name **DuckMap**) across `package.json`, `cordis.patch.yml`, browser module ids, and map surface registration.
 
 ---
 
-## Install
+## Installation
 
-This fork is installed from a local checkout (not published to npm):
+Install from a local checkout:
 
 ```bash
 git clone https://github.com/peterMaa/dsh-duckmap.git
@@ -43,121 +39,95 @@ npm install
 npm run build
 ```
 
-Then, in DSH:
+Then register it in DeepSeek Harness:
 
-1. **Plugins** → **Add plugin** → select the checkout directory above (containing `package.json` and `lib/`).
-2. Restart DSH or start a new session to load the plugin.
-3. Start a conversation and choose **Web Map mode (Web地图模式)** in the mode picker, or switch anytime between **Standard mode (常规模式)** and **Web Map mode (Web地图模式)** from the session header toggle.
+1. Open **Plugins** → **Add plugin** → select the checkout directory above (containing `package.json` and `lib/`).
+2. Restart DSH or open a new session to load the plugin.
+3. Start a conversation and choose **Web Map mode** in the mode picker, or toggle anytime between **Standard mode** and **Web Map mode** from the session header.
 
-> The DSH profile links the local checkout rather than copying it — **do not move or delete
-> the folder** afterwards. To update: `git pull && npm install && npm run build`, then restart DSH.
+> DSH links the local checkout directory directly rather than copying it — **do not move or delete the folder** after adding it. To update: run `git pull && npm install && npm run build`, then restart DSH.
 >
-> Building against a different DSH release: align the `@deepseek-ai/dsh-*` versions in
-> `devDependencies` before `npm install`, while keeping `peerDependencies` (`^0.2.2-rc.1`)
-> broad enough for patch upgrades.
+> When building against a different DSH release, align the `@deepseek-ai/dsh-*` versions in `devDependencies` before running `npm install`, while keeping `peerDependencies` (`^0.2.2-rc.1`) compatible with patch releases.
 
 ---
 
 ## Quick Start
 
 1. Open DeepSeek Harness and start a new conversation.
-2. Select **Web Map mode (Web地图模式)** (or drag a spatial/Excel file onto the left wake zone while in **Standard mode (常规模式)**).
-3. Drop a `.geojson`, `.shp`/`.zip`, `.csv`, `.xlsx`/`.xls`, or `.rgis`/`.rgispkg` file onto the map — or ask in chat:
+2. Switch to **Web Map mode** (or drag a spatial/tabular file onto the left wake zone while in **Standard mode**).
+3. Drop `.geojson`, `.shp`/`.zip`, `.csv`, `.xlsx`/`.xls`, `.rgis`/`.rgispkg`, `.html`, image/MP4 media, or `tileset.json` onto the map — or ask in chat:
    - *"Load `sales.xlsx` onto the map and classify by revenue."*
-   - *"Show these points as a hex heatmap and run Moran's I."*
-   - *"Export the rivers in the current view."*
+   - *"Show these points as a hex heatmap and run Global Moran's I."*
+   - *"Extract the rivers in the current map view as a layer."*
 
 ---
 
 ## Highlights
 
-- 🗺️ **Conversational GIS + Built-in GIS Assistant Skill** — load, geocode, filter, analyze, style, and export via natural dialogue (`skills/gis-assistant`).
-- ⚡ **One-Tap Mapping & Smart Excel/Address Ingestion** — drag-and-drop onto the map or right-click files in chat (**用 GIS 窗口打开**); auto-detects Chinese/English coordinate columns, skips cover/summary rows, and automatically geocodes coordinate-free tables (offline China province/city/county polygons + optional AMap Web Service API for street/POI addresses).
-- 🎨 **Interactive Symbology Drawer (地图样式 / 符号系统)** — switch between **Single Symbol** (8 curated presets, borders, CJK place-name labels, opacity, stroke width, custom colors) and **Graduated Colors** (Jenks / Quantile / Equal Interval, 8 continuous color ramps, ramp reversal, per-class fill override), plus **Pie & Bar Chart Symbols**.
-- 💾 **RustGIS Project Interoperability** — one-click **Save (保存)** to `.rgis` (auto-packages `.rgispkg` ZIP when unmaterialized DuckDB layers exceed 100k rows) and **Open (打开)** with **Append (追加到当前地图)** or **Clear & Reopen (清空并重新打开)** choice + cross-session reference prefill.
-- 🖼️ **Publication-Ready Map Export (出图)** — collapsible layout panel with title, legend, north arrow, scale bar, attribution, viewport/full extent, 1080p/4K & 2× HiDPI re-render, and one-click **Export (导出)** PNG or **Send to Agent (发给 Agent)**.
-- 🚀 **Massive Data Engine** — DuckDB in-memory tables + GeoArrow IPC + deck.gl GPU layers keep million-row CSVs and six-figure PostGIS results smooth.
-- 🛰️ **Curated Basemaps & Automatic GCJ-02 Alignment** — AMap Vector (default, key-free) & Imagery with transparent WGS-84 ↔ GCJ-02 reprojection, Tianditu Vector & Imagery, OSM Liberty, Esri Imagery, plus custom WMTS / WMS / XYZ overlays.
+- **Conversational GIS + Built-in GIS Assistant Skill** — inspect, geocode, filter, analyze, style, and export spatial data via natural dialogue (`skills/gis-assistant`).
+- **Global Resource Configuration Center** — manage **Basemap Schemes** (drag-and-drop combinations of 1–10 services), **Online Map Services** (AMap, Tianditu, Esri, Custom XYZ/WMS/WMTS), **Database Sources** (PostgreSQL/PostGIS & read-only DuckDB files with test-before-save validation), **3D Tiles Keys** (Cesium Ion & Google 3D Tiles), and **Vision Models** in one place.
+- **One-Tap File, Service & Database Ingestion** — drag files onto the map or right-click files in chat (**Open in GIS Window**); connect directly to PostGIS/DuckDB geometry tables, public S3/GeoParquet URLs, WMS/WMTS/XYZ services, Deck.gl `TripsLayer` JSON, and 3D Tilesets; auto-geocodes coordinate-free tables via offline administrative boundaries or optional AMap Web Service API.
+- **Interactive Symbology & Chart Overlays** — switch between **Single Symbol** (8 presets, borders, CJK/Latin labels, opacity, stroke width, custom colors), **Graduated Colors** (Jenks / Quantile / Equal Interval, 8 continuous ramps, reversal, per-class color overrides), and **HiDPI Pie / Bar Chart Overlays**.
+- **Collapsible Selection, Attribute Query & Measurement Suite** — persistent left toolbar for pan, point/rectangle/lasso spatial selection, SQL `WHERE` attribute selection (new / add / remove / subset), distance & area measurement with vertex snapping, and a unified bottom attribute table drawer.
+- **Split-Screen HTML & Multimedia Panes** — dock `.html` visual reports, images, or `.mp4` videos alongside the map (right or bottom dock, 1–3 visible sub-panes per page with instant pagination).
+- **Publication-Ready Multi-Layout Map Export** — paper sizes, portrait/landscape orientation, DPI presets, Classic + 3 modern cartographic layouts, title & subtitle, locator inset map, legend, north arrow, scale bar, PNG download, or one-click **Send to Agent**.
+- **Adaptive macOS-Inspired Theme & Layout** — follows DSH light/dark appearance and English/Chinese locale automatically, with pixel-aligned controls, fullscreen toggle, and responsive auto-collapse when panels narrow.
 
 ---
 
 ## Features
 
-### 1. Symbology & Chart Overlays (地图样式 / 符号系统)
+### 1. Layer Panel, Context Menu & Definition Queries
 
-Right-click any layer (or click its `⋯` button) and choose **Map style (地图样式)** to open
-the single-instance right-side symbology drawer (mutually exclusive with **View attributes**):
+- **Top Action Bar**:
+  - **Open**: **Spatial Project** (`.rgis` / `.rgisx` / `.rgispkg` and `.html`) and **Web HTML / Multimedia** (HTML dashboards, images, MP4 videos).
+  - **Add**: **Data File** (`CSV`, `SHP/ZIP`, `GeoJSON`, `Excel`, `Trips JSON`), **Online Service** (`URL`, `WMS/WMTS/XYZ`, public `S3/GeoParquet`, `3D Tiles`), **Database Source** (browse schemas/tables and load geometry tables with optional SQL `WHERE` filter), and **Graphic Layer** (interactive drawing via Terra Draw).
+  - **Export**: **Export Selected Features** (batch export selected features across layers to workspace `.geojson` and auto-load onto the map) and **Export Map** (publication layout dialog).
+  - **Save**: **Save** (one-click save to `<project>_duckmap/` in the active session workspace with `.rgis` + copied layer data) and **Save As** (download `.rgis` / `.rgispkg` compatible with RustGIS desktop).
+  - **Clear**: safely clear all layers after confirmation.
+- **Layer Groups & Smart Status Badges**: organize layers into collapsible single-level groups (move up/down, toggle visibility, rename, ungroup), auto-number duplicate layer names, display filtered feature counts, and show status indicators for **Unselectable**, **Filtered**, and **Out of Zoom Range**.
+- **Layer Right-Click Context Menu**: **Zoom to Layer**, **Attribute Table** (opens the unified bottom drawer), **Symbology**, **Labels**, **Copy Layer** / **Paste Layer** (cross-session global clipboard), **Rename**, **Group**, **Export Features**, **Remove**, and **Properties**.
+- **Layer Properties Dialog (`General` / `Data` / `Query`)**:
+  - Edit layer name, visibility, **selectable** lock, **show in legend** toggle, vector opacity, and **`0–24` zoom visibility range**.
+  - Inspect local file or database connection metadata, CRS, extent, and field schema.
+  - Build persistent **SQL `WHERE` Definition Queries** with the visual `SqlWhereBuilder` — dynamically filtering map rendering, attribute tables, spatial/attribute selections, feature exports, spatial statistics, and AI tool operations (with on-demand database reload for PostGIS/DuckDB sources).
 
-- **Single Symbol (单一符号)**
-  - **8 Quick-Select Presets**: `简单线条` (Simple Lines, default), `缤纷边界` (Pastel Mosaic), `赛博霓虹` (Cyber Neon), `极光冰蓝` (Aurora Ice), `森林大地` (Forest Earth), `暖阳热土` (Warm Sunset), `高对比度` (High Contrast, tuned for satellite imagery), and `优雅紫韵` (Royal Prism). Multi-feature palette presets cycle via MapLibre expressions with zero extra attribute bandwidth.
-  - **Borders & Place-Name Labels**: toggle borders (`边界显示`), toggle labels (`显示地名`) with auto-detected default field + manual field selector dropdown, S/M/L font sizes (`11 / 13 / 16 px`), and local CJK ideograph rendering (`PingFang SC` / `Microsoft YaHei` / `Noto Sans CJK SC`).
-  - **Live 60fps Sliders & Custom Colors**: fill opacity (`0%–100%`), stroke width (`0–5 px`, step `0.25 px`), and stroke / fill / label color pickers with automatic contrast halo selection.
-- **Graduated Colors (分级色彩)**
-  - Auto-detects numeric attribute columns; supports **Natural Breaks (Jenks)**, **Quantile**, and **Equal Interval** classification (`2–12` classes).
-  - **8 Continuous Color Ramps** (`YlOrRd`, `GnBu`, `YlGn`, `Purples`, `Blue-Yellow-Red`, `Greys`, `Turbo`, `Viridis`) with smooth RGB interpolation and one-click **Reverse ramp (反转色带)**.
-  - **Per-Class Fill Override**: click any class swatch directly, or choose **All classes / a specific range** in the fill target picker to customize individual class colors without recomputing breaks.
-- **Chart Symbols (叠加图表符号)**
-  - Overlay **Pie (饼形)** or **Bar (条形)** charts directly on polygons, lines, or points (anchored at polygon interior centroids / midpoints).
-  - Add multiple numeric fields with individual series colors; scale charts **by total sum (按总和缩放, min/max px)** or **fixed size (固定)**; choose from 4 label modes (**None / Value / Percent / Value & Percent**); customize background plate and outline.
-  - Rendered via 2× HiDPI Canvas2D into MapLibre native `symbol` layers so charts pan at 60fps and are automatically captured in PNG map exports.
+### 2. Symbology, 3D Tiles & Trajectory Visualization
 
-### 2. Layer Panel, Drawing & Measurement
+- **Single Symbol**: 8 curated presets (*Simple Lines*, *Pastel Mosaic*, *Cyber Neon*, *Aurora Ice*, *Forest Earth*, *Warm Sunset*, *High Contrast*, *Royal Prism*), border & label toggles, S/M/L label sizing, live 60fps opacity/width sliders, and custom fill/stroke/label pickers.
+- **Graduated Colors**: *Natural Breaks (Jenks)*, *Quantile*, and *Equal Interval* (`2–12` classes), 8 continuous color ramps (`YlOrRd`, `GnBu`, `YlGn`, `Purples`, `Blue-Yellow-Red`, `Greys`, `Turbo`, `Viridis`), ramp reversal, and per-class fill overrides.
+- **Pie & Bar Chart Overlays**: multi-field series scaled by sum or fixed size, 4 label modes, rendered via 2× HiDPI Canvas2D into native MapLibre symbol layers.
+- **Coincident Point Clustering**: automatic spider/badge handling and aggregation for overlapping point features.
+- **Animated `TripsLayer` & `Tile3DLayer`**: native playback bar (play/pause, timeline scrubber, speed control, optional translucent full-path base trails) for timestamped trajectories, plus OGC 3D Tileset rendering with self-hosted Draco WASM decoding.
 
-- **Header Toolbar** (ordered left to right): **Open (打开)** → **New (新建)** → **Export (出图)** → **Save (保存)** → **Clear (清空)** (prompts *"您要清空所有图层吗？"* with **Back / Confirm** before clearing).
-- **Flexible Panel**: collapsible to a floating pill under the zoom controls, draggable, and resizable via right/bottom/corner handles (double-click edge to reset).
-- **Layer Context Menu (`⋯` or right-click)**: **View attributes (查看属性)** (paginated table), **Map style (地图样式)**, **Export GeoJSON / CSV / SHP**, and **Delete layer (删除图层)**; drag rows to change z-order (top of list = top of map).
-- **Drawing Toolbar (`新建`)**: lazily loads Terra Draw for points, lines, polygons, Bézier curves, and vertex snapping.
-- **Measurement & Viewport Readout**: measure polyline distance and closed-polygon perimeter/area with vertex snapping; double-click the bottom zoom/coordinate bar to jump directly to exact `zoom / lng / lat`.
+### 3. Selection, Attribute Table & Measurement Toolbar
 
-### 3. RustGIS Project Interoperability (`.rgis` / `.rgisx` / `.rgispkg`)
+- Collapsible left-side tool strip (defaults to collapsed icon; expands smoothly on click):
+  - **Pan** (default navigation state).
+  - **Spatial Selection**: single-click point pick, drag rectangle box selection, and freehand press-and-drag polygon lasso selection (`Shift` to add, `Ctrl/Cmd` to remove).
+  - **Select by Attributes**: SQL `WHERE` builder with field pills, operators, whitelisted functions (`LOWER`, `UPPER`, `LENGTH`, `ABS`, `ROUND`, `TRIM`, `COALESCE`), unique sample values, and 4 set modes (*New*, *Add*, *Remove*, *Subset*).
+  - **Measure**: interactive polyline distance and polygon perimeter/area measurement with vertex snapping.
+  - **Clear Selection**: clears all highlighted selections and resets cursor mode to pan.
+  - **Bottom Attribute Drawer**: unified tabbed table inspecting selected features or full layer attributes with row-click zoom/highlight.
 
-- **Save (`保存`)**: exports a RustGIS Format 2 `.rgis` JSON project preserving layer order (automatically reversed between DuckMap top-at-end and RustGIS top-at-0), single/graduated/unique renderers (strictly mapped to RustGIS official `ColorRamp` variants), labels, transparency, chart symbols, camera viewport, and credential-sanitized overlay tiles. Automatically upgrades to a `.rgispkg` ZIP archive when any unmaterialized DuckDB layer exceeds `100,000` rows.
-- **Open (`打开` / drag-and-drop / `webgis_import_project`)**: validates `format <= 2`, capability requirements, and safe relative paths; prompts to **Append to Current Map (追加到当前地图)** or **Clear & Reopen (清空并重新打开)**; optionally prefills a cross-session reference prompt when opening a project saved from another conversation.
+### 4. Spatial Compute — Analysis by Dialogue
 
-### 4. Map Export (出图)
+Ask natural questions in chat and the agent chains the built-in spatial toolset:
 
-- Collapsible **Layers (图层)** and **Layout & Output (版式与输出)** sections with live summary headers and instant canvas preview.
-- Configure title, legend (reflecting `visualStyle` colors and sampling notes), north arrow, scale bar, attribution note, extent (current view vs. all visible layers), output size (window / 1920px / 4K), and 2× crisp re-render.
-- Download directly as PNG (**导出**) or upload into the active conversation for visual inspection (**发给 Agent**).
-
-### 5. Spatial Compute — Analysis by Dialogue
-
-Ask *"show this as a hex heatmap"* or *"which points fall inside this polygon?"* and the
-model chains the appropriate tools:
-
-- **Construct** — buffer, centroid, convex hull, bounding box, dissolve, simplify, explode, smooth, regular grid, Voronoi, OD matrix.
+- **Construct** — buffer, centroid, convex hull, bounding box, dissolve, simplify, explode, smooth, regular grid, Voronoi polygons, OD matrix.
 - **Overlay** — clip, intersect, difference, union.
-- **Query** — attribute filter, spatial join, select by location.
-- **Transform** — WGS84 ↔ Web Mercator reprojection, plus automatic WGS-84 ↔ GCJ-02 display alignment on AMap basemaps.
-- **Spatial statistics** — kernel density, average nearest neighbor (ANN), global Moran's I, local LISA, Gini, Shannon entropy, Getis-Ord Gi\* hotspots.
-- **Visualization** — points, supercluster clustering, planar heatmap, hex bins, arcs, trips, walls, radial, graduated/categorical thematic coloring.
-- **Attribute editing** — bulk set values, add columns, assign sequence numbers.
-- **Layer & project management** — list, hide, delete, reorder, import/export `.rgis` / `.rgispkg`.
+- **Query** — attribute filter, spatial join, select by location, basemap vector extraction (rivers, roads, buildings, POIs from the active view).
+- **Transform** — WGS-84 ↔ Web Mercator reprojection and automatic WGS-84 ↔ GCJ-02 alignment on AMap basemaps.
+- **Spatial Statistics** — kernel density, average nearest neighbor (ANN), global Moran's I, local LISA clusters, Gini coefficient, Shannon entropy, Getis-Ord Gi\* hotspots.
+- **Thematic & Deck Visualizations** — supercluster points, planar heatmap, hex bins, OD arcs, animated trips, 3D walls, radial lines, choropleth maps.
+- **Attribute & Project Management** — bulk field calculation, add columns, sequence numbering, layer ordering, `.rgis` / `.rgispkg` import/export, and multi-layout PNG map composition (`webgis_export_map`).
 
-> Statistics tools confirm candidate fields, missing values, and geometry families before
-> running rather than silently guessing a column.
-
-### 6. Read Vector Basemaps as Data
-
-Extract real vector features visible in the current viewport into normal layers:
-
-> - *"Export the map data in the current view"* → points / lines / polygons layers
-> - *"Export the rivers in this view"* → merged waterway layer
-
-### 7. Basemaps & Online Data Services
-
-- **Built-in Basemaps (2 groups, 6 maps)**:
-  - **Vector (矢量)**: `高德地图` (default, no key required, auto GCJ-02 aligned), `天地图` (requires Tianditu `tk`), `OSM Liberty`
-  - **Imagery (影像)**: `高德影像`, `天地图影像` (requires Tianditu `tk`), `Esri影像`
-- **Custom Overlays**: add online **WMTS / WMS / XYZ** raster services (with `{z}/{x}/{y}` and `{bbox-epsg-3857}` templating) from plugin settings.
-
-### 8. Massive Data Loading
+### 5. Massive Data Engine
 
 *Count first, render in tiers, materialize on demand:*
 
-- **Local CSV / GeoJSON / SHP / Excel (>100k rows → DuckDB)**: ingested once into an in-memory DuckDB table; served to the browser via zoom-tiered, viewport-cropped **GeoArrow IPC** binary streams and rendered with **deck.gl** (`GeoArrowScatterplotLayer` / `GeoArrowPathLayer` / `GeoArrowPolygonLayer` with self-hosted earcut worker). Full-table SQL filtering, attribute queries, and LRU eviction keep memory bounded.
-- **PostGIS**: read-only transactions with statement timeouts, `count`-first tiering, and automatic `ST_Transform` to EPSG:4326.
-- **Transparent Sampling**: sampled layers always report total vs. displayed counts in the UI and export legends.
+- **Local CSV / GeoJSON / SHP / Excel (>100k rows → DuckDB)**: ingested once into an in-memory DuckDB table; served via zoom-tiered, viewport-cropped **GeoArrow IPC** streams and rendered on the GPU with **deck.gl** (`GeoArrowScatterplotLayer` / `GeoArrowPathLayer` / `GeoArrowPolygonLayer` + self-hosted earcut worker).
+- **PostgreSQL / PostGIS & Local DuckDB Files**: read-only connections with 30s statement timeouts, row-count tiering, spatial index detection, and automatic `ST_Transform` to `EPSG:4326`.
 
 ---
 
@@ -168,29 +138,30 @@ Open **Settings → Plugins → DuckMap** (or configure `dsh-duckmap` in `cordis
 | Key | Purpose |
 | --- | --- |
 | `baseTileUrl` | Default raster basemap URL template (defaults to AMap Vector tiles) |
-| `amapKey` | Optional AMap Open Platform Web Service Key (`lbs.amap.com`) for street/POI geocoding & precise district polygons (basemap browsing needs no key) |
-| `tiandituKey` | Optional Tianditu access key (`console.tianditu.gov.cn`) enabling Tianditu Vector & Imagery basemaps |
-| `referenceOnImport` | Whether importing a `.rgis` project from another session prefills a session reference prompt (default `true`) |
-| `vision.provider` / `vision.model` | Vision model delegated to analyze map screenshots when the primary chat model is text-only |
-| `defaultDataset` | Optional dataset path/URL loaded on startup |
-| `postgis.*` | PostgreSQL/PostGIS connection & row-count tier thresholds |
+| `amapKey` | Optional AMap Web Service Key (`lbs.amap.com`) for street/POI geocoding & administrative polygons |
+| `tiandituKey` | Optional Tianditu browser key (`console.tianditu.gov.cn`) for Tianditu Vector & Imagery services |
+| `cesiumIonToken` / `googleMapsApiKey` | Optional 3D Tiles credentials managed centrally in the plugin settings center |
+| `referenceOnImport` | Prefill a cross-session reference prompt when importing a `.rgis` project from another session (default `true`) |
+| `vision.provider` / `vision.model` | Vision model delegated to inspect map screenshots when the primary chat model is text-only |
+| `defaultDataset` | Optional dataset path or URL loaded on startup |
+| `postgis.*` / `datasources` | PostgreSQL/PostGIS and DuckDB data source profiles & row-count clustering thresholds |
 | `duckdb.*` | DuckDB memory limit and sampling thresholds |
+| `telemetry` | Strictly opt-in, anonymized minimal diagnostics ("Help Improve") with instant kill switch and privacy deletion |
 
-Sensitive credentials (`amapKey`, `tiandituKey`, PostGIS password) are stored encrypted in
-DSH's credential store and masked in the UI.
+Sensitive credentials (`amapKey`, `tiandituKey`, 3D Tiles tokens, database passwords) are stored encrypted in DSH's credential store and masked in the UI.
 
 ---
 
 ## Architecture & Lazy Loading
 
-The client uses a strict **5-bundle lazy-loading architecture** (`tsdown.config.ts`) so
-normal conversations pay minimal startup overhead:
+DuckMap uses a strict **6-bundle lazy-loading architecture** (`tsdown.config.ts`) so standard chat sessions incur minimal startup cost:
 
-- `lib/client.js` (~178 kB) — lightweight shell (mode toggle, mode selector, settings card, chat file drag/context entry, i18n dictionary).
-- `assets/gis.js` — loaded on demand when entering **Web Map mode** (MapLibre GL, `MapView`, `LayerPanel`, `StyleDrawer`, `AttributeDrawer`, chart symbol renderer).
-- `assets/deck.js` — loaded only when a layer needs deck.gl GPU rendering (>100k GeoArrow layers or arc/trips/wall/radial charts).
-- `assets/draw.js` — loaded only when clicking **New (新建)** to open the drawing toolbar (Terra Draw).
-- `assets/export.js` — loaded only when clicking **Export (出图)** or triggered by `webgis_export_map`.
+- `lib/client.js` — lightweight shell (mode toggle/selector, global resource settings card, chat file drag/context entry, i18n dictionary, telemetry opt-in bridge).
+- `assets/gis.js` — loaded on demand when entering **Web Map mode** (MapLibre GL, `MapView`, `LayerPanel`, `StyleDrawer`, selection/query modals, bottom attribute drawer, chart symbol renderer).
+- `assets/deck.js` — loaded only when a layer requires deck.gl GPU rendering (>100k GeoArrow layers or arc/trips/wall/radial layers).
+- `assets/tile3d.js` — loaded only when rendering OGC 3D Tilesets (`Tile3DLayer` + self-hosted Draco WASM decoder).
+- `assets/draw.js` — loaded only when opening the graphic drawing toolbar (Terra Draw).
+- `assets/export.js` — loaded only when opening the map/feature export dialogs or triggered by `webgis_export_map`.
 
 ---
 
@@ -199,27 +170,220 @@ normal conversations pay minimal startup overhead:
 ```bash
 npm install
 npm run typecheck   # host + client strict TypeScript checks
-npm run build       # tsc (host + client), 5 tsdown bundles + purity check, asset copy
-npm test            # build + test suite
+npm run build       # tsc (host + client), 6 tsdown bundles, Draco/MapLibre/earcut asset copy
+npm test            # full build + 600+ unit & integration tests
 ```
 
-Targeted unit test suites (no external DSH runtime required):
+Run targeted test suites directly without an external DSH runtime:
 
 ```bash
-node --test tests/map-style-presets.test.mjs tests/rgis-project.test.mjs tests/export-layout.test.mjs tests/imap-features.test.mjs tests/basemaps.test.mjs tests/thematic.test.mjs tests/layer-order.test.mjs
+node --test tests/where-expr.test.mjs tests/v031-refactor.test.mjs tests/layer-context-menu.test.mjs tests/coincident-cluster.test.mjs tests/rgis-project.test.mjs tests/export-layout.test.mjs
 ```
 
-`lib/` and generated files under `assets/` are build artifacts. After rebuilding, restart
-DSH (or reload the page for client-only changes) to pick up updates.
+`lib/` and generated files under `assets/` are build artifacts. After rebuilding, restart DSH (or reload the window for client-only changes) to apply updates.
 
 ---
 
 ## Origin & Credit
 
-Built upon **`dsh-webgis`** by **Frank Wang** (`cywanghn@gmail.com`), retaining the MIT
-license and original upstream credit. See the [upstream repository](https://github.com/Mekansm1/DSH-WebGIS)
-for the original 0.1.1 → 0.2.2 history.
+Built upon **`dsh-webgis`** by **Frank Wang** (`cywanghn@gmail.com`), retaining the MIT license and upstream credit. See the [upstream repository](https://github.com/Mekansm1/DSH-WebGIS) for the original `0.1.1 → 0.2.2` history.
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+# DuckMap 中文版
+
+面向 **DeepSeek Harness (DSH)** 的 DuckDB + WebGIS 空间智能插件，将交互式地图工作台直接嵌入对话界面：一键加载多源空间数据、可视化配图与查询过滤、通过自然对话执行空间计算，并与 **RustGIS** 桌面端无缝互操作。
+
+本项目围绕 **一键成图** 持续演进——缩短从“手头有一批文件、表格或空间数据库”到“在地图上完成配图、筛选、空间分析与出版级导出”的距离；并通过 **人机协同交互分析**，让智能体与用户共同探索时空关联规律，同时让大模型的空间推理结果直观可见、可验证。
+
+- **活图层流水线**：每次工具调用的产物都会成为可继续被后续工具和界面控件加工的实时图层。
+- **大规模数据流畅渲染**：先计数、再按档位通过 DuckDB + GeoArrow + deck.gl 分级渲染，按需物化。
+- **桌面级浏览器制图**：8 款单一符号预设、连续色带分级设色、2× 高清饼图/柱状图叠加、重合点聚合、`TripsLayer` 动态轨迹回放与 `Tile3DLayer` 三维瓦片渲染。
+- **完善的图层与定义查询治理**：单级图层分组、跨会话图层复制/粘贴、`0–24` 级缩放可见范围、可选性锁定，以及贯穿渲染、属性表、选择、导出、统计与智能体工具的持久化 SQL `WHERE` 定义查询。
+- **RustGIS 双向工程互通**：支持一键打包保存到当前工作区目录或另存为 `.rgis` / `.rgispkg` 工程（完整保留底图、分组、样式与过滤条件），以及多版式高清出版级 PNG 出图。
+
+作者：Jason 亚军 · 欢迎交流：[myshow@outlook.com](mailto:myshow@outlook.com)
+
+---
+
+## 环境兼容性
+
+| 项目 | 要求 |
+| --- | --- |
+| 插件版本 | `0.2.2.1` |
+| DSH 宿主版本 | `0.2.2` 系列 — 基于 `0.2.2-rc.5` 构建与验证 |
+| Node.js | `>= 24.9.0` |
+| DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
+| DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本地原生编译） |
+
+插件在 `package.json`、`cordis.patch.yml`、前端模块标识及地图面板注册中的唯一标识符均为 **`dsh-duckmap`**（界面显示名称为 **DuckMap**）。
+
+---
+
+## 安装指南
+
+从本地源码克隆并构建安装：
+
+```bash
+git clone https://github.com/peterMaa/dsh-duckmap.git
+cd dsh-duckmap
+npm install
+npm run build
+```
+
+随后在 DeepSeek Harness 中加载插件：
+
+1. 打开 **插件** → **添加插件** → 选择上述本地仓库目录（包含 `package.json` 与构建生成的 `lib/`）。
+2. 重启 DSH 或新建会话以加载插件。
+3. 新建对话并在模式选择器中切换至 **Web地图模式**，或随时通过会话顶栏开关在 **常规模式** 与 **Web地图模式** 之间切换。
+
+> DSH 会直接链接本地检出目录而非复制文件——添加后**请勿移动或删除该文件夹**。升级方式：执行 `git pull && npm install && npm run build`，随后重启 DSH。
+>
+> 若需针对其他 DSH 版本构建，请在 `npm install` 前对齐 `devDependencies` 中的 `@deepseek-ai/dsh-*` 版本号，并保持 `peerDependencies`（`^0.2.2-rc.1`）兼容补丁升级。
+
+---
+
+## 快速上手
+
+1. 打开 DeepSeek Harness 并新建会话。
+2. 切换到 **Web地图模式**（或在 **常规模式** 下直接将空间/表格文件拖入左侧唤醒区）。
+3. 将 `.geojson`、`.shp`/`.zip`、`.csv`、`.xlsx`/`.xls`、`.rgis`/`.rgispkg`、`.html`、图片/MP4 视频或 `tileset.json` 拖入地图，或在对话框中直接提问：
+   - *“把 `sales.xlsx` 加载到地图上，并按营业额做自然间断点分级设色。”*
+   - *“把这些点生成蜂窝热力图，并计算全局莫兰指数。”*
+   - *“提取当前视野内的河流要素为新图层。”*
+
+---
+
+## 核心亮点
+
+- **对话式空间分析 + 内置 GIS 小助手技能** — 通过自然语言完成数据探查、地理编码、条件过滤、空间统计、专题配图与汇报出图（`skills/gis-assistant`）。
+- **全局资源配置中心** — 在插件设置中集中管理 **基础底图方案**（支持 1～10 个服务自由拖拽排序组合）、**在线地图服务**（高德、天地图、Esri、自定义发布源）、**数据库源**（PostgreSQL/PostGIS 与只读 DuckDB 文件，先测试连接成功后保存）、**3D Tiles 密钥**（Cesium Ion / Google 3D Tiles）与 **视觉模型**。
+- **多源文件、在线服务与数据库一键上图** — 支持拖拽上图或聊天文件右键 **用 GIS 窗口打开**；直连 PostGIS / DuckDB 空间表、公开 S3 / GeoParquet、WMS / WMTS / XYZ 服务、Deck.gl `TripsLayer` 轨迹 JSON 与 3D Tiles；无坐标表格自动通过离线中国省市区县边界或可选高德 Web 服务密钥完成地理编码。
+- **交互式符号系统与图表叠加** — 支持 **单一符号**（8 款精选预设、边界与中英地名标注、透明度、线宽与自定义配色）、**分级色彩**（自然间断点 / 分位数 / 等间距、8 条连续色带、色带反转、单级色块独立改色）以及 **2× 高清饼图 / 柱状图符号叠加**。
+- **折叠式选择、属性查询与测量工具条** — 地图左侧常驻可折叠工具栏，涵盖平移、单击点选 / 拉框选择 / 自由套索空间选择、SQL `WHERE` 按属性选择（新建 / 添加 / 移除 / 子集）、带顶点捕捉的距离与面积测量，以及统一的底部属性表抽屉。
+- **网页 HTML 与多媒体分屏面板** — 支持将 `.html` 可视化分析页面、图片或 `.mp4` 视频拖入地图分屏面板（支持右侧或底部停靠、单屏拼接 1～3 个子窗格及按页翻页卸载）。
+- **出版级多版式地图出图** — 支持纸张尺寸、横纵方向、DPI 档位、经典版式与 3 套现代制图版式、主副标题、鹰眼定位器、图例、指北针、比例尺，一键下载高清 PNG 或 **发给 Agent** 审阅。
+- **贴合 macOS 质感的外观与自适应布局** — 自动跟随 DSH 浅色/深色外观及中英文语言设置，像素级对齐、支持地图全屏切换，并在窗口收窄压盖时自动折叠面板、拉宽后自动恢复。
+
+---
+
+## 功能详解
+
+### 1. 图层面板、右键菜单与定义查询
+
+- **顶栏操作菜单**：
+  - **打开**：**空间工程**（支持 `.rgis` / `.rgisx` / `.rgispkg` 与网页文件）与 **网页HTML/多媒体**（打开 HTML 看板、图片与 MP4 视频面板）。
+  - **添加**：**数据文件**（`CSV`、`SHP/ZIP`、`GeoJSON`、`Excel`、`Trips JSON`）、**在线服务**（`URL`、`WMS/WMTS/XYZ`、公开 `S3/GeoParquet`、`3D Tiles`）、**数据库源**（联动插件已配置的 PostgreSQL / DuckDB 数据源，浏览表与几何列并支持附带 WHERE 条件加载）与 **图形图层**（懒加载 Terra Draw 手绘空间要素）。
+  - **导出**：**导出要素**（汇总各图层已选要素，一键导出标准 WGS-84 `.geojson` 至当前会话工作区目录并自动上图）与 **出图**（出版级版式出图弹窗）。
+  - **保存**：**保存**（一键将 `.rgis` 工程与图层数据文件保存至当前会话工作区的 `<项目名>_duckmap/` 目录）与 **另存为**（导出可由 RustGIS / DuckMap 直接打开的 `.rgis` / `.rgispkg` 文件）。
+  - **清空**：二次确认后安全清空当前会话图层。
+- **图层分组与状态标记**：支持单级可折叠图层分组（上移/下移、整组显隐、重命名、解散分组）、同名图层自动编号、实时显示过滤后要素数量，并直观标记 **不可选**、**已过滤** 与 **缩放范围** 状态。
+- **图层右键菜单**：**缩放至图层**、**属性表**（统一在底部抽屉打开）、**符号系统**、**标注**、**复制图层 / 粘贴图层**（跨会话全局剪贴板）、**重命名**、**分组**、**导出要素**、**移除** 与 **属性**。
+- **图层属性弹窗（常规 / 数据 / 查询 三页签）**：
+  - 编辑图层名称、可见性、**可选性**锁定、**显示图例**开关、矢量图层透明度与 **`0–24` 级可见缩放范围**。
+  - 查看本地文件或数据库源连接元数据、坐标系、空间范围与字段结构。
+  - 通过可视化构造器配置持久化 **SQL `WHERE` 查询条件（定义查询）**——全链路同步生效于地图渲染、底部属性表、空间/属性选择、要素导出、空间统计与 AI 工具（数据库源图层支持按新条件直接重载）。
+
+### 2. 符号系统、三维瓦片与动态轨迹
+
+- **单一符号**：内置 8 款预设（*简单线条*、*缤纷边界*、*赛博霓虹*、*极光冰蓝*、*森林大地*、*暖阳热土*、*高对比度*、*优雅紫韵*），支持边界开关、地名标注开关与字号档位、60fps 实时透明度/线宽滑块及描边/填充/标注自定义取色。
+- **分级色彩**：支持自然间断点（Jenks）、分位数、等间距（`2–12` 级），内置 8 条连续色带（`YlOrRd`、`GnBu`、`YlGn`、`Purples`、`Blue-Yellow-Red`、`Greys`、`Turbo`、`Viridis`）、一键反转色带及单级色块独立改色。
+- **叠加图表符号**：支持在面内点、线中点或点位上叠加多指标 **饼形** 或 **条形** 图表，支持按总和缩放或固定尺寸及 4 种数值/百分比标签模式。
+- **重合点聚合**：自动识别同坐标重叠点要素并聚合展示。
+- **`TripsLayer` 轨迹动画与 `Tile3DLayer` 三维瓦片**：内置底部播放控制条（播放/暂停、时间轴拖动、倍速调节、可选叠加半透明全路径底线），并支持加载 OGC 3D Tiles（内置自托管 Draco WASM 解码器，无需联网拉取第三方 CDN）。
+
+### 3. 选择、属性查询与测量工具栏
+
+- 地图左侧折叠式工具按钮（默认收起为单图标，点击动画展开/收起）：
+  - **平移**（默认鼠标状态）。
+  - **空间选择**：支持单击点选、拉框（四边形）选择、自由套索（按住左键拖拽多边形，松开立即触发选择并高亮；`Shift` 加选、`Ctrl/Cmd` 减选）。
+  - **按属性选择**：对标桌面 GIS 的 SQL `WHERE` 查询器，支持字段胶囊、运算符胶囊、安全标量函数白名单（`LOWER`、`UPPER`、`LENGTH`、`ABS`、`ROUND`、`TRIM`、`COALESCE`）、字段前 100 个唯一值采样，以及 4 种集合模式（创建新选择 / 添加到当前选择 / 从当前选择移除 / 从当前选择筛选子集）。
+  - **测量**：带顶点捕捉的折线测距与闭合多边形周长/面积量算。
+  - **清空选择**：一键清除全部选中高亮并恢复默认平移状态。
+  - **底部属性表抽屉**：分图层页签展示已选要素或全表分页属性，点击行即可缩放定位并高亮对应要素。
+
+### 4. 对话式空间计算工具链
+
+在对话中提出分析需求，模型会自动串联内置空间计算工具：
+
+- **几何构造** — 缓冲区、质心、凸包、外包矩形、融合、抽稀简化、多部件拆分、曲线平滑、规则格网、泰森多边形（Voronoi）、OD 距离矩阵。
+- **叠置分析** — 裁剪、相交、擦除求差、合并求并。
+- **空间与属性查询** — 属性表达式过滤、空间连接（Spatial Join）、按位置选择、当前视野矢量底图要素提取（河流、道路、建筑、兴趣点）。
+- **坐标变换** — WGS-84 ↔ Web 墨卡托重投影，以及高德底图下透明的 WGS-84 ↔ GCJ-02 双向坐标对齐。
+- **空间统计** — 核密度估计、平均最近邻（ANN）、全局莫兰指数（Global Moran's I）、局部空间自相关（LISA）、基尼系数、香农熵、Getis-Ord Gi\* 冷热点分析。
+- **专题与 GPU 可视化** — 点聚合、平面热力图、六边形蜂窝聚合、OD 弧线图、动态轨迹图、三维围墙、放射线图、分级/分类专题设色。
+- **属性编辑与工程管理** — 批量字段赋值、新增计算列、序列编号、图层排序、`.rgis` / `.rgispkg` 导入导出与多版式出图（`webgis_export_map`）。
+
+### 5. 大规模空间数据引擎
+
+*先计数、分档位渲染、按需物化：*
+
+- **本地大文件（>10 万行自动走 DuckDB）**：单次灌入内存 DuckDB 表，按缩放级别与当前视窗裁剪输出 **GeoArrow IPC** 二进制列流，交由前端 **deck.gl** GPU 图层与自托管 `earcut` Web Worker 并行三角剖分渲染；全表 SQL 过滤与 LRU 自动淘汰确保内存受控。
+- **PostgreSQL / PostGIS 与本地 DuckDB 文件**：强制只读事务与 30 秒语句超时保护，自动探测空间索引并将非 4326 几何通过 `ST_Transform` 转换至 `EPSG:4326`。
+
+---
+
+## 配置说明
+
+打开 **设置 → 插件 → DuckMap**（或在 `cordis.patch.yml` 的 `dsh-duckmap` 节点下配置）：
+
+| 配置项 | 用途说明 |
+| --- | --- |
+| `baseTileUrl` | 默认栅格底图瓦片 URL 模板（默认高德标准电子地图瓦片） |
+| `amapKey` | 可选，高德开放平台 Web 服务密钥（`lbs.amap.com`），用于精细门牌/POI 地理编码与行政区边界检索（浏览底图无需密钥） |
+| `tiandituKey` | 可选，天地图浏览器端密钥（`console.tianditu.gov.cn`），用于启用天地图矢量与影像服务 |
+| `cesiumIonToken` / `googleMapsApiKey` | 可选，3D Tiles 服务密钥，在插件设置中集中加密托管 |
+| `referenceOnImport` | 导入来自其他会话保存的 `.rgis` 工程时，是否在输入框预填跨会话引用提示（默认 `true`） |
+| `vision.provider` / `vision.model` | 视觉看图委托模型：当主对话模型为纯文本模型时，委托该视觉模型分析地图截图 |
+| `defaultDataset` | 可选，启动时自动加载的数据集路径或 URL |
+| `postgis.*` / `datasources` | PostgreSQL/PostGIS 与 DuckDB 数据源连接及行数分档聚合阈值 |
+| `duckdb.*` | DuckDB 内存上限与采样阈值 |
+| `telemetry` | “帮助改进”开关：默认关闭，仅在用户显式开启后以匿名最小化方式帮助 DuckMap 改进，支持即时关闭与隐私数据删除 |
+
+所有敏感凭据（`amapKey`、`tiandituKey`、3D Tiles 密钥、数据库密码）均加密存储于 DSH 凭据中心，界面仅做脱敏掩码回显。
+
+---
+
+## 架构与按需懒加载
+
+前端采用严格的 **6 分包按需懒加载架构**（见 `tsdown.config.ts`），确保普通对话会话几乎零额外启动开销：
+
+- `lib/client.js` — 轻量外壳（顶栏模式开关、模式选择器、全局资源设置面板、聊天文件拖拽/右键入口、多语种词典、遥测桥接）。
+- `assets/gis.js` — 进入 **Web地图模式** 时按需加载（MapLibre GL、`MapView`、`LayerPanel`、`StyleDrawer`、选择/查询弹窗、底部属性抽屉、图表符号渲染器）。
+- `assets/deck.js` — 仅在图层需要 deck.gl GPU 渲染（>10 万行 GeoArrow 大图层或弧线/轨迹/围墙/放射专题图）时加载。
+- `assets/tile3d.js` — 仅在加载 OGC 3D Tiles 三维瓦片图层时按需加载（`Tile3DLayer` + 自托管 Draco WASM 解码器）。
+- `assets/draw.js` — 仅在打开图形图层手绘工具条时按需加载（Terra Draw）。
+- `assets/export.js` — 仅在打开导出/出图弹窗或由 `webgis_export_map` 触发时按需加载。
+
+---
+
+## 开发与测试
+
+```bash
+npm install
+npm run typecheck   # Host 与 Client 严格 TypeScript 类型检查
+npm run build       # 编译 tsc、打包 6 个 tsdown 分包并拷贝 Draco/MapLibre/earcut 静态资产
+npm test            # 完整构建并运行全部 600+ 项单元与集成测试
+```
+
+无需外部 DSH 宿主环境即可单独运行指定单测套件：
+
+```bash
+node --test tests/where-expr.test.mjs tests/v031-refactor.test.mjs tests/layer-context-menu.test.mjs tests/coincident-cluster.test.mjs tests/rgis-project.test.mjs tests/export-layout.test.mjs
+```
+
+`lib/` 以及 `assets/` 下自动拷贝生成的脚本/样式/WASM 均属于构建产物。重新构建后，重启 DSH（纯前端改动刷新页面即可）使更新生效。
+
+---
+
+## 致谢与溯源
+
+本项目基于 **Frank Wang**（`cywanghn@gmail.com`）开发的 **`dsh-webgis`** 持续演进，保留 MIT 开源许可与上游署名。早期 `0.1.1 → 0.2.2` 的历史演进可参阅 [上游仓库](https://github.com/Mekansm1/DSH-WebGIS)。
+
+## 开源许可
+
+MIT — 详见 [LICENSE](LICENSE)。

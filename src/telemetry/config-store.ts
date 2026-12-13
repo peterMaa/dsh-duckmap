@@ -2,6 +2,10 @@
  * 遥测持久化配置读写（~/.dsh/webgis-telemetry.json，原子写 + 0o600 权限 + 环境变量硬覆盖）。
  *
  * 严格默认关闭（Opt-in）：文件不存在、字段缺失或 JSON 损坏一律回退 enabled=false。
+ *
+ * Read/write of the persisted telemetry config (~/.dsh/webgis-telemetry.json, atomic writes + 0o600 permissions + hard env-var overrides).
+ *
+ * Strictly opt-in: a missing file, missing fields, or corrupted JSON all fall back to enabled=false.
  */
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -39,7 +43,7 @@ export function defaultStoredConfig(): TelemetryStoredConfig {
   }
 }
 
-/** 环境变量或插件静态配置是否强制禁用遥测（最高优先级，不可被 UI 覆盖）。 */
+/** 环境变量或插件静态配置是否强制禁用遥测（最高优先级，不可被 UI 覆盖）。 / Whether telemetry is force-disabled by an environment variable or static plugin config (highest priority, cannot be overridden by the UI). */
 export function isTelemetryLockedByEnv(
   configDisabled?: boolean,
   env: NodeJS.ProcessEnv = process.env,
@@ -52,7 +56,7 @@ export function isTelemetryLockedByEnv(
   return false
 }
 
-/** 解析最终生效的采集端点（环境变量 > 插件配置 > 默认端点）。 */
+/** 解析最终生效的采集端点（环境变量 > 插件配置 > 默认端点）。 / Resolve the effective collection endpoint (env var > plugin config > default endpoint). */
 export function resolveTelemetryEndpoint(
   configEndpoint?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -69,7 +73,7 @@ export function resolveTelemetryEndpoint(
   }
 }
 
-/** 严格解析持久化配置；任何异常或非法字段均保守降级为默认关闭。 */
+/** 严格解析持久化配置；任何异常或非法字段均保守降级为默认关闭。 / Strictly parse the persisted config; any error or invalid field conservatively falls back to disabled-by-default. */
 export function parseStoredConfig(raw: string): TelemetryStoredConfig {
   const base = defaultStoredConfig()
   try {
@@ -79,7 +83,7 @@ export function parseStoredConfig(raw: string): TelemetryStoredConfig {
       typeof data.consentStatus === 'string' && VALID_CONSENT.has(data.consentStatus)
         ? (data.consentStatus as ConsentStatus)
         : 'unset'
-    // 仅当显式 granted 且 enabled===true 时才开启
+    // 仅当显式 granted 且 enabled===true 时才开启 / Enable only when explicitly granted and enabled===true
     const enabled = data.enabled === true && consentStatus === 'granted'
     const uid = typeof data.uid === 'string' && HEX_64_RE.test(data.uid) ? data.uid : null
     const uidSource: UidSource | null =
@@ -131,7 +135,7 @@ export async function readTelemetryConfig(file = DEFAULT_TELEMETRY_CONFIG_FILE):
   }
 }
 
-/** 原子写配置（tmp + rename，文件权限 0o600，防止并发写损坏或明文泄露本地 deletionSecret）。 */
+/** 原子写配置（tmp + rename，文件权限 0o600，防止并发写损坏或明文泄露本地 deletionSecret）。 / Atomically write the config (tmp + rename, file mode 0o600) to prevent corruption from concurrent writes or plaintext leakage of the local deletionSecret. */
 export async function writeTelemetryConfig(
   cfg: TelemetryStoredConfig,
   file = DEFAULT_TELEMETRY_CONFIG_FILE,

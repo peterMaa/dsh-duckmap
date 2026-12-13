@@ -1,14 +1,16 @@
 /**
  * RustGIS (.rgis / .rgisx / .rgispkg) 工程文件双向编解码器。
+ * Bidirectional codec for RustGIS (.rgis / .rgisx / .rgispkg) project files.
  *
  * 严格对齐 RustGIS Format 2 规范（schema/project.schema.json、crates/engine/src/project.rs、
  * crates/map/src/lib.rs、crates/map/src/symbology.rs）：
- * - .rgis / .rgisx：单 UTF-8 JSON 文档；
- * - .rgispkg：ZIP 归档容器（内含 .rgis 工程 JSON 及外部大图层/附属文件）；
- * - 图层叠放顺序：RustGIS index 0 在最顶层 ↔ DSH-DuckMap 数组末尾在最顶层（导入导出双向反转）；
- * - 分级专题断点：RustGIS Graduated.breaks 存 k 个每级上界 ↔ DSH-DuckMap ThematicSpec.breaks 存 k-1 个内部分界点；
- * - 混合几何：导出时按 Point / Polyline / Polygon 自动拆分（无几何属性行写入 Project.tables）；
- * - 凭据安全：导出自动剥离瓦片 URL 中的私有密钥参数与 Basic Auth；本地导入拒绝 ../ 路径穿越。
+ * Strictly aligned with RustGIS Format 2 specification:
+ * - .rgis / .rgisx：单 UTF-8 JSON 文档； / Single UTF-8 JSON document;
+ * - .rgispkg：ZIP 归档容器（内含 .rgis 工程 JSON 及外部大图层/附属文件）； / ZIP archive container (with .rgis project JSON and external large layers/sidecar files);
+ * - 图层叠放顺序：RustGIS index 0 在最顶层 ↔ DSH-DuckMap 数组末尾在最顶层（导入导出双向反转）； / Layer z-order: RustGIS index 0 is topmost ↔ DSH-DuckMap array end is topmost (reversed on import/export);
+ * - 分级专题断点：RustGIS Graduated.breaks 存 k 个每级上界 ↔ DSH-DuckMap ThematicSpec.breaks 存 k-1 个内部分界点； / Graduated breaks: RustGIS stores k upper bounds ↔ DSH-DuckMap stores k-1 internal break points;
+ * - 混合几何：导出时按 Point / Polyline / Polygon 自动拆分（无几何属性行写入 Project.tables）； / Mixed geometry: split by Point / Polyline / Polygon on export (geometryless rows go to Project.tables);
+ * - 凭据安全：导出自动剥离瓦片 URL 中的私有密钥参数与 Basic Auth；本地导入拒绝 ../ 路径穿越。 / Credential safety: strip secret query params & Basic Auth from tile URLs on export; reject ../ path traversal on local import.
  */
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
@@ -36,15 +38,15 @@ import {
 import { loadCsvTextAsync, loadDataset, parseShapefileBuffer } from './dataset-load.js'
 import { stripBom } from './text-utils.js'
 
-/** 当前写入的 RustGIS 工程格式版本。 */
+/** 当前写入的 RustGIS 工程格式版本。 / RustGIS project format version written on export. */
 export const RGIS_FORMAT = 2
-/** 当前支持读取的最高格式版本。 */
+/** 当前支持读取的最高格式版本。 / Maximum RustGIS project format version supported for reading. */
 export const RGIS_READ_FORMAT = 2
-/** RustGIS 单层内嵌要素数阈值：超过 10 万行的未物化 DuckDB 图层在自动模式下升级为 .rgispkg。 */
+/** RustGIS 单层内嵌要素数阈值：超过 10 万行的未物化 DuckDB 图层在自动模式下升级为 .rgispkg。 / Per-layer embedded feature threshold: unmaterialized DuckDB layers over 100k rows upgrade to .rgispkg in auto mode. */
 export const RGIS_EMBED_LIMIT = 100_000
-/** 单工程文件读取安全上限（256 MiB，对齐 Web 护栏）。 */
+/** 单工程文件读取安全上限（256 MiB，对齐 Web 护栏）。 / Maximum project file size limit for safe reading (256 MiB, aligned with web guardrails). */
 export const RGIS_MAX_BYTES = 256 * 1024 * 1024
-/** 识别 .rgis / .rgisx / .rgispkg 后缀。 */
+/** 识别 .rgis / .rgisx / .rgispkg 后缀。 / Regex matching .rgis / .rgisx / .rgispkg file extensions. */
 export const RGIS_EXT_RE = /\.(rgis|rgisx|rgispkg)$/i
 
 export function isRgisFileName(nameOrPath: string): boolean {
@@ -52,7 +54,7 @@ export function isRgisFileName(nameOrPath: string): boolean {
   return RGIS_EXT_RE.test(clean)
 }
 
-/** 探测 ZIP 字节流是否包含 `.rgis` / `.rgisx` 工程文件（用于区分工程压缩包 `.zip` 与 Shapefile `.zip`）。 */
+/** 探测 ZIP 字节流是否包含 `.rgis` / `.rgisx` 工程文件（用于区分工程压缩包 `.zip` 与 Shapefile `.zip`）。 / Detect whether a ZIP byte buffer contains a `.rgis` / `.rgisx` project file (distinguishes project `.zip` from Shapefile `.zip`). */
 export function isRgisZipBuffer(buf: Uint8Array | Buffer): boolean {
   const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
   if (isRgisZipBytes(u8)) return true
@@ -65,7 +67,7 @@ export function isRgisZipBuffer(buf: Uint8Array | Buffer): boolean {
   }
 }
 
-/** 当前支持的 RustGIS Format 2 能力名集合（已知能力可正常解析或安全降级提示；未知能力拒绝打开）。 */
+/** 当前支持的 RustGIS Format 2 能力名集合（已知能力可正常解析或安全降级提示；未知能力拒绝打开）。 / Supported RustGIS Format 2 capability names (known capabilities parse or degrade gracefully; unknown capabilities are rejected). */
 export const SUPPORTED_RGIS_CAPABILITIES = new Set<string>([
   'project-crs',
   'crs-wkt',
@@ -131,7 +133,7 @@ export const SUPPORTED_RGIS_CAPABILITIES = new Set<string>([
   'layout-publication-legend',
 ])
 
-// ---- RustGIS 协议类型（精简强类型） ----
+// ---- RustGIS 协议类型（精简强类型） / RustGIS protocol types (compact strongly-typed definitions) ----
 
 export interface RgisCoord {
   x: number
@@ -266,23 +268,23 @@ export interface RgisLayer {
   priority?: number
   geometry_rev?: number
   source?: { path?: string; [k: string]: unknown } | string | null
-  /** DuckMap 扩展视觉样式（RustGIS 桌面端自动忽略，DuckMap 双向无损还原 8 套预设与循环色板）。 */
+  /** DuckMap 扩展视觉样式（RustGIS 桌面端自动忽略，DuckMap 双向无损还原 8 套预设与循环色板）。 / DuckMap extended visual style (ignored by RustGIS Desktop; losslessly round-trips 8 presets and palettes in DuckMap). */
   dsh_style?: LayerVisualStyle
-  /** DuckMap 扩展叠加图表符号（饼形/条形）。 */
+  /** DuckMap 扩展叠加图表符号（饼形/条形）。 / DuckMap extended overlay chart symbol (pie/bar). */
   dsh_chart?: ChartSymbolSpec
-  /** DuckMap 扩展：是否在出图图例中显示（RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：是否在出图图例中显示（RustGIS 桌面端自动忽略）。 / DuckMap extension: whether to show in exported map legend (ignored by RustGIS Desktop). */
   dsh_show_legend?: boolean
-  /** DuckMap 扩展：可见范围 min/max zoom（RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：可见范围 min/max zoom（RustGIS 桌面端自动忽略）。 / DuckMap extension: visible min/max zoom range (ignored by RustGIS Desktop). */
   dsh_zoom_range?: { min?: number; max?: number }
-  /** DuckMap 扩展：定义查询 SQL WHERE 表达式（RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：定义查询 SQL WHERE 表达式（RustGIS 桌面端自动忽略）。 / DuckMap extension: definition query SQL WHERE expression (ignored by RustGIS Desktop). */
   dsh_where?: string
-  /** DuckMap 扩展：数据库源图层的重载来源（数据源编号 + 表名，不含连接地址和账号密码；RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：数据库源图层的重载来源（数据源编号 + 表名，不含连接地址和账号密码；RustGIS 桌面端自动忽略）。 / DuckMap extension: reload source for DB-backed layers (source ID + table name without credentials; ignored by RustGIS Desktop). */
   dsh_reload?: unknown
-  /** DuckMap 扩展：矢量层整体不透明度 0.05~1（RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：矢量层整体不透明度 0.05~1（RustGIS 桌面端自动忽略）。 / DuckMap extension: overall vector layer opacity 0.05~1 (ignored by RustGIS Desktop). */
   dsh_opacity?: number
-  /** DuckMap 扩展：聚合显示开关（RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：聚合显示开关（RustGIS 桌面端自动忽略）。 / DuckMap extension: clustering toggle (ignored by RustGIS Desktop). */
   dsh_cluster?: boolean
-  /** DuckMap 扩展：聚合显示重合值（米；RustGIS 桌面端自动忽略）。 */
+  /** DuckMap 扩展：聚合显示重合值（米；RustGIS 桌面端自动忽略）。 / DuckMap extension: cluster coincidence tolerance in meters (ignored by RustGIS Desktop). */
   dsh_cluster_tolerance?: number
 }
 
@@ -308,7 +310,7 @@ export interface RgisTable extends RgisDataset {
   id: number
 }
 
-/** 写入 metadata.dsh.basemap 的底图元信息（URL 均已脱敏，天地图保留 `{tk}` 占位；RustGIS 桌面端自动忽略）。 */
+/** 写入 metadata.dsh.basemap 的底图元信息（URL 均已脱敏，天地图保留 `{tk}` 占位；RustGIS 桌面端自动忽略）。 / Basemap metadata written to metadata.dsh.basemap (URLs sanitized, Tianditu retains `{tk}` placeholder; ignored by RustGIS Desktop). */
 export interface RgisBasemapMeta {
   id: string
   name?: string
@@ -326,7 +328,7 @@ export interface RgisLayerGroupMeta {
   layerNames: string[]
 }
 
-/** DSH 扩展元数据：工程来自哪个会话、何时保存、使用哪套底图与图层分组（RustGIS 忽略未知字段）。 */
+/** DSH 扩展元数据：工程来自哪个会话、何时保存、使用哪套底图与图层分组（RustGIS 忽略未知字段）。 / DSH extended metadata: origin session, save timestamp, basemap, and layer groups (RustGIS ignores unknown fields). */
 export interface RgisDshMetadata {
   savedAt?: string
   sessionId?: string
@@ -341,7 +343,7 @@ export interface RgisProjectDoc {
   format: number
   requires?: string[] | null
   name: string
-  /** DSH 扩展：保存时间与会话来源（RustGIS 桌面端可忽略）。 */
+  /** DSH 扩展：保存时间与会话来源（RustGIS 桌面端可忽略）。 / DSH extension: save timestamp and session origin (ignorable by RustGIS Desktop). */
   metadata?: { dsh?: RgisDshMetadata } | null
   coordinate_system?: RgisCrs | null
   crs_from_first_layer?: boolean
@@ -369,7 +371,7 @@ export interface RgisProjectDoc {
   data_stores?: unknown[]
 }
 
-// ---- 坐标 / 相机换算 ----
+// ---- 坐标 / 相机换算 / Coordinate & camera conversions ----
 
 const EARTH_HALF_CIRCUMFERENCE = 20037508.342789244
 const EARTH_RADIUS = 6378137
@@ -440,7 +442,7 @@ export function bboxToCamera(
   return { center, res: 8000, bearing: 0, pitch: 0 }
 }
 
-// ---- 颜色与色带映射 ----
+// ---- 颜色与色带映射 / Color & ramp mappings ----
 
 export function hexToRgba(hex: string | undefined, alpha = 255): [number, number, number, number] {
   const clean = (hex ?? '').trim().replace(/^#/, '')
@@ -477,6 +479,8 @@ function shadeRgba(c: [number, number, number, number], factor: number): [number
  * RustGIS `ColorRamp` 官方枚举中的安全 unit 变体（排除可能带载荷的 `Matplotlib`/`Custom`）。
  * 导出 `.rgis` 时 `renderer.Graduated.ramp` / `renderer.Unique.ramp` 必须严格落在此集合内，
  * 否则 RustGIS serde 反序列化会报 `unknown variant ... expected one of Ember, Lagoon, ...`。
+ * Safe unit variants of the official RustGIS `ColorRamp` enum (excluding payload-carrying `Matplotlib`/`Custom`).
+ * Exported `Graduated.ramp` / `Unique.ramp` must stay within this set so RustGIS serde deserialization succeeds.
  */
 export const RGIS_SAFE_UNIT_RAMPS = new Set<string>([
   'Ember', 'Lagoon', 'Forest', 'Dusk', 'Thermal', 'Diverging', 'Greys', 'Harbour',
@@ -485,7 +489,7 @@ export const RGIS_SAFE_UNIT_RAMPS = new Set<string>([
 ])
 
 const RAMP_TO_RGIS: Record<string, string> = {
-  // 8 套连续色带 → RustGIS 语义一致的内置 ColorRamp
+  // 8 套连续色带 → RustGIS 语义一致的内置 ColorRamp / 8 continuous ramps → semantically matching built-in RustGIS ColorRamp
   ylorrd: 'Ember',
   gnbu: 'Lagoon',
   ylgn: 'Forest',
@@ -494,7 +498,7 @@ const RAMP_TO_RGIS: Record<string, string> = {
   greys: 'Greys',
   turbo: 'Turbo',
   viridis: 'Viridis',
-  // 既有专题色带兼容映射
+  // 既有专题色带兼容映射 / Legacy thematic ramp compatibility mappings
   blues: 'Lagoon',
   greens: 'Forest',
   oranges: 'Ember',
@@ -503,20 +507,20 @@ const RAMP_TO_RGIS: Record<string, string> = {
   set2: 'Aurora',
 }
 
-/** 将任意内部色带名归一化为 RustGIS 合法的 ColorRamp unit 变体（杜绝 unknown variant 报错）。 */
+/** 将任意内部色带名归一化为 RustGIS 合法的 ColorRamp unit 变体（杜绝 unknown variant 报错）。 / Normalize any internal ramp name to a valid RustGIS ColorRamp unit variant (prevents unknown variant errors). */
 export function toRgisRamp(raw: string | undefined, fallback: 'Ember' | 'Aurora' = 'Ember'): string {
   const key = (raw ?? '').trim()
   if (!key) return fallback
   if (RGIS_SAFE_UNIT_RAMPS.has(key)) return key
   const mapped = RAMP_TO_RGIS[key.toLowerCase()]
   if (mapped && RGIS_SAFE_UNIT_RAMPS.has(mapped)) return mapped
-  // 大小写不敏感匹配 RustGIS 官方变体名
+  // 大小写不敏感匹配 RustGIS 官方变体名 / Case-insensitive match against official RustGIS variant names
   const exactCi = [...RGIS_SAFE_UNIT_RAMPS].find((v) => v.toLowerCase() === key.toLowerCase())
   return exactCi ?? fallback
 }
 
 const RAMP_FROM_RGIS: Record<string, string> = {
-  // RustGIS 官方 ColorRamp 变体
+  // RustGIS 官方 ColorRamp 变体 / Official RustGIS ColorRamp variants
   ember: 'ylorrd',
   lagoon: 'gnbu',
   forest: 'ylgn',
@@ -541,7 +545,7 @@ const RAMP_FROM_RGIS: Record<string, string> = {
   oleron: 'ylgn',
   topo: 'ylgn',
   deep: 'gnbu',
-  // 兼容旧版导出/ColorBrewer 别名
+  // 兼容旧版导出/ColorBrewer 别名 / Compatible with legacy exports and ColorBrewer aliases
   blues: 'blues',
   greens: 'greens',
   oranges: 'oranges',
@@ -630,7 +634,7 @@ function symbolShownHex(sym: RgisSymbol | undefined, geomType: RgisGeometryType,
   return alpha === 0 ? rgbaToHex(sym.stroke, fallback) : rgbaToHex(sym.fill, fallback)
 }
 
-// ---- CRS / 几何 / 字段 / 值转换 ----
+// ---- CRS / 几何 / 字段 / 值转换 / CRS, geometry, field & value conversions ----
 
 function isMercatorCrs(crs: RgisCrs | null | undefined): boolean {
   if (!crs) return false
@@ -795,18 +799,18 @@ function jsToRgisValue(val: unknown, ty: RgisFieldType): RgisValue {
   return { Text: JSON.stringify(val) }
 }
 
-// ---- 安全与脱敏 ----
+// ---- 安全与脱敏 / Security & credential sanitization ----
 
 const SECRET_QUERY_KEYS = new Set([
   'tk', 'key', 'apikey', 'api_key', 'token', 'access_token', 'password', 'pwd', 'secret', 'signature', 'sig',
 ])
 
-/** 剥离瓦片服务 URL 中的私有密钥参数与 Basic Auth，防止导出 .rgis 时泄露凭据。 */
+/** 剥离瓦片服务 URL 中的私有密钥参数与 Basic Auth，防止导出 .rgis 时泄露凭据。 / Strip private key query params and Basic Auth from tile service URLs to prevent credential leaks on .rgis export. */
 export function sanitizeTileUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   if (!trimmed) return ''
   try {
-    // 保护模板占位 {z}/{x}/{y}/{bbox-epsg-3857} 不被 URL 编码破坏
+    // 保护模板占位 {z}/{x}/{y}/{bbox-epsg-3857} 不被 URL 编码破坏 / Preserve template placeholders {z}/{x}/{y}/{bbox-epsg-3857} from URL-encoding
     const placeholders: string[] = []
     const masked = trimmed.replace(/\{[^}]+\}/g, (m) => {
       const idx = placeholders.push(m) - 1
@@ -833,6 +837,8 @@ export function sanitizeTileUrl(rawUrl: string): string {
 /**
  * 脱敏底图 URL：剥离 Basic Auth 与常规私有密钥参数；
  * 天地图服务（或原有 `{tk}` 占位）将 `tk` 规范化为 `{tk}` 占位模板，既不泄露密钥又保留重开还原能力。
+ * Sanitize basemap URL: strip Basic Auth and private secret query params;
+ * normalize Tianditu `tk` to `{tk}` placeholder so keys never leak while preserving reload capability.
  */
 export function sanitizeBasemapUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
@@ -875,7 +881,7 @@ export function sanitizeBasemapUrl(rawUrl: string): string {
   }
 }
 
-/** 归一化底图配置为可持久化至 metadata.dsh.basemap 的脱敏结构。 */
+/** 归一化底图配置为可持久化至 metadata.dsh.basemap 的脱敏结构。 / Normalize basemap config into a sanitized structure suitable for persisting in metadata.dsh.basemap. */
 export function buildRgisBasemapMeta(
   input: RgisBasemapMeta | SessionBasemapSpec | null | undefined,
   defaultBaseTileUrl?: string,
@@ -884,7 +890,7 @@ export function buildRgisBasemapMeta(
   const id = input.id.trim()
   const builtin = BASE_MAPS.find((b) => b.id === id)
   if (builtin) {
-    // 天地图内置底图：始终写入含 {tk} 占位的官方模板 URL，杜绝真实密钥落盘
+    // 天地图内置底图：始终写入含 {tk} 占位的官方模板 URL，杜绝真实密钥落盘 / Built-in Tianditu basemap: always write official template URL with {tk} placeholder to prevent raw key persistence
     if (needsTiandituKey(builtin)) {
       return {
         id: builtin.id,
@@ -919,7 +925,7 @@ export function buildRgisBasemapMeta(
     }
   }
 
-  // 自定义/外部底图：要求合法 http(s) URL 并脱敏
+  // 自定义/外部底图：要求合法 http(s) URL 并脱敏 / Custom or external basemap: require valid http(s) URL and sanitize
   const cleanUrl = typeof input.url === 'string' ? sanitizeBasemapUrl(input.url) : ''
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return undefined
   const cleanLabel = typeof input.labelUrl === 'string' && input.labelUrl.trim()
@@ -941,7 +947,7 @@ export function buildRgisBasemapMeta(
   }
 }
 
-/** 校验并解析本地外部数据相对路径，严防 ../ 越界读取工程目录外的文件。 */
+/** 校验并解析本地外部数据相对路径，严防 ../ 越界读取工程目录外的文件。 / Validate and resolve local relative external data path, blocking ../ traversal outside project directory. */
 export function resolveSafeExternalPath(baseDir: string, relOrAbs: string): string | null {
   const cleaned = relOrAbs.trim()
   if (!cleaned || /^https?:\/\//i.test(cleaned)) return null
@@ -953,7 +959,7 @@ export function resolveSafeExternalPath(baseDir: string, relOrAbs: string): stri
   return target
 }
 
-// ---- 格式头校验 ----
+// ---- 格式头校验 / Format header validation ----
 
 export function checkRgisHeader(doc: Record<string, unknown>, strictCapabilities = true): void {
   const rawFmt = doc.format
@@ -982,18 +988,18 @@ export function checkRgisHeader(doc: Record<string, unknown>, strictCapabilities
   }
 }
 
-// ---- 导入（.rgis / .rgisx / .rgispkg → DSH-DuckMap 结构） ----
+// ---- 导入（.rgis / .rgisx / .rgispkg → DSH-DuckMap 结构） / Import (.rgis / .rgisx / .rgispkg → DSH-DuckMap structures) ----
 
 export interface RgisImportOptions {
-  /** 工程文件所在宿主机目录（用于解析本地相对路径流式图层）。 */
+  /** 工程文件所在宿主机目录（用于解析本地相对路径流式图层）。 / Host directory of the project file (for resolving local relative streaming layer paths). */
   baseDir?: string
-  /** 指定导入哪一张地图（默认取 active_map）。 */
+  /** 指定导入哪一张地图（默认取 active_map）。 / Zero-based index of the map to import (defaults to active_map). */
   mapIndex?: number
-  /** 按地图名称选择导入的地图。 */
+  /** 按地图名称选择导入的地图。 / Select map to import by name. */
   mapName?: string
-  /** 是否严格校验 requires 能力列表（默认 true）。 */
+  /** 是否严格校验 requires 能力列表（默认 true）。 / Whether to strictly validate the `requires` capability list (default true). */
   strictCapabilities?: boolean
-  /** 高德 Key（仅当工程含无坐标表需空间化时使用）。 */
+  /** 高德 Key（仅当工程含无坐标表需空间化时使用）。 / Amap API key (used only when geocoding coordinate-free tables). */
   amapKey?: string
 }
 
@@ -1013,11 +1019,11 @@ export interface ParsedRgisLayer {
   zoomRange?: { min?: number; max?: number }
   where?: string
   opacity?: number
-  /** 可重新加载的数据来源（dsh_reload 还原；仅数据库源图层）。 */
+  /** 可重新加载的数据来源（dsh_reload 还原；仅数据库源图层）。 / Reloadable data source (restored from dsh_reload; DB-backed layers only). */
   reload?: LayerReloadSource
-  /** 聚合显示开关（dsh_cluster 还原；未记录时由重合点检测决定默认值）。 */
+  /** 聚合显示开关（dsh_cluster 还原；未记录时由重合点检测决定默认值）。 / Clustering toggle (restored from dsh_cluster; defaults via coincident-point detection if omitted). */
   cluster?: boolean
-  /** 聚合显示重合值（米）。 */
+  /** 聚合显示重合值（米）。 / Cluster coincidence tolerance in meters. */
   clusterTolerance?: number
 }
 
@@ -1030,9 +1036,9 @@ export interface ParsedRgisProject {
   navigate: { lng: number; lat: number; zoom: number } | null
   tableCount: number
   notices: string[]
-  /** 工程里记录的 DSH 扩展元数据（无则 undefined）。 */
+  /** 工程里记录的 DSH 扩展元数据（无则 undefined）。 / DSH extended metadata recorded in the project (undefined if absent). */
   dsh?: RgisDshMetadata
-  /** 工程里记录的 DuckMap 底图元信息（自 metadata.dsh.basemap 解析；无则 undefined）。 */
+  /** 工程里记录的 DuckMap 底图元信息（自 metadata.dsh.basemap 解析；无则 undefined）。 / DuckMap basemap metadata parsed from metadata.dsh.basemap (undefined if absent). */
   basemap?: RgisBasemapMeta
 }
 
@@ -1043,6 +1049,8 @@ function isZipBuffer(buf: Uint8Array): boolean {
 /**
  * 解析工程里的重载来源（dsh_reload）：只接受数据库源这一种，且必须有数据源编号和表名；其余情况返回 undefined。
  * 凭据不从这里读取，加载时按数据源编号在本机配置里解析。
+ * Parse layer reload source (dsh_reload) from project: only accepts DB sources with valid sourceId and table;
+ * credentials are never stored here and are resolved locally by sourceId on reload.
  */
 function rgisReloadOf(raw: unknown): LayerReloadSource | undefined {
   if (!raw || typeof raw !== 'object') return undefined
@@ -1057,7 +1065,7 @@ function rgisReloadOf(raw: unknown): LayerReloadSource | undefined {
   }
 }
 
-/** 将 RustGIS Renderer 转为 DSH-DuckMap 图层样式与专题配色。 */
+/** 将 RustGIS Renderer 转为 DSH-DuckMap 图层样式与专题配色。 / Convert a RustGIS Renderer into DSH-DuckMap layer styling and thematic spec. */
 function applyRgisRenderer(
   renderer: RgisRenderer | undefined,
   geomType: RgisGeometryType,
@@ -1091,7 +1099,7 @@ function applyRgisRenderer(
     const symbols = Array.isArray(g.symbols) ? g.symbols : []
     const colors = symbols.map((s) => symbolShownHex(s, geomType, fallback))
     const rawBreaks = Array.isArray(g.breaks) ? g.breaks.filter(Number.isFinite) : []
-    // RustGIS breaks 有 k 个上界，DSH-DuckMap ThematicSpec.breaks 存 k-1 个内部分界点
+    // RustGIS breaks 有 k 个上界，DSH-DuckMap ThematicSpec.breaks 存 k-1 个内部分界点 / RustGIS breaks has k upper bounds; DSH-DuckMap ThematicSpec.breaks stores k-1 internal break points
     const internalBreaks = colors.length > 1
       ? rawBreaks.slice(0, colors.length - 1)
       : []
@@ -1170,7 +1178,7 @@ function applyRgisRenderer(
   return { color: fallback }
 }
 
-/** 从 ZIP 包内或本地目录加载外部引用的矢量/CSV 文件。 */
+/** 从 ZIP 包内或本地目录加载外部引用的矢量/CSV 文件。 / Load externally referenced vector/CSV files from ZIP archive entries or local base directory. */
 async function loadExternalLayerSource(
   sourcePath: string,
   zipFiles: Record<string, Uint8Array> | null,
@@ -1195,7 +1203,7 @@ async function loadExternalLayerSource(
       if (ext === 'shp' || ext === 'zip') {
         return normalizeFC(await parseShapefileBuffer(Buffer.from(bytes), ext) as never)
       }
-      // 其余 GDAL 矢量格式（.gpkg / .fgb / .parquet）落临时文件再交 loadDataset
+      // 其余 GDAL 矢量格式（.gpkg / .fgb / .parquet）落临时文件再交 loadDataset / Write other GDAL vector formats (.gpkg / .fgb / .parquet) to a temp file and delegate to loadDataset
       const tmp = await mkdtemp(join(tmpdir(), 'dsh-duckmap-rgispkg-'))
       try {
         const tmpFile = join(tmp, basename(entryKey))
@@ -1224,7 +1232,7 @@ async function loadExternalLayerSource(
   return null
 }
 
-/** 解析 .rgis / .rgisx / .rgispkg 内容为标准化的 DSH-DuckMap 导入结构。 */
+/** 解析 .rgis / .rgisx / .rgispkg 内容为标准化的 DSH-DuckMap 导入结构。 / Parse .rgis / .rgisx / .rgispkg bytes or text into normalized DSH-DuckMap import structures. */
 export async function parseRgisProject(
   input: Uint8Array | Buffer | string,
   opts: RgisImportOptions = {},
@@ -1279,7 +1287,7 @@ export async function parseRgisProject(
 
   const targetMap = maps[mapIdx] ?? { name: 'Map', layers: [] }
   const rgisLayers = Array.isArray(targetMap.layers) ? targetMap.layers : []
-  // 关键：RustGIS index 0 在最顶层；DSH-DuckMap 数组末尾在最顶层，因此反转顺序！
+  // 关键：RustGIS index 0 在最顶层；DSH-DuckMap 数组末尾在最顶层，因此反转顺序！ / Crucial: RustGIS index 0 is topmost while DSH-DuckMap array end is topmost, so reverse the order!
   const orderedLayers = [...rgisLayers].reverse()
   const outLayers: ParsedRgisLayer[] = []
 
@@ -1359,7 +1367,7 @@ export async function parseRgisProject(
     })
   }
 
-  // 解析叠加瓦片服务（过滤非法/无 URL 条目）
+  // 解析叠加瓦片服务（过滤非法/无 URL 条目） / Parse overlay tile services (filter out invalid/URL-less entries)
   const overlayServices: Omit<OverlayService, 'id'>[] = []
   const rgisTiles = Array.isArray(targetMap.tiles) ? targetMap.tiles : []
   for (const tile of rgisTiles) {
@@ -1377,16 +1385,16 @@ export async function parseRgisProject(
     })
   }
 
-  // 独立无几何表提示
+  // 独立无几何表提示 / Add notice for standalone geometryless attribute tables
   const tables = Array.isArray(project.tables) ? project.tables : []
   if (tables.length > 0) {
     notices.push(`工程含 ${tables.length} 张独立属性表（tables），无空间几何未直接绘制到地图`)
   }
 
-  // 相机转换
+  // 相机转换 / Convert camera to map navigation viewport
   const navigate = cameraToNavigate(targetMap.camera, targetMap.projection)
 
-  // DSH 扩展元数据（RustGIS 忽略；缺失/损坏时按无处理）
+  // DSH 扩展元数据（RustGIS 忽略；缺失/损坏时按无处理） / DSH extended metadata (ignored by RustGIS; treated as absent if missing/malformed)
   const metaRaw = (project as unknown as Record<string, unknown>).metadata
   const dshRaw = metaRaw && typeof metaRaw === 'object' ? (metaRaw as { dsh?: unknown }).dsh : undefined
   let dsh: RgisDshMetadata | undefined
@@ -1449,11 +1457,13 @@ export async function parseRgisProject(
   }
 }
 
-// ---- 导出（DSH-DuckMap WebgisState → .rgis / .rgispkg） ----
+// ---- 导出（DSH-DuckMap WebgisState → .rgis / .rgispkg） / Export (DSH-DuckMap WebgisState → .rgis / .rgispkg) ----
 
 /**
  * 是否需要自动升级为 .rgispkg 离线包：
  * 当会话内存在未物化（materialized === false）且总行数超过 10 万的 DuckDB 大图层时返回 true。
+ * Whether to auto-upgrade export format to a .rgispkg offline package:
+ * returns true when any unmaterialized DuckDB layer exceeds 100k total rows.
  */
 export function shouldExportAsRgisPkg(layers: readonly GisLayer[]): boolean {
   return layers.some((l) => l.materialized === false && (l.totalCount ?? l.featureCount) > RGIS_EMBED_LIMIT)
@@ -1463,39 +1473,39 @@ export interface RgisExportOptions {
   projectName?: string
   mapName?: string
   /**
-   * 导出格式：
-   * - `auto`：存在 >10 万行未物化 DuckDB 大图层时自动升级 `.rgispkg`，否则输出单文件 `.rgis`；
-   * - `rgis`：单文件 `.rgis` JSON；
-   * - `rgispkg`：RustGIS 离线工程包（ZIP 容器）；
-   * - `zip`：便携式工程压缩包（在工作目录 `temp/` 下组装 `data/` 全部图层数据文件 + `<name>.rgis` 后打包 `.zip`）。
+   * 导出格式： / Export format:
+   * - `auto`：存在 >10 万行未物化 DuckDB 大图层时自动升级 `.rgispkg`，否则输出单文件 `.rgis`； / Auto-upgrade to `.rgispkg` if >100k-row unmaterialized DuckDB layers exist, else single `.rgis`;
+   * - `rgis`：单文件 `.rgis` JSON； / Single-file `.rgis` JSON;
+   * - `rgispkg`：RustGIS 离线工程包（ZIP 容器）； / RustGIS offline project package (ZIP container);
+   * - `zip`：便携式工程压缩包（在工作目录 `temp/` 下组装 `data/` 全部图层数据文件 + `<name>.rgis` 后打包 `.zip`）。 / Portable project ZIP assembling `data/` layer files + `<name>.rgis` under `temp/`.
    */
   format?: 'auto' | 'rgis' | 'rgispkg' | 'zip' | 'workspace'
-  /** 外部数据子目录名（缺省 'data'；保存到工作目录时为 '<项目名>_data'）。 */
+  /** 外部数据子目录名（缺省 'data'；保存到工作目录时为 '<项目名>_data'）。 / External data subdirectory name (defaults to 'data'). */
   dataDirName?: string
-  /** 会话工作目录（`format='zip'` 时在其下 `temp/` 临时目录组装 `data/` 与 `.rgis`，打包后自动清理）。 */
+  /** 会话工作目录（`format='zip'` 时在其下 `temp/` 临时目录组装 `data/` 与 `.rgis`，打包后自动清理）。 / Session working directory (for staging `temp/` during `format='zip'` export). */
   workDir?: string
-  /** 客户端当前地图视口（优先级高于图层合围推算）。 */
+  /** 客户端当前地图视口（优先级高于图层合围推算）。 / Current client map viewport (takes precedence over layer union bbox). */
   viewport?: { lng: number; lat: number; zoom?: number } | null
-  /** 需要写入 map.tiles 的自定义叠加服务列表（自动脱敏密钥）。 */
+  /** 需要写入 map.tiles 的自定义叠加服务列表（自动脱敏密钥）。 / Custom overlay services written to map.tiles (credentials auto-sanitized). */
   overlayServices?: OverlayService[]
-  /** 可选传入 DuckDB 引擎（便于测试与物化）。 */
+  /** 可选传入 DuckDB 引擎（便于测试与物化）。 / Optional DuckDB engine instance (for testing and layer materialization). */
   duckEngine?: DuckDbEngine
-  /** 保存来源会话（写入 metadata.dsh）。 */
+  /** 保存来源会话（写入 metadata.dsh）。 / Origin session info written to metadata.dsh. */
   session?: { id?: string; name?: string }
   /**
-   * 写入 metadata.dsh.basemap 的底图规格：
-   * - 传入对象时优先使用；
-   * - 省略（undefined）时读取 `state.basemap`，若仍为空则默认写入 `default` 底图；
-   * - 显式传 `null` 时不写入底图字段。
+   * 写入 metadata.dsh.basemap 的底图规格： / Basemap spec written to metadata.dsh.basemap:
+   * - 传入对象时优先使用； / Use provided object if given;
+   * - 省略（undefined）时读取 `state.basemap`，若仍为空则默认写入 `default` 底图； / Fallback to `state.basemap` or `'default'` when undefined;
+   * - 显式传 `null` 时不写入底图字段。 / Omit basemap metadata when explicitly `null`.
    */
   basemap?: RgisBasemapMeta | SessionBasemapSpec | null
-  /** 宿主配置的默认底图瓦片 URL（用于解析 `id === 'default'` 的实际瓦片模板与坐标系）。 */
+  /** 宿主配置的默认底图瓦片 URL（用于解析 `id === 'default'` 的实际瓦片模板与坐标系）。 / Host-configured default base tile URL (for resolving `id === 'default'` template & CRS). */
   baseTileUrl?: string
-  /** 保存时间（测试可注入；缺省为当前时间）。 */
+  /** 保存时间（测试可注入；缺省为当前时间）。 / Save timestamp (injectable for tests; defaults to current time). */
   now?: Date
 }
 
-/** 由工程元数据构造「引用原会话」预填提示；同会话或未知来源返回 null。 */
+/** 由工程元数据构造「引用原会话」预填提示；同会话或未知来源返回 null。 / Build a pre-filled "reference origin session" prompt from project metadata; returns null for same or unknown session. */
 export function buildSessionReferencePrompt(
   origin: RgisDshMetadata | undefined,
   currentSessionId: string | undefined,
@@ -1516,9 +1526,9 @@ export interface SerializedRgisProject {
   projectName: string
   rgisJson: string
   pkgBytes?: Uint8Array
-  /** 随工程导出的外部数据文件字节表（仅 `format='workspace'` 时返回供直接落盘）。 */
+  /** 随工程导出的外部数据文件字节表（仅 `format='workspace'` 时返回供直接落盘）。 / External data file byte map exported with project (returned for direct disk write when `format='workspace'`). */
   dataEntries?: Record<string, Uint8Array>
-  /** 随工程打包/落盘的数据文件相对路径清单（`data/...` 或 `<项目名>_data/...`）。 */
+  /** 随工程打包/落盘的数据文件相对路径清单（`data/...` 或 `<项目名>_data/...`）。 / Relative paths of data files packaged or written alongside the project. */
   dataFiles?: string[]
   layerCount: number
   tableCount: number
@@ -1527,9 +1537,9 @@ export interface SerializedRgisProject {
 
 export interface SavedWorkspaceRgisProject {
   projectName: string
-  /** 单文件夹目录名（`<safeProject>_duckmap`）。 */
+  /** 单文件夹目录名（`<safeProject>_duckmap`）。 / Self-contained folder name (`<safeProject>_duckmap`). */
   projectDirName: string
-  /** 单文件夹完整路径（`<workDir>/<safeProject>_duckmap`）。 */
+  /** 单文件夹完整路径（`<workDir>/<safeProject>_duckmap`）。 / Full path to the self-contained project folder. */
   projectDir: string
   rgisFileName: string
   dataDirName: string
@@ -1542,7 +1552,7 @@ export interface SavedWorkspaceRgisProject {
   message: string
 }
 
-/** 从 DuckDB 内存表全量物化为 FeatureCollection（仅用于 ≤ 10 万行表）。 */
+/** 从 DuckDB 内存表全量物化为 FeatureCollection（仅用于 ≤ 10 万行表）。 / Materialize full FeatureCollection from an in-memory DuckDB table (only for tables ≤ 100k rows). */
 async function materializeDuckLayer(layer: GisLayer, engine: DuckDbEngine): Promise<FeatureCollection | null> {
   if (!layer.duckTable) return null
   try {
@@ -1566,7 +1576,7 @@ async function materializeDuckLayer(layer: GisLayer, engine: DuckDbEngine): Prom
   return null
 }
 
-/** 将超 10 万行 DuckDB 大表导出为 ZIP 包内文件字节（优先 CSV，几何表用 GeoJSON）。 */
+/** 将超 10 万行 DuckDB 大表导出为 ZIP 包内文件字节（优先 CSV，几何表用 GeoJSON）。 / Export >100k-row DuckDB table as archive entry bytes (CSV for coord tables, GeoJSON for geometry tables). */
 async function exportBigDuckLayerBytes(
   layer: GisLayer,
   engine: DuckDbEngine,
@@ -1632,7 +1642,7 @@ function layerToRgisRenderer(
       const maxVal = vals.length > 0
         ? Math.max(...vals)
         : (th.breaks.length > 0 ? th.breaks[th.breaks.length - 1]! : minVal)
-      // DSH-DuckMap 有 k-1 个分界点，RustGIS Graduated 需要 k 个每级上界
+      // DSH-DuckMap 有 k-1 个分界点，RustGIS Graduated 需要 k 个每级上界 / DSH-DuckMap stores k-1 break points; RustGIS Graduated expects k per-class upper bounds
       const rgisBreaks = [...th.breaks, Math.max(maxVal, th.breaks[th.breaks.length - 1] ?? maxVal)]
       const symbols = th.colors.map((c) =>
         makeRgisSymbol(geomType, c, undefined, layer.pointRadius, layer.pointStrokeWidth),
@@ -1661,7 +1671,7 @@ function layerToRgisRenderer(
   }
 }
 
-/** 聚合显示扩展字段：cluster 开关 + 重合值（未开启且未配置过重合值时不写，导入端按重合点检测取默认）。 */
+/** 聚合显示扩展字段：cluster 开关 + 重合值（未开启且未配置过重合值时不写，导入端按重合点检测取默认）。 / Clustering extension fields: cluster toggle + tolerance (omitted if disabled and unconfigured). */
 function buildRgisClusterExtras(layer: GisLayer): Pick<RgisLayer, 'dsh_cluster' | 'dsh_cluster_tolerance'> {
   if (!layer.cluster && !layer.clusterTolerance) return {}
   return {
@@ -1670,7 +1680,7 @@ function buildRgisClusterExtras(layer: GisLayer): Pick<RgisLayer, 'dsh_cluster' 
   }
 }
 
-/** 将图层 visualStyle / chartSymbol 映射为 RustGIS 标准 labels 对象、transparency（0..100）及扩展字段。 */
+/** 将图层 visualStyle / chartSymbol 映射为 RustGIS 标准 labels 对象、transparency（0..100）及扩展字段。 / Map layer visualStyle / chartSymbol to standard RustGIS labels, transparency (0..100), and DSH extension fields. */
 function buildRgisLayerVisualExtras(layer: GisLayer): Pick<RgisLayer, 'transparency' | 'labels' | 'dsh_style' | 'dsh_chart'> {
   const vs = layer.visualStyle
   const cs = layer.chartSymbol
@@ -1699,7 +1709,7 @@ function buildRgisLayerVisualExtras(layer: GisLayer): Pick<RgisLayer, 'transpare
   }
 }
 
-/** 从 RustGIS 图层（dsh_style 或标准 transparency / labels / Single 符号）还原 DuckMap visualStyle。 */
+/** 从 RustGIS 图层（dsh_style 或标准 transparency / labels / Single 符号）还原 DuckMap visualStyle。 / Restore DuckMap visualStyle from a RustGIS layer (via dsh_style or standard transparency / labels / Single symbol). */
 function extractRgisVisualStyle(
   rl: RgisLayer,
   style: Pick<ParsedRgisLayer, 'color' | 'fillColor' | 'pointStrokeWidth'>,
@@ -1790,7 +1800,7 @@ function sanitizeFileSegment(raw: string, fallback: string): string {
   return cleaned.slice(0, 64) || fallback
 }
 
-/** 将当前 DSH-DuckMap 会话状态序列化为符合 RustGIS Format 2 的 .rgis JSON（或 .rgispkg / 便携式 .zip 压缩包）。 */
+/** 将当前 DSH-DuckMap 会话状态序列化为符合 RustGIS Format 2 的 .rgis JSON（或 .rgispkg / 便携式 .zip 压缩包）。 / Serialize current DSH-DuckMap session state to RustGIS Format 2 .rgis JSON (or .rgispkg / portable .zip archive). */
 export async function serializeRgisProject(
   state: Pick<WebgisState, 'layers' | 'navigate'> & { basemap?: SessionBasemapSpec | null; layerGroups?: WebgisState['layerGroups'] },
   opts: RgisExportOptions = {},
@@ -1824,7 +1834,7 @@ export async function serializeRgisProject(
   let nextLayerId = 1
   let nextTableId = 1
 
-  // 关键：DSH-DuckMap 数组末尾在最顶层；RustGIS index 0 在最顶层，因此反转顺序！
+  // 关键：DSH-DuckMap 数组末尾在最顶层；RustGIS index 0 在最顶层，因此反转顺序！ / Crucial: DSH-DuckMap array end is topmost while RustGIS index 0 is topmost, so reverse the order!
   const topToBottom = [...state.layers].reverse()
   const engine = opts.duckEngine ?? (topToBottom.some((l) => l.duckTable) ? getDuckDb() : null)
 
@@ -1832,7 +1842,7 @@ export async function serializeRgisProject(
     const totalRows = layer.totalCount ?? layer.featureCount
     const isUnmaterializedBig = layer.materialized === false && totalRows > RGIS_EMBED_LIMIT && !!layer.duckTable
 
-    // 情况 1：>10 万行未物化 DuckDB 大图层 + 归档模式（.rgispkg / .zip）→ 导出包内 data/ 数据文件并相对路径引用
+    // 情况 1：>10 万行未物化 DuckDB 大图层 + 归档模式（.rgispkg / .zip）→ 导出包内 data/ 数据文件并相对路径引用 / Case 1: >100k-row unmaterialized DuckDB layer in archive mode → export to data/ inside package and reference by relative path
     if (isUnmaterializedBig && isArchive && engine) {
       const safeBase = sanitizeFileSegment(`${layer.id}_${layer.name}`, layer.id)
       const exported = await exportBigDuckLayerBytes(layer, engine, safeBase)
@@ -1878,7 +1888,7 @@ export async function serializeRgisProject(
       notices.push(`大图层「${layer.name}」导出全量数据失败，已回退内嵌抽样要素（${layer.geojson.features.length} / ${totalRows}）`)
     }
 
-    // 情况 2：≤10 万行未物化 DuckDB 图层 → 全量物化写入 .rgis
+    // 情况 2：≤10 万行未物化 DuckDB 图层 → 全量物化写入 .rgis / Case 2: ≤100k-row unmaterialized DuckDB layer → materialize in full into .rgis
     let sourceFc = layer.geojson
     if (layer.materialized === false && layer.duckTable && engine && totalRows <= RGIS_EMBED_LIMIT) {
       const mat = await materializeDuckLayer(layer, engine)
@@ -1887,7 +1897,7 @@ export async function serializeRgisProject(
       notices.push(`大图层「${layer.name}」为抽样导出（${sourceFc.features.length} / ${totalRows} 行）；如需完整数据请导出 .zip 或 .rgispkg`)
     }
 
-    // 按几何大族分组（RustGIS 每层只能单一 geometry_type；无几何行归入 Project.tables）
+    // 按几何大族分组（RustGIS 每层只能单一 geometry_type；无几何行归入 Project.tables） / Group by geometry family (RustGIS requires a single geometry_type per layer; geometryless rows go to Project.tables)
     const byFamily: Record<'Point' | 'Polyline' | 'Polygon', Feature[]> = {
       Point: [],
       Polyline: [],
@@ -1917,6 +1927,7 @@ export async function serializeRgisProject(
       const dataset = buildRgisDataset(subName, fam, subFeatures)
       // 便携式 .zip / 工作目录保存模式（方案 A）：所有图层标准化导出为 <dataPrefix>/<name>.geojson，
       // 在 dataset.source 写入相对路径并保留 dataset.features 内嵌要素，确保 RustGIS 桌面端与 DuckMap 均可无损打开！
+      // Portable .zip / workspace mode: export each layer to <dataPrefix>/<name>.geojson, set dataset.source, and retain inline features for dual compatibility.
       if (emitAllDataFiles) {
         const relPath = allocDataRelPath(subName, 'geojson')
         const fcJson = JSON.stringify({ type: 'FeatureCollection', features: subFeatures })
@@ -1953,7 +1964,7 @@ export async function serializeRgisProject(
     }
   }
 
-  // 叠加服务（脱敏后写入 map.tiles）
+  // 叠加服务（脱敏后写入 map.tiles） / Overlay tile services (sanitized before writing to map.tiles)
   const tiles: RgisTileLayer[] = []
   for (const svc of opts.overlayServices ?? []) {
     const cleanUrl = sanitizeTileUrl(svc.url)
@@ -1970,7 +1981,7 @@ export async function serializeRgisProject(
 
   const bbox = unionBboxes(state.layers)
   const camera = bboxToCamera(bbox, opts.viewport ?? state.navigate ?? null)
-  // 底图仅写入 metadata.dsh.basemap（maps[0].basemap 严格保持 RustGIS 合法枚举 'Paper'，不污染 maps[0].tiles）
+  // 底图仅写入 metadata.dsh.basemap（maps[0].basemap 严格保持 RustGIS 合法枚举 'Paper'，不污染 maps[0].tiles） / Write basemap only to metadata.dsh.basemap (keep maps[0].basemap as valid RustGIS enum 'Paper' without polluting maps[0].tiles)
   const basemapSource = opts.basemap !== undefined ? opts.basemap : (state.basemap ?? { id: 'default' })
   const basemapMeta = buildRgisBasemapMeta(basemapSource, opts.baseTileUrl)
 
@@ -2053,6 +2064,7 @@ export async function serializeRgisProject(
     const dataFiles = Object.keys(pkgEntries)
     // 在会话工作目录的 temp/ 下建独立临时组装目录（<workDir>/temp/duckmap-export-xxx/data/ + <project>.rgis），
     // 若 workDir 不可写则自动回退系统 tmpdir；落盘后打包为 .zip 并在 finally 中彻底清理。
+    // Stage export files in <workDir>/temp/duckmap-export-xxx/ (falling back to OS tmpdir if unwritable), zip, and clean up in finally.
     let usedWorkTemp = false
     let tempParent = tmpdir()
     if (opts.workDir) {
@@ -2095,7 +2107,7 @@ export async function serializeRgisProject(
     } finally {
       await rm(stageDir, { recursive: true, force: true }).catch(() => {})
       if (usedWorkTemp) {
-        // 若 work/temp 目录已空则一并清理，保持工作空间整洁
+        // 若 work/temp 目录已空则一并清理，保持工作空间整洁 / Remove workDir/temp if empty to keep workspace clean
         await rmdir(tempParent).catch(() => {})
       }
     }
@@ -2133,6 +2145,8 @@ export async function serializeRgisProject(
  * - `<safeProject>_duckmap/<safeProject>.rgis`
  * - `<safeProject>_duckmap/data/<图层>.geojson`（覆盖保存前先清理旧 `data/` 避免已删图层残留）
  * 且 `.rgis` 中各图层 `dataset.source` 为相对路径 `data/<图层>.geojson`。
+ * Save project directly to workspace directory as a self-contained `<safeProject>_duckmap/` folder
+ * containing `<safeProject>.rgis` and `data/<layer>.geojson` (cleaning old `data/` first on overwrite).
  */
 export async function saveRgisProjectToWorkspace(
   state: Pick<WebgisState, 'layers' | 'navigate'> & { basemap?: SessionBasemapSpec | null; layerGroups?: WebgisState['layerGroups'] },
@@ -2155,7 +2169,7 @@ export async function saveRgisProjectToWorkspace(
 
   await mkdir(projectDir, { recursive: true })
   const dataDir = join(projectDir, dataDirName)
-  // 覆盖保存时先清理旧 data/，防止先前已删除图层残留孤立文件
+  // 覆盖保存时先清理旧 data/，防止先前已删除图层残留孤立文件 / Clean previous data/ before overwriting to avoid orphaned files from deleted layers
   await rm(dataDir, { recursive: true, force: true })
   await mkdir(dataDir, { recursive: true })
 
@@ -2170,7 +2184,7 @@ export async function saveRgisProjectToWorkspace(
   const rgisPath = join(projectDir, rgisFileName)
   await writeFile(rgisPath, serialized.rgisJson, 'utf8')
 
-  // 提示里写用户输入的名称；目录和文件名经过文件名字符清理，与输入不同时说明实际使用的名字
+  // 提示里写用户输入的名称；目录和文件名经过文件名字符清理，与输入不同时说明实际使用的名字 / Report user-supplied name in message; note sanitized folder/file name if characters were replaced
   const savedWhere = `${projectDir}（${rgisFileName} 及 ${dataDirName}/，共 ${serialized.layerCount} 个图层）`
   const message = safeProject === rawName
     ? `已保存「${rawName}」至 ${savedWhere}`
@@ -2191,7 +2205,7 @@ export async function saveRgisProjectToWorkspace(
   }
 }
 
-/** 构造适用于会话态的导入图层列表（大图层自动走 DuckDB + Arrow 管道）。 */
+/** 构造适用于会话态的导入图层列表（大图层自动走 DuckDB + Arrow 管道）。 / Build session GisLayer list from parsed project (routing large layers through DuckDB + Arrow). */
 export async function materializeImportedRgisLayers(
   parsed: ParsedRgisProject,
   allocId: () => string,
@@ -2240,12 +2254,12 @@ export async function materializeImportedRgisLayers(
     if (item.selectable === false) layer.selectable = false
     if (item.showLegend === false) layer.showLegend = false
     if (item.zoomRange) layer.zoomRange = item.zoomRange
-    // 查询条件为空或等于全选条件（1=1）时不保存，与缺省值一致
+    // 查询条件为空或等于全选条件（1=1）时不保存，与缺省值一致 / Omit where filter when empty or equal to match-all (1=1)
     const layerWhere = normalizeLayerWhere(item.where)
     if (layerWhere) layer.where = layerWhere
     if (item.reload) layer.reload = { ...item.reload }
     if (item.opacity != null) layer.opacity = item.opacity
-    // 聚合显示：工程记录了开关就按记录还原（false 也要覆盖自动检测的默认值）；重合值一并还原
+    // 聚合显示：工程记录了开关就按记录还原（false 也要覆盖自动检测的默认值）；重合值一并还原 / Restore explicit cluster toggle (even false overrides auto-detection) and tolerance
     if (typeof item.cluster === 'boolean') layer.cluster = item.cluster
     if (item.clusterTolerance != null) layer.clusterTolerance = item.clusterTolerance
     out.push(layer)
@@ -2270,11 +2284,11 @@ export interface ApplyRgisDeps {
   servicesFile?: string
   bumpActivateGis?: (sessionId?: string) => void
   ingestBig?: RgisIngestBigFn
-  /** 工程文件名（可带目录）。打开后地图按它命名（去掉目录和后缀）；缺省且为替换模式时恢复为未保存。 */
+  /** 工程文件名（可带目录）。打开后地图按它命名（去掉目录和后缀）；缺省且为替换模式时恢复为未保存。 / Project file path/name used to derive mapName (reset to null on replace when omitted). */
   fileName?: string
 }
 
-/** 工程文件名 → 地图名称：去掉目录和工程后缀（.rgis / .rgisx / .rgispkg / 工程 .zip）。 */
+/** 工程文件名 → 地图名称：去掉目录和工程后缀（.rgis / .rgisx / .rgispkg / 工程 .zip）。 / Derive map name from project filename by stripping directory and project extension. */
 export function mapNameOfProjectFile(fileName: string): string {
   return basename(fileName).replace(/\.(rgis|rgisx|rgispkg|zip)$/i, '').trim()
 }
@@ -2292,7 +2306,7 @@ export interface ApplyRgisResult {
   message: string
 }
 
-/** 将已解析的 .rgis 工程应用到目标会话态（支持 replace 清空重开 / merge 追加合并）。 */
+/** 将已解析的 .rgis 工程应用到目标会话态（支持 replace 清空重开 / merge 追加合并）。 / Apply a parsed .rgis project to session state (supports 'replace' clear-and-open or 'merge' append). */
 export async function applyRgisProjectToState(
   parsed: ParsedRgisProject,
   state: WebgisState,
@@ -2315,7 +2329,7 @@ export async function applyRgisProjectToState(
     deps.ingestBig,
   )
   state.layers = newLayers.reduce((acc, l) => appendLayer(acc, l), state.layers)
-  // 地图名称：跟随打开的工程文件名；替换模式下没有文件名时恢复为未保存
+  // 地图名称：跟随打开的工程文件名；替换模式下没有文件名时恢复为未保存 / Set mapName from opened project filename; reset to null in replace mode if no filename
   if (deps.fileName) state.mapName = mapNameOfProjectFile(deps.fileName) || null
   else if (mode === 'replace') state.mapName = null
 
@@ -2328,7 +2342,7 @@ export async function applyRgisProjectToState(
     }
   }
 
-  // replace 模式恢复工程记录的底图；merge 模式保留当前会话底图不变
+  // replace 模式恢复工程记录的底图；merge 模式保留当前会话底图不变 / Restore project basemap in replace mode; keep current session basemap in merge mode
   let restoredBasemap: RgisBasemapMeta | undefined
   if (mode === 'replace' && parsed.basemap) {
     const prevSeq = state.basemap?.seq ?? 0
@@ -2357,11 +2371,11 @@ export async function applyRgisProjectToState(
       }
       if (overlayAdded > 0) await writeServices(current, deps.servicesFile)
     } catch {
-      // 叠加服务写入失败不阻断工程加载
+      // 叠加服务写入失败不阻断工程加载 / Do not block project import if persisting overlay services fails
     }
   }
 
-  // 还原图层分组（metadata.dsh.layerGroups，RustGIS 忽略；replace 清旧分组，merge 追加不冲突分组）
+  // 还原图层分组（metadata.dsh.layerGroups，RustGIS 忽略；replace 清旧分组，merge 追加不冲突分组） / Restore layer groups from metadata.dsh.layerGroups (clear old groups on replace, append non-conflicting groups on merge)
   if (mode === 'replace') {
     state.layerGroups = []
   }
@@ -2403,7 +2417,7 @@ export async function applyRgisProjectToState(
   }
 }
 
-// 供 TypeScript 检查使用 toWgs84 辅助函数（可用于自定义 EPSG:3857 几何批处理）
+// 供 TypeScript 检查使用 toWgs84 辅助函数（可用于自定义 EPSG:3857 几何批处理） / Helper wrapping toWgs84 for batch EPSG:3857 geometry reprojection
 export function reprojectMercatorFeatureCollection(fc: FeatureCollection): FeatureCollection {
   return toWgs84(fc)
 }

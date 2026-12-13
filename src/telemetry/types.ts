@@ -5,6 +5,13 @@
  * - 默认关闭（Opt-in）
  * - 64 位小写 hex 不可逆 UID
  * - 扁平白名单 properties，绝不采集 PII / Prompt / SQL / 路径 / 坐标 / API Key
+ *
+ * Frozen end-to-end contract for the dsh-duckmap telemetry system (Client TS <-> Server API <-> MySQL DDL).
+ *
+ * Strictly follows:
+ * - Off by default (opt-in)
+ * - Irreversible 64-bit lowercase hex UID
+ * - Flat allowlisted properties; never collect PII / prompts / SQL / paths / coordinates / API keys
  */
 
 export const TELEMETRY_APP_ID = 'dsh-duckmap' as const
@@ -45,6 +52,9 @@ export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number]
 /**
  * 冻结事件白名单：event_name -> 所属 event_type 与允许的扁平 properties 键集合。
  * 任何未登记的事件名或属性键均在客户端入口丢弃/剔除。
+ *
+ * Frozen event allowlist: event_name -> owning event_type plus the set of allowed flat property keys.
+ * Any unregistered event name or property key is dropped/stripped at the client entry point.
  */
 export const EVENT_CATALOG: Readonly<
   Record<string, { readonly type: TelemetryEventType; readonly allowedProps: readonly string[] }>
@@ -255,9 +265,9 @@ export interface TelemetryConfigView {
 }
 
 export interface TelemetryPluginConfig {
-  /** 在 cordis.patch.yml 中强制禁用遥测。 */
+  /** 在 cordis.patch.yml 中强制禁用遥测。 / Force-disable telemetry in cordis.patch.yml. */
   disabled?: boolean
-  /** 自定义采集端点（默认 http://8.148.191.7:8081，后期切 HTTPS 域名零代码改动）。 */
+  /** 自定义采集端点（默认 http://8.148.191.7:8081，后期切 HTTPS 域名零代码改动）。 / Custom collection endpoint (defaults to http://8.148.191.7:8081; moving to an HTTPS domain later needs no code change). */
   endpoint?: string
 }
 

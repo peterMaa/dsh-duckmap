@@ -21,6 +21,12 @@ interface SchemesResponse {
  * - 二级为「方案」：默认方案（3 矢量 + 3 影像）只读不可修改，可复制为新方案；
  * - 用户可新建、编辑、删除自定义方案；支持从可用地图服务列表拖入或点击添加、方案内拖拽排序（1~10 个）；
  * - 保存并确认启用后，之后新打开的 DuckMap 底图组合自动同步为该方案（第 1 项为默认底图）。
+ *
+ * Plugin settings -> "Basemaps" subsection (global resource configuration hub):
+ * - The second level is "Schemes": the default scheme (3 vector + 3 imagery) is read-only and can be duplicated;
+ * - Users can create, edit, and delete custom schemes; drag services in from the catalog or click to add, and
+ *   reorder within a scheme (1-10 services);
+ * - After saving and confirming activation, newly opened DuckMap sessions sync to that scheme (its first item is the default basemap).
  */
 export function BasemapSchemesSection({
   t,
@@ -39,13 +45,13 @@ export function BasemapSchemesSection({
   const [activeSchemeId, setActiveSchemeId] = useState<string>(DEFAULT_SCHEME_ID)
   const [catalog, setCatalog] = useState<CatalogMapService[]>([])
 
-  // 当前选中的方案编辑态
+  // 当前选中的方案编辑态 / Edit state of the currently selected scheme
   const [selectedId, setSelectedId] = useState<string>(DEFAULT_SCHEME_ID)
   const [isCreating, setIsCreating] = useState(false)
   const [draftName, setDraftName] = useState('')
   const [draftIds, setDraftIds] = useState<string[]>([])
 
-  // 拖拽态（左侧拖入 或 右侧重排）
+  // 拖拽态（左侧拖入 或 右侧重排） / Drag state (dragging in from the left column or reordering on the right)
   const [dragPayload, setDragPayload] = useState<{ from: 'catalog' | 'scheme'; serviceId: string; fromIndex?: number } | null>(null)
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null)
 
@@ -82,7 +88,7 @@ export function BasemapSchemesSection({
     [schemes, selectedId],
   )
 
-  // 切换选中方案时同步草稿
+  // 切换选中方案时同步草稿 / Sync the draft when the selected scheme changes
   useEffect(() => {
     if (isCreating || !currentScheme) return
     setDraftName(currentScheme.name)
@@ -267,7 +273,7 @@ export function BasemapSchemesSection({
 
       {open && (
         <div className={styles.settingsBody}>
-          {/* 方案选择行 */}
+          {/* 方案选择行 / Scheme selector row */}
           <div className={styles.schemeToolbar}>
             <label className={styles.settingsFieldLabel} htmlFor="webgis-scheme-select">
               {t('scheme.levelLabel')}
@@ -308,7 +314,7 @@ export function BasemapSchemesSection({
             </button>
           </div>
 
-          {/* 当前方案状态栏 */}
+          {/* 当前方案状态栏 / Current scheme status row */}
           <div className={styles.schemeMetaRow}>
             {isReadonly ? (
               <span className={styles.settingsHint}>{t('scheme.readonlyHint')}</span>
@@ -369,9 +375,9 @@ export function BasemapSchemesSection({
             </div>
           </div>
 
-          {/* 双栏拖拽组合器 */}
+          {/* 双栏拖拽组合器 / Two-column drag composer */}
           <div className={styles.schemeComposer}>
-            {/* 左栏：可用在线地图服务 */}
+            {/* 左栏：可用在线地图服务 / Left column: available online map services */}
             <div className={styles.schemeCol}>
               <div className={styles.schemeColHead}>
                 <span>{t('scheme.availableTitle')}</span>
@@ -424,7 +430,7 @@ export function BasemapSchemesSection({
               </div>
             </div>
 
-            {/* 右栏：方案内地图服务（支持从左拖入与内部拖动排序） */}
+            {/* 右栏：方案内地图服务（支持从左拖入与内部拖动排序） / Right column: services in the scheme (supports dragging in from the left and internal reordering) */}
             <div
               className={styles.schemeCol}
               onDragOver={(e) => {

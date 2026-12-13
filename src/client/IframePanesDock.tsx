@@ -33,6 +33,11 @@ export interface IframePanesDockProps {
  * - 默认停靠右侧、同屏显示 1 个；顶部菜单栏右侧设置按钮支持切「右侧/底部」及同屏「1/2/3」个；
  * - 超过同屏上限时按页翻页（1-2 → 3-4），非当前页自动卸载（保护浏览器 WebGL 上下文）；
  * - 拖拽调尺寸与全局文件拖拽时自动给 iframe 加 pointer-events:none，防止事件被吞。
+ *
+ * Split-screen HTML view dock component (iframe panes):
+ * - Docks on the right showing 1 pane by default; header settings switch right/bottom dock and 1/2/3 visible panes;
+ * - Paginates when exceeding max visible panes and unmounts inactive pages to protect browser WebGL contexts;
+ * - Disables iframe pointer-events during resize or global file drag so events are not swallowed.
  */
 export function IframePanesDock({
   sessionId,
@@ -71,7 +76,7 @@ export function IframePanesDock({
   const isBottom = snap.dock === 'bottom'
   const pageInfo = computeIframePageSlice(snap.panes, snap.page, snap.maxVisible, snap.maximizedId)
 
-  // 计算安全尺寸，确保地图区域至少保留 260×200 可交互空间
+  // 计算安全尺寸，确保地图区域至少保留 260×200 可交互空间 / Compute safe dimensions so the map area retains at least 260×200 interactive space
   const maxRightW = containerWidth > 0 ? Math.max(260, Math.round(containerWidth * 0.65)) : 900
   const maxBottomH = containerHeight > 0 ? Math.max(180, Math.round(containerHeight * 0.62)) : 640
   const effectiveWidth = Math.min(snap.dockWidthPx, maxRightW)
@@ -166,7 +171,7 @@ export function IframePanesDock({
     handle.addEventListener('pointercancel', onUp)
   }
 
-  // 收起态：贴靠右侧或底部的精致毛玻璃胶囊，不销毁窗格列表、不占地图空间
+  // 收起态：贴靠右侧或底部的精致毛玻璃胶囊，不销毁窗格列表、不占地图空间 / Collapsed state: frosted-glass pill docked right or bottom without destroying panes or taking map space
   if (snap.collapsed) {
     return (
       <button

@@ -4,19 +4,24 @@
  * SHP/DBF 为手写二进制写入器（Esri Shapefile / dBase III 规范）——shpjs 只读不写，这里
  * 按规范逐字节输出（头大端 / 体小端；长度单位为 16-bit 字），zip 打包用 fflate。
  * 全部函数导出供单测（含 shpjs 往返校验）。
+ *
+ * Layer export serialization: GeoJSON / CSV (geometry stored as WKT) / Shapefile (zip: shp+dbf+prj+cpg).
+ * Hand-written SHP/DBF binary writers per Esri Shapefile & dBase III specs (shpjs is read-only):
+ * big-endian headers / little-endian bodies with 16-bit word lengths, zipped via fflate.
+ * All functions are exported for unit testing (including shpjs roundtrip verification).
  */
 import type { Feature, FeatureCollection } from 'geojson'
 import wkx from 'wkx'
 import { strToU8, zipSync } from 'fflate'
 import Papa from 'papaparse'
 
-/** EPSG:4326 投影描述串（.prj 内容）。 */
+/** EPSG:4326 投影描述串（.prj 内容）。 / EPSG:4326 WKT projection string (.prj content). */
 export const PRJ_WGS84 = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
 
-/** CSV 导出时几何列名（导入端按此识别 WKT 列，见 loadCsvText）。 */
+/** CSV 导出时几何列名（导入端按此识别 WKT 列，见 loadCsvText）。 / Geometry column name for CSV export (recognized as WKT on import; see loadCsvText). */
 export const GEOM_WKT_COLUMN = 'geom_wkt'
 
-/** 要素属性键并集（CSV/DBF 列来源，保留首见顺序）。 */
+/** 要素属性键并集（CSV/DBF 列来源，保留首见顺序）。 / Union of feature property keys (column source for CSV/DBF, preserving first-seen order). */
 function propKeys(fc: FeatureCollection): string[] {
   const keys: string[] = []
   const seen = new Set<string>()
@@ -31,14 +36,14 @@ function propKeys(fc: FeatureCollection): string[] {
   return keys
 }
 
-/** 单元格文本：标量原样，对象/数组 JSON 化，null/undefined 空串。 */
+/** 单元格文本：标量原样，对象/数组 JSON 化，null/undefined 空串。 / Format cell text: scalars as-is, objects/arrays JSON-stringified, null/undefined as empty string. */
 function propCell(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
   return JSON.stringify(v)
 }
 
-/** 要素几何 → WKT（空几何/解析失败 → 空串）。 */
+/** 要素几何 → WKT（空几何/解析失败 → 空串）。 / Convert feature geometry to WKT (null geometry or parse failure returns empty string). */
 function geomWkt(f: Feature): string {
   if (!f.geometry) return ''
   try {
@@ -67,7 +72,7 @@ export function toCsv(fc: FeatureCollection): string {
   return Papa.unparse(rows, { columns })
 }
 
-// ---- Shapefile（SHP + DBF）----
+// ---- Shapefile（SHP + DBF）---- / Shapefile (SHP + DBF) ----
 
 interface NormRecord {
   type: number
@@ -75,7 +80,7 @@ interface NormRecord {
   points: number[][]
 }
 
-/** 要素 → SHP 记录（GeometryCollection/空几何返回 null）。PolyLine/Polygon 每 ring/线一个 part。 */
+/** 要素 → SHP 记录（GeometryCollection/空几何返回 null）。PolyLine/Polygon 每 ring/线一个 part。 / Normalize feature into a SHP record (returns null for GeometryCollection or empty geometry; one part per ring/line). */
 function normalizeRecord(f: Feature): NormRecord | null {
   const g = f.geometry
   if (!g) return null
@@ -149,7 +154,7 @@ function writeBox(buf: Buffer, o: number, b: [number, number, number, number]): 
   return o
 }
 
-/** 单条记录内容（不含 8 字节记录头；小端）。 */
+/** 单条记录内容（不含 8 字节记录头；小端）。 / Serialize single SHP record content (excluding 8-byte record header; little-endian). */
 function writeRecordContent(rec: NormRecord): Buffer {
   const n = rec.points.length
   const b = bboxOfPoints(rec.points) ?? [0, 0, 0, 0]
@@ -196,28 +201,28 @@ function writeRecordContent(rec: NormRecord): Buffer {
   return buf
 }
 
-/** 写出 .shp 主文件（100 字节头 + 逐记录；头 0–27 大端，其余小端）。 */
+/** 写出 .shp 主文件（100 字节头 + 逐记录；头 0–27 大端，其余小端）。 / Write main .shp binary (100-byte header + records; header bytes 0-27 big-endian, rest little-endian). */
 export function writeShp(fc: FeatureCollection): Buffer {
   const recs = fc.features.map(normalizeRecord).filter((r): r is NormRecord => r != null)
   if (recs.length === 0) throw new Error('没有可写入 shapefile 的要素')
-  // 全局 shapeType 取首个非 Null 记录（混合类型图层以首个为准，文档注明）。
+  // 全局 shapeType 取首个非 Null 记录（混合类型图层以首个为准，文档注明）。 / Take global shapeType from the first non-null record (first wins on mixed-geometry layers, as documented).
   const globalType = recs[0]!.type
   const recordBufs: Buffer[] = []
   for (const rec of recs) {
     const content = writeRecordContent(rec)
     const header = Buffer.alloc(8)
-    header.writeInt32BE(recordBufs.length + 1, 0) // RecordNumber（从 1）
-    header.writeInt32BE(content.length / 2, 4)    // ContentLength（16-bit 字，不含头）
+    header.writeInt32BE(recordBufs.length + 1, 0) // RecordNumber（从 1） / RecordNumber (1-based)
+    header.writeInt32BE(content.length / 2, 4)    // ContentLength（16-bit 字，不含头） / ContentLength (in 16-bit words, excluding header)
     recordBufs.push(Buffer.concat([header, content]))
   }
   const totalBytes = 100 + recordBufs.reduce((s, b) => s + b.length, 0)
   const b = bboxOfPoints(recs.flatMap((r) => r.points)) ?? [0, 0, 0, 0]
   const out = Buffer.alloc(totalBytes)
-  out.writeInt32BE(9994, 0) // 文件码（大端）
-  // 4–23 五段 unused 保持 0
-  out.writeInt32BE(totalBytes / 2, 24) // 文件总长度（16-bit 字，大端）
-  out.writeInt32LE(1000, 28)           // 版本（小端）
-  out.writeInt32LE(globalType, 32)     // 全局 shapeType（小端）
+  out.writeInt32BE(9994, 0) // 文件码（大端） / File code (big-endian)
+  // 4–23 五段 unused 保持 0 / Bytes 4-23: five unused int32 fields kept as 0
+  out.writeInt32BE(totalBytes / 2, 24) // 文件总长度（16-bit 字，大端） / Total file length (in 16-bit words, big-endian)
+  out.writeInt32LE(1000, 28)           // 版本（小端） / Version (little-endian)
+  out.writeInt32LE(globalType, 32)     // 全局 shapeType（小端） / Global shapeType (little-endian)
   let o = 36
   o = writeBox(out, o, b)
   out.fill(0, o, 100) // Zmin/Zmax/Mmin/Mmax = 0
@@ -229,7 +234,7 @@ export function writeShp(fc: FeatureCollection): Buffer {
   return out
 }
 
-// ---- DBF（dBase III）----
+// ---- DBF（dBase III）---- / DBF (dBase III) ----
 
 interface DbfField {
   name: string
@@ -238,12 +243,12 @@ interface DbfField {
   decimals: number
 }
 
-/** 数值格式化：整数直写，否则保留原串（长度/小数位据此统计）。 */
+/** 数值格式化：整数直写，否则保留原串（长度/小数位据此统计）。 / Format number: write integers/floats as string (used to measure field length and decimal places). */
 function numStr(v: number): string {
   return Number.isInteger(v) ? String(v) : String(v)
 }
 
-/** 单元格按字段长度填充到恰好 length 字节（UTF-8 按字节计，防劈开多字节字符）。 */
+/** 单元格按字段长度填充到恰好 length 字节（UTF-8 按字节计，防劈开多字节字符）。 / Pad or truncate cell to exact byte length (counted in UTF-8 bytes without splitting multi-byte chars). */
 function padCell(str: string, length: number, align: 'left' | 'right'): string {
   let s = str
   while (Buffer.byteLength(s, 'utf8') > length) s = s.slice(0, -1)
@@ -251,7 +256,7 @@ function padCell(str: string, length: number, align: 'left' | 'right'): string {
   return s
 }
 
-/** 字段描述符（类型探测 + 长度/小数位统计 + 名字 ≤10 字节去重）。 */
+/** 字段描述符（类型探测 + 长度/小数位统计 + 名字 ≤10 字节去重）。 / Build DBF field descriptor (type inference, length/decimal sizing, and <=10-char name deduplication). */
 function buildField(name: string, idx: number, values: unknown[], used: Set<string>): DbfField {
   let base = name.trim().replace(/[^\w一-龥]/g, '_').slice(0, 10)
   if (!base) base = `field_${idx}`
@@ -288,7 +293,7 @@ function dbfCell(f: DbfField, raw: unknown): string {
   return padCell(str, f.length, f.type === 'N' ? 'right' : 'left')
 }
 
-/** 写出 .dbf（dBase III）。文本按 UTF-8 字节写（配 .cpg=UTF-8）。 */
+/** 写出 .dbf（dBase III）。文本按 UTF-8 字节写（配 .cpg=UTF-8）。 / Write .dbf (dBase III) buffer with UTF-8 encoded text (paired with .cpg=UTF-8). */
 export function writeDbf(fc: FeatureCollection): Buffer {
   const keys = propKeys(fc)
   const used = new Set<string>()
@@ -301,9 +306,9 @@ export function writeDbf(fc: FeatureCollection): Buffer {
   out[1] = Math.max(0, now.getFullYear() - 1900)
   out[2] = now.getMonth() + 1
   out[3] = now.getDate()
-  out.writeUInt32LE(fc.features.length, 4) // 记录数
-  out.writeUInt16LE(headerLen, 8)          // header 长度
-  out.writeUInt16LE(recordLen, 10)         // 记录长度
+  out.writeUInt32LE(fc.features.length, 4) // 记录数 / Record count
+  out.writeUInt16LE(headerLen, 8)          // header 长度 / Header byte length
+  out.writeUInt16LE(recordLen, 10)         // 记录长度 / Record byte length
   let o = 32
   for (const f of fields) {
     const nameBuf = Buffer.from(f.name, 'utf8')
@@ -313,10 +318,10 @@ export function writeDbf(fc: FeatureCollection): Buffer {
     out[o + 17] = f.decimals
     o += 32
   }
-  out[o] = 0x0D // header 终止
+  out[o] = 0x0D // header 终止 / Header terminator
   o += 1
   for (const feat of fc.features) {
-    out[o] = 0x20 // 未删除
+    out[o] = 0x20 // 未删除 / Active record (not deleted)
     o += 1
     for (const f of fields) {
       const cell = dbfCell(f, feat.properties?.[f.name])
@@ -328,7 +333,7 @@ export function writeDbf(fc: FeatureCollection): Buffer {
   return out
 }
 
-/** 打包 shapefile zip（shp+dbf+prj+cpg）。 */
+/** 打包 shapefile zip（shp+dbf+prj+cpg）。 / Package Shapefile archive as a zip (shp+dbf+prj+cpg). */
 export function toShpZip(fc: FeatureCollection, base = 'export'): Uint8Array {
   return zipSync({
     [`${base}.shp`]: writeShp(fc),

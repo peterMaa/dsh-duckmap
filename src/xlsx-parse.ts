@@ -6,6 +6,14 @@
  * 2. 合并大标题自动跳行：若第 1 行是跨列大标题（如「2026年宁夏重点合作项目清单」），自动识别第 2/3 行为真实表头；
  * 3. 共享字符串（sharedStrings）、内联字符串（inlineStr）、公式缓存值与横向合并表头展开；
  * 4. 自动过滤全空行与末尾「合计 / 总计 / 汇总」统计汇总行，避免污染空间要素。
+ *
+ * Zero-new-dependency `.xlsx` (Office Open XML workbook) parser and test-fixture builder built on the bundled `fflate`.
+ *
+ * Enhancements for real-world chat and enterprise spreadsheets:
+ * 1. Multi-sheet detection and selection: skip purely descriptive sheets (cover, instructions, table of contents) and prefer sheets containing coordinate or address columns;
+ * 2. Merged-title row skipping: when row 1 is a merged cross-column title (e.g., a 2026 project list), detect rows 2/3 as the real header;
+ * 3. sharedStrings, inlineStr, cached formula values, and expansion of horizontally merged headers;
+ * 4. Filter out fully empty rows and trailing total/summary rows so they do not pollute spatial features.
  */
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { detectCoordColumns } from './duckdb/geometry.js'
@@ -19,7 +27,7 @@ export interface ParsedSheet {
 
 export interface ParsedWorkbook {
   sheets: ParsedSheet[]
-  /** 按显式指定或空间信息丰度自动选中的最佳工作表。 */
+  /** 按显式指定或空间信息丰度自动选中的最佳工作表。 / Best worksheet selected explicitly or by spatial-information richness. */
   selected: ParsedSheet
 }
 
@@ -42,7 +50,7 @@ function encodeXmlEntities(raw: string): string {
     .replace(/"/g, '&quot;')
 }
 
-/** Excel 列字母（A, B, ..., Z, AA, AB）→ 0 基列下标。 */
+/** Excel 列字母（A, B, ..., Z, AA, AB）→ 0 基列下标。 / Excel column letters (A, B, ..., Z, AA, AB) -> 0-based column index. */
 export function colLettersToIndex(letters: string): number {
   let n = 0
   for (let i = 0; i < letters.length; i++) {
@@ -54,7 +62,7 @@ export function colLettersToIndex(letters: string): number {
   return Math.max(0, n - 1)
 }
 
-/** 0 基列下标 → Excel 列字母。 */
+/** 0 基列下标 → Excel 列字母。 / 0-based column index -> Excel column letters. */
 export function indexToColLetters(idx: number): string {
   let n = idx + 1
   let out = ''
@@ -80,7 +88,7 @@ function parseSharedStrings(xml: string): string[] {
   const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g
   let m: RegExpExecArray | null
   while ((m = siRe.exec(xml)) !== null) {
-    // 剔除拼音注音块 <rPh>...</rPh>，防止中文注音字符混入正文
+    // 剔除拼音注音块 <rPh>...</rPh>，防止中文注音字符混入正文 / Strip phonetic ruby blocks <rPh>...</rPh> so Chinese phonetic characters do not leak into the text
     const body = m[1]!.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '')
     const parts: string[] = []
     const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g
@@ -179,14 +187,14 @@ function parseWorksheetGrid(sheetXml: string, sharedStrings: string[]): unknown[
     }
   }
 
-  // 处理合并单元格（<mergeCell ref="A1:D1"/>）：仅在左上角有值且目标格为空时填充，便于复合表头对齐
+  // 处理合并单元格（<mergeCell ref="A1:D1"/>）：仅在左上角有值且目标格为空时填充，便于复合表头对齐 / Handle merged cells (<mergeCell ref="A1:D1"/>): fill only when the top-left cell has a value and the target cell is empty, keeping composite headers aligned
   const mergeRe = /<mergeCell\b[^>]*\bref="([A-Za-z]+\d+):([A-Za-z]+\d+)"/g
   let mm: RegExpExecArray | null
   while ((mm = mergeRe.exec(sheetXml)) !== null) {
     const start = parseCellRef(mm[1]!)
     const end = parseCellRef(mm[2]!)
     if (!start || !end) continue
-    // 横幅大标题（单行跨 ≥3 列且该行无其他值）不横向复制，以便识别它是标题而非表头
+    // 横幅大标题（单行跨 ≥3 列且该行无其他值）不横向复制，以便识别它是标题而非表头 / Do not copy banner-style titles horizontally (a single row spanning >=3 columns with no other values) so they are recognized as titles rather than headers
     if (start.row === end.row && end.col - start.col >= 2) {
       const r = grid[start.row] ?? []
       const nonEmpty = r.filter((x) => x !== null && x !== undefined && String(x).trim() !== '')
@@ -205,7 +213,7 @@ function parseWorksheetGrid(sheetXml: string, sharedStrings: string[]): unknown[
   return grid
 }
 
-/** 在前 6 个非空行中自动定位真实表头行（跳过跨列大标题、单位说明行）。 */
+/** 在前 6 个非空行中自动定位真实表头行（跳过跨列大标题、单位说明行）。 / Automatically locates the real header row among the first 6 non-empty rows (skipping cross-column banners and unit-description rows). */
 function detectHeaderRowIndex(nonEmptyRows: Array<{ idx: number; cells: unknown[] }>): number {
   if (nonEmptyRows.length <= 1) return 0
   const candidates = nonEmptyRows.slice(0, Math.min(6, nonEmptyRows.length))
@@ -221,17 +229,17 @@ function detectHeaderRowIndex(nonEmptyRows: Array<{ idx: number; cells: unknown[
     if (uniqueTexts.size === 0) continue
 
     let score = uniqueTexts.size * 5
-    // 纯字符串占比高更像表头；含大量纯浮点数更像数据行
+    // 纯字符串占比高更像表头；含大量纯浮点数更像数据行 / A high share of pure strings suggests a header; many pure floats suggest a data row
     const stringLike = texts.filter((t) => Number.isNaN(Number(t))).length
     score += stringLike * 4
 
-    // 命中经纬度或省市区地址关键词给高权重
+    // 命中经纬度或省市区地址关键词给高权重 / Give high weight when coordinate or province/city/address keywords are hit
     const coords = detectCoordColumns(texts)
     if (coords.lon && coords.lat) score += 60
     const geoCols = detectAddressAndRegionColumns(texts)
     if (geoCols.addressCol || geoCols.regionCols.length > 0) score += 45
 
-    // 单格大标题行（如第 1 行只有 1 个非空单元格，而下一行有 ≥3 列）扣分
+    // 单格大标题行（如第 1 行只有 1 个非空单元格，而下一行有 ≥3 列）扣分 / Penalize single-cell title rows (e.g., row 1 has only 1 non-empty cell while the next row has >=3 columns)
     if (uniqueTexts.size === 1 && candidates[i + 1]) {
       const nextTexts = candidates[i + 1]!.cells.filter((c) => c != null && String(c).trim() !== '')
       if (nextTexts.length >= 2) score -= 50
@@ -278,7 +286,7 @@ function gridToSheet(name: string, grid: unknown[][]): ParsedSheet {
   const rows: Array<Record<string, unknown>> = []
   for (let i = headerPos + 1; i < nonEmpty.length; i++) {
     const cells = nonEmpty[i]!.cells
-    // 识别尾部「合计 / 总计 / 汇总」统计行：首列是合计词且其余大部分文本列为空时跳过
+    // 识别尾部「合计 / 总计 / 汇总」统计行：首列是合计词且其余大部分文本列为空时跳过 / Detect trailing total/summary rows (合计 / 总计 / 汇总): skip when the first column is a total word and most other text columns are empty
     const firstNonEmpty = cells.find((v) => v != null && String(v).trim() !== '')
     if (
       i >= nonEmpty.length - 3
@@ -300,7 +308,7 @@ function gridToSheet(name: string, grid: unknown[][]): ParsedSheet {
   return { name, headers, rows }
 }
 
-/** 评估工作表的空间信息丰度，用于在多 Sheet 工作簿中自动选中最佳业务数据表。 */
+/** 评估工作表的空间信息丰度，用于在多 Sheet 工作簿中自动选中最佳业务数据表。 / Scores a worksheet's spatial-information richness, used to auto-select the best business data sheet in a multi-sheet workbook. */
 function scoreSheetForGis(sheet: ParsedSheet): number {
   if (sheet.rows.length === 0 || sheet.headers.length === 0) return -1000
   let score = Math.min(sheet.rows.length, 50)
@@ -317,10 +325,12 @@ function scoreSheetForGis(sheet: ParsedSheet): number {
 
 /**
  * 解析 `.xlsx` 二进制 Buffer，返回全部可见工作表及自动优选（或显式指定）的目标工作表。
+ *
+ * Parses an `.xlsx` binary Buffer and returns all visible worksheets plus the auto-selected (or explicitly specified) target worksheet.
  */
 export function parseXlsxBuffer(buf: Buffer | Uint8Array, opts: { sheet?: string | number } = {}): ParsedWorkbook {
   const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
-  // 旧版二进制 BIFF8 (.xls，魔数 D0 CF 11 E0) 给出明确提示
+  // 旧版二进制 BIFF8 (.xls，魔数 D0 CF 11 E0) 给出明确提示 / Old binary BIFF8 (.xls, magic D0 CF 11 E0): give a clear hint
   if (u8.length >= 4 && u8[0] === 0xd0 && u8[1] === 0xcf && u8[2] === 0x11 && u8[3] === 0xe0) {
     throw new Error('检测到旧版二进制 .xls（Excel 97-2003 OLE2 格式），请另存为标准 .xlsx 或 .csv 后导入')
   }
@@ -381,6 +391,8 @@ export function parseXlsxBuffer(buf: Buffer | Uint8Array, opts: { sheet?: string
 
 /**
  * 轻量 `.xlsx` 内存生成器（供单测与示例构造真实多 Sheet / 合并标题行 Office Open XML 字节流）。
+ *
+ * Lightweight in-memory `.xlsx` generator (for unit tests and examples to build real multi-sheet / merged-title-row Office Open XML byte streams).
  */
 export function buildXlsxBuffer(
   sheetsInput: Array<{ name: string; rows: Array<Array<string | number | boolean | null>>; merges?: string[] }>,

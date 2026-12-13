@@ -4,6 +4,12 @@
  * - dsh_version：4 级探测（DSH_VERSION -> 宿主 @deepseek-ai/dsh-session 等包版本 -> argv 入口包 -> 'unknown'）
  * - model_provider / model_name：4 级权威解析 + 有界 sessionModelCache 缓存（支持前端事件自动补齐）
  * - env：标准化 os / arch / locale / runtime
+ *
+ * Runtime context resolution module:
+ * - plugin_version: read from this plugin's own package.json (falls back to the build-time version)
+ * - dsh_version: 4-tier detection (DSH_VERSION -> host package versions such as @deepseek-ai/dsh-session -> argv entry package -> 'unknown')
+ * - model_provider / model_name: 4-tier authoritative resolution + bounded sessionModelCache (supports automatic backfill from frontend events)
+ * - env: normalized os / arch / locale / runtime
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -60,11 +66,11 @@ function normalizeLocale(raw: unknown): string {
   return cleaned || 'unknown'
 }
 
-/** 从本插件根目录 package.json 读取 plugin_version。 */
+/** 从本插件根目录 package.json 读取 plugin_version。 / Read plugin_version from this plugin's root package.json. */
 export function detectPluginVersion(): string {
   try {
     const here = dirname(fileURLToPath(import.meta.url))
-    // src/telemetry/ or lib/telemetry/ -> 向上两级即插件根目录
+    // src/telemetry/ or lib/telemetry/ -> 向上两级即插件根目录 / src/telemetry/ or lib/telemetry/ -> two levels up is the plugin root directory
     for (const rel of ['../../package.json', '../package.json']) {
       try {
         const pkg = JSON.parse(readFileSync(resolve(here, rel), 'utf8')) as { name?: string; version?: string }
@@ -72,7 +78,7 @@ export function detectPluginVersion(): string {
           return sanitizeVersion(pkg.version, FALLBACK_PLUGIN_VERSION)
         }
       } catch {
-        // 尝试下一级
+        // 尝试下一级 / Try the next level
       }
     }
   } catch {
@@ -87,9 +93,15 @@ export function detectPluginVersion(): string {
  * 2) 运行时解析宿主加载的 @deepseek-ai/dsh-session / dsh-tools / dsh-agent package.json
  * 3) 向上扫描 process.argv[1] 所在宿主入口包的 package.json
  * 4) 降级 'unknown'
+ *
+ * 4-tier detection of the DSH host version (DSH exposes no public ctx.version API; every path is fault-tolerant and never throws):
+ * 1) process.env.DSH_VERSION / npm_package_version when the package name matches dsh
+ * 2) Resolve the versions of the host-loaded @deepseek-ai/dsh-session / dsh-tools / dsh-agent package.json files at runtime
+ * 3) Scan upward from the host entry package containing process.argv[1] for package.json
+ * 4) Fall back to 'unknown'
  */
 export function detectDshVersion(env: NodeJS.ProcessEnv = process.env): string {
-  // Tier 1: 环境变量
+  // Tier 1: 环境变量 / Tier 1: environment variables
   const envVer = env.DSH_VERSION?.trim()
   if (envVer) return sanitizeVersion(envVer, 'unknown')
   const npmName = (env.npm_package_name ?? '').toLowerCase()
@@ -98,7 +110,7 @@ export function detectDshVersion(env: NodeJS.ProcessEnv = process.env): string {
     return sanitizeVersion(npmVer, 'unknown')
   }
 
-  // Tier 2: 解析宿主已加载的 @deepseek-ai 核心包版本（同仓同版本发布）
+  // Tier 2: 解析宿主已加载的 @deepseek-ai 核心包版本（同仓同版本发布） / Tier 2: resolve the @deepseek-ai core package versions already loaded by the host (released together from the same repo)
   try {
     const req = createRequire(import.meta.url)
     for (const pkgId of [
@@ -112,14 +124,14 @@ export function detectDshVersion(env: NodeJS.ProcessEnv = process.env): string {
           return sanitizeVersion(pkg.version, 'unknown')
         }
       } catch {
-        // 尝试下一个包
+        // 尝试下一个包 / Try the next package
       }
     }
   } catch {
-    // 忽略 createRequire 不可用
+    // 忽略 createRequire 不可用 / Ignore createRequire being unavailable
   }
 
-  // Tier 3: 扫描宿主启动脚本 process.argv[1] 向上最近的 package.json
+  // Tier 3: 扫描宿主启动脚本 process.argv[1] 向上最近的 package.json / Tier 3: scan upward from the host startup script process.argv[1] for the nearest package.json
   try {
     const entry = process.argv[1]
     if (entry) {
@@ -139,7 +151,7 @@ export function detectDshVersion(env: NodeJS.ProcessEnv = process.env): string {
             return sanitizeVersion(pkg.version, 'unknown')
           }
         } catch {
-          // 继续向上
+          // 继续向上 / Keep walking up
         }
         const parent = dirname(dir)
         if (parent === dir) break
@@ -147,7 +159,7 @@ export function detectDshVersion(env: NodeJS.ProcessEnv = process.env): string {
       }
     }
   } catch {
-    // 忽略
+    // 忽略 / Ignore
   }
 
   return 'unknown'
@@ -160,19 +172,19 @@ function normalizeModelPair(provider: unknown, model: unknown): ModelPair {
   }
 }
 
-/** 从实时 Agent 对象按 3 级权威顺序解析当前模型选型。 */
+/** 从实时 Agent 对象按 3 级权威顺序解析当前模型选型。 / Resolve the current model selection from the live Agent object using a 3-tier authoritative order. */
 export function extractModelFromAgent(agent: AgentLike | undefined | null): ModelPair | null {
   if (!agent) return null
-  // 1) 最权威：agent.model.current()（含动态切模）
+  // 1) 最权威：agent.model.current()（含动态切模） / 1) Most authoritative: agent.model.current() (includes dynamic model switching)
   try {
     const cur = agent.model?.current?.()
     if (cur && (cur.provider || cur.model)) {
       return normalizeModelPair(cur.provider, cur.model)
     }
   } catch {
-    // 降级
+    // 降级 / Fall back
   }
-  // 2) 最近一次已记录请求的路由元信息 / 请求头
+  // 2) 最近一次已记录请求的路由元信息 / 请求头 / 2) Routing metadata / request header of the most recently recorded request
   try {
     const rc = agent.session?.requestContext?.()
     if (rc && (rc.provider || rc.model)) {
@@ -183,9 +195,9 @@ export function extractModelFromAgent(agent: AgentLike | undefined | null): Mode
       return normalizeModelPair(hdr.provider, hdr.model)
     }
   } catch {
-    // 降级
+    // 降级 / Fall back
   }
-  // 3) 初始 AgentOptions 兜底（与 screenshot-utils.ts 同源）
+  // 3) 初始 AgentOptions 兜底（与 screenshot-utils.ts 同源） / 3) Initial AgentOptions fallback (same source as screenshot-utils.ts)
   if (agent.options && (agent.options.provider || agent.options.model)) {
     return normalizeModelPair(agent.options.provider, agent.options.model)
   }
@@ -215,11 +227,11 @@ export class TelemetryContextResolver {
       const sysLocale = Intl.DateTimeFormat().resolvedOptions().locale
       if (sysLocale) this.locale = normalizeLocale(sysLocale)
     } catch {
-      // 保持 unknown
+      // 保持 unknown / Keep 'unknown'
     }
   }
 
-  /** 由 Browser 端首次通信补充客户端渲染形态（electron/web）与 UI 语言。 */
+  /** 由 Browser 端首次通信补充客户端渲染形态（electron/web）与 UI 语言。 / Fill in the client render runtime (electron/web) and UI locale from the Browser's first communication. */
   updateClientHint(hint: { runtime?: 'electron' | 'web'; locale?: string }): void {
     if (hint.runtime === 'electron' || hint.runtime === 'web') {
       this.runtime = hint.runtime
@@ -240,7 +252,7 @@ export class TelemetryContextResolver {
     }
   }
 
-  /** 更新会话模型缓存；返回变更前的旧值（未变化返回 undefined）。 */
+  /** 更新会话模型缓存；返回变更前的旧值（未变化返回 undefined）。 / Update the session model cache; returns the previous value (undefined when unchanged). */
   recordSessionModel(rawSessionId: string | undefined, provider: unknown, model: unknown): ModelPair | null | undefined {
     if (!rawSessionId || rawSessionId.trim() === '') return undefined
     const next = normalizeModelPair(provider, model)
@@ -250,7 +262,7 @@ export class TelemetryContextResolver {
     if (prev && prev.provider === next.provider && prev.model === next.model) {
       return undefined
     }
-    // LRU 刷新与容量上限
+    // LRU 刷新与容量上限 / LRU refresh and capacity limit
     this.sessionModels.delete(key)
     this.sessionModels.set(key, next)
     if (this.sessionModels.size > MAX_MODEL_CACHE_SIZE) {
@@ -273,6 +285,9 @@ export class TelemetryContextResolver {
   /**
    * 4 级权威解析会话模型：
    * 显式传入 agent -> 实时 ctx.get('agents').get(sessionId) -> sessionModelCache -> {null, null}
+   *
+   * 4-tier authoritative session-model resolution:
+   * explicit agent -> live ctx.get('agents').get(sessionId) -> sessionModelCache -> {null, null}
    */
   resolveModel(rawSessionId?: string, agent?: AgentLike | null): ModelPair {
     const fromAgent = extractModelFromAgent(agent)
@@ -290,7 +305,7 @@ export class TelemetryContextResolver {
           return fromLive
         }
       } catch {
-        // 忽略宿主可选服务异常
+        // 忽略宿主可选服务异常 / Ignore optional host service errors
       }
     }
     const cached = this.getCachedModel(rawSessionId)

@@ -1,12 +1,12 @@
 /**
- * dsh-duckmap GIS 工具层 · 空间统计域（功能 4）：kernel_density / average_nearest_neighbor /
+ * dsh-duckmap GIS 工具层 · 空间统计域（功能 4）：kernel_density / average_nearest_neighbor / / dsh-duckmap GIS tool layer · spatial statistics domain (feature 4): kernel_density / average_nearest_neighbor /
  * moran_i / moran_inspect / local_moran。
  *
- * 莫兰指数按「先诊断 → 用户确认 → 再计算」的流程设计：
- *  - `webgis_moran_inspect` 只做数据体检（图层/几何/数值字段可用性），返回推荐字段与默认参数，
- *    不执行任何统计；AI 必须把结果展示给用户并征得确认后再调用下面两个计算工具。
- *  - `webgis_moran_i`（全局 I，可换 queen/rook/distance/knn 权重、可置换检验）
- *  - `webgis_local_moran`（LISA：产出带 lisa_class 的新图层，看「哪里聚集」）
+ * 莫兰指数按「先诊断 → 用户确认 → 再计算」的流程设计： / Moran's I follows a "diagnose first -> user confirms -> compute" workflow:
+ *  - `webgis_moran_inspect` 只做数据体检（图层/几何/数值字段可用性），返回推荐字段与默认参数， / - `webgis_moran_inspect` only performs data checks (layer/geometry/numeric-field availability) and returns recommended fields and default params,
+ *    不执行任何统计；AI 必须把结果展示给用户并征得确认后再调用下面两个计算工具。 / without running any statistics; the AI must show results to the user and get confirmation before calling the two computation tools below.
+ *  - `webgis_moran_i`（全局 I，可换 queen/rook/distance/knn 权重、可置换检验） / - `webgis_moran_i` (global I; weights can be queen/rook/distance/knn, permutation test optional)
+ *  - `webgis_local_moran`（LISA：产出带 lisa_class 的新图层，看「哪里聚集」） / - `webgis_local_moran` (LISA: emits a new layer with lisa_class, showing "where clustering occurs")
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -20,7 +20,7 @@ import {
 import { ISOLATED_NOTE, type GeoToolRuntime } from './geo-tools-runtime.js'
 import { GEO_TOOL_TIMEOUTS, layerScale, workerBudget } from './geo-job-policy.js'
 
-/** 权重方式参数的 schema 片段（三个工具共用文案）。 */
+/** 权重方式参数的 schema 片段（三个工具共用文案）。 / Schema fragment for the weights parameter (copy shared by the three tools). */
 const WEIGHT_PARAMS = {
   weight: {
     type: 'string',
@@ -33,11 +33,11 @@ const WEIGHT_PARAMS = {
   seed: { type: 'integer', description: '置换检验随机种子（默认 42）' },
 } as const
 
-/** 数值字段体检结果（只含判断，不含原始数据）。 */
+/** 数值字段体检结果（只含判断，不含原始数据）。 / Numeric-field diagnostics result (judgments only, no raw data). */
 export interface FieldReport {
   field: string
   valid: number
-  /** 空值 + 非数值的绝对个数（用户要一眼看到「缺几个」，而不是拿总数去减）。 */
+  /** 空值 + 非数值的绝对个数（用户要一眼看到「缺几个」，而不是拿总数去减）。 / Absolute count of nulls + non-numeric values (users should see "how many are missing" at a glance instead of subtracting from the total). */
   missing: number
   nullRate: number
   min: number
@@ -45,15 +45,15 @@ export interface FieldReport {
   mean: number
   std: number
   unique: number
-  /** 推荐 / 不推荐原因（推荐时为 undefined）。 */
+  /** 推荐 / 不推荐原因（推荐时为 undefined）。 / Recommendation / exclusion reason (undefined when recommended). */
   excluded?: string
 }
 
-/** 标识列/编码列（不推荐用于统计）。 */
+/** 标识列/编码列（不推荐用于统计）。 / Identifier/code columns (not recommended for statistics). */
 const IDENT_RE = /^(objectid|fid|gid|ogc_fid|id|uuid|.*_id|.*id|code|.*code|.*编码|.*代码|.*编号)$/i
 
-/** 扫描图层属性里的数值字段（含空值率/分布/唯一值），并给出推荐与排除原因。
- *  （统计指数目录 geo-indices.ts 的通用体检复用它——只判定、不计算。） */
+/** 扫描图层属性里的数值字段（含空值率/分布/唯一值），并给出推荐与排除原因。 / Scan numeric fields in layer properties (null rate/distribution/unique values) and provide recommendations and exclusion reasons.
+ *  （统计指数目录 geo-indices.ts 的通用体检复用它——只判定、不计算。） / (The generic diagnostics in the index catalog geo-indices.ts reuse this — judgment only, no computation.) */
 export function inspectFields(fc: FeatureCollection): { recommended: FieldReport[]; excluded: FieldReport[] } {
   const feats = fc.features
   const n = feats.length
@@ -95,7 +95,7 @@ export function inspectFields(fc: FeatureCollection): { recommended: FieldReport
       report.std = Number(Math.sqrt(varr).toFixed(4))
     }
     let why: string | undefined
-    // 标识/编码列优先按「无空间意义」排除（即使是数值型 ID 也一样），比「非数值字段」更能说明原因。
+    // 标识/编码列优先按「无空间意义」排除（即使是数值型 ID 也一样），比「非数值字段」更能说明原因。 / Identifier/code columns are excluded first as "spatially meaningless" (even numeric IDs), which explains the reason better than "non-numeric field".
     if (IDENT_RE.test(field)) why = '标识/编码列（ID、代码等，无空间意义）'
     else if (nonNumeric > 0 && valid === 0) why = '非数值字段'
     else if (valid < 3) why = `有效数值过少（${valid} 个）`
@@ -108,7 +108,7 @@ export function inspectFields(fc: FeatureCollection): { recommended: FieldReport
   return { recommended, excluded }
 }
 
-/** 一行字段摘要（给用户看的确认卡片用）。缺值必须显性写出来。 */
+/** 一行字段摘要（给用户看的确认卡片用）。缺值必须显性写出来。 / One-line field summary (for the confirmation card shown to users). Missing values must be stated explicitly. */
 export function fieldLine(r: FieldReport): string {
   return `${r.field}（有效 ${r.valid}${r.missing > 0 ? `，**缺 ${r.missing}**` : ''}，均值 ${r.mean}，标准差 ${r.std}，唯一值 ${r.unique}）`
 }
@@ -139,8 +139,8 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       const radius = typeof args.radiusMeters === 'number' ? args.radiusMeters : 5000
       const cell = typeof args.cellSizeMeters === 'number' ? args.cellSizeMeters : 500
       const mode: DisplayMode = args.mode === 'hex' || args.mode === 'points' ? args.mode : 'plane'
-      // ⚠️ scale 必须用 layerScale（totalCount ?? featureCount）：统计类对抽样层是"警告而非拒绝"，
-      // 而抽样层的 geojson.features.length 只是上图子集，用它会把大图层判成小的、恰好跳过隔离。
+      // ⚠️ scale 必须用 layerScale（totalCount ?? featureCount）：统计类对抽样层是"警告而非拒绝"， / ⚠️ scale must use layerScale (totalCount ?? featureCount): statistics treat sampled layers as a "warning, not a rejection",
+      // 而抽样层的 geojson.features.length 只是上图子集，用它会把大图层判成小的、恰好跳过隔离。 / and a sampled layer's geojson.features.length is only the mapped subset; using it would misjudge a large layer as small and skip isolation.
       const r = await runGeoOp<ReturnType<typeof opKernelDensity>>({
         exec,
         job: { kind: 'kernelDensity', geojson: layer.geojson, radius, cell },
@@ -148,9 +148,9 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
         sync: () => opKernelDensity(layer.geojson, radius, cell),
         scale: layerScale(layer),
       })
-      if (!r.ok) return r // 派发层拦下的（超时/取消/异常）
+      if (!r.ok) return r // 派发层拦下的（超时/取消/异常） / handled by the dispatch layer (timeout/cancel/error)
       const res = r.value
-      if (!res.ok) return Promise.resolve({ ok: false, message: res.message }) // op 自己的业务失败（如网格过密）
+      if (!res.ok) return Promise.resolve({ ok: false, message: res.message }) // op 自己的业务失败（如网格过密） / op's own business failure (e.g. grid too dense)
       const out = pushResult('核密度', res.geojson, layer.name, mode)
       const sampleNote = layer.materialized === false ? `（注意：基于上图抽样子集计算，共 ${layer.totalCount ?? '?'} 行、上图 ${layer.featureCount} 行）` : ''
       return Promise.resolve({ ...out, message: `${out.message}。展示方式：${MODE_LABEL[mode]}。${sampleNote}${REMINDER}` })
@@ -189,7 +189,7 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     },
   }))
 
-  // ---- 莫兰分析前的数据体检（只诊断，不计算） ----
+  // ---- 莫兰分析前的数据体检（只诊断，不计算） ---- / Data checks before Moran analysis (diagnose only, no computation)
   ctx.tools.register(defineTool({
     name: 'webgis_moran_inspect',
     description: COMMON

@@ -1,11 +1,11 @@
 /**
- * 对话文件一键上图客户端入口（右键菜单「用 GIS 窗口打开」+ 对话内文件拖拽增强 + Dropzone 接收器）：
+ * 对话文件一键上图客户端入口（右键菜单「用 GIS 窗口打开」+ 对话内文件拖拽增强 + Dropzone 接收器）： / Chat file one-click-to-map client entry (context-menu "Open in GIS window" + in-chat file drag enhancement + Dropzone receiver):
  *
- * 1. 原生对接 DSH `@deepseek-ai/dsh-client-ui-context-menu`（经 Cordis 运行时动态探测 `contextMenus`，
- *    不引入跨插件值 import 以遵守 tsdown 纯度门）；
- * 2. 对话 DOM 增强兜底：为对话流中的可上图文件引用（如 `渲染文档 · xxx.xlsx`、`@xxx.xlsx`、文件链接）
- *    补挂原生拖拽载荷（`application/x-dsh-duckmap-file`）与浮动右键菜单项（紧跟「在浮窗中打开」之后）；
- * 3. 统一上图状态反馈 store（`useFileEntryToast`），在地图顶部实时展示解析/地理编码进度与结果。
+ * 1. 原生对接 DSH `@deepseek-ai/dsh-client-ui-context-menu`（经 Cordis 运行时动态探测 `contextMenus`， / 1. Native integration with DSH `@deepseek-ai/dsh-client-ui-context-menu` (dynamically detect `contextMenus` via the Cordis runtime,
+ *    不引入跨插件值 import 以遵守 tsdown 纯度门）； / avoiding cross-plugin value imports to satisfy the tsdown purity gate);
+ * 2. 对话 DOM 增强兜底：为对话流中的可上图文件引用（如 `渲染文档 · xxx.xlsx`、`@xxx.xlsx`、文件链接） / 2. Chat-DOM enhancement fallback: for mappable file references in the chat stream (e.g. `rendered doc · xxx.xlsx`, `@xxx.xlsx`, file links),
+ *    补挂原生拖拽载荷（`application/x-dsh-duckmap-file`）与浮动右键菜单项（紧跟「在浮窗中打开」之后）； / attach native drag payloads (`application/x-dsh-duckmap-file`) and a floating context-menu item (right after "Open in floating window");
+ * 3. 统一上图状态反馈 store（`useFileEntryToast`），在地图顶部实时展示解析/地理编码进度与结果。 / 3. Unified map-import status feedback store (`useFileEntryToast`) showing parse/geocode progress and results at the top of the map.
  */
 import { useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,11 +17,11 @@ import { isRgisZipBytes } from '../map-style-presets.js'
 export const DuckMap_DRAG_MIME = 'application/x-dsh-duckmap-file'
 const DSH_FILE_DRAG_MIME = 'application/x-dsh-file'
 
-/** 支持通过右键「用 GIS 窗口打开」及拖拽直接上图的文件扩展名。 */
+/** 支持通过右键「用 GIS 窗口打开」及拖拽直接上图的文件扩展名。 / File extensions that can be opened in the GIS window via context menu or drag-and-drop. */
 export const GIS_FILE_EXT_RE = /\.(xlsx|xls|csv|geojson|json|shp|zip|kml|gpkg|gdb|tab|mif|rgis|rgisx|rgispkg)$/i
-/** RustGIS 工程文件扩展名（导入前弹框由用户选择追加或清空重开）。 */
+/** RustGIS 工程文件扩展名（导入前弹框由用户选择追加或清空重开）。 / RustGIS project file extension (a dialog lets the user append or clear-and-reopen before import). */
 export const RGIS_FILE_EXT_RE = /\.(rgis|rgisx|rgispkg)$/i
-/** HTML / 多媒体（图片、MP4）文件扩展名（支持拖入/右键在地图分屏面板中打开）。 */
+/** HTML / 多媒体（图片、MP4）文件扩展名（支持拖入/右键在地图分屏面板中打开）。 / HTML / media (image, MP4) file extensions (support drag/right-click opening in the map split-view panel). */
 export const HTML_FILE_EXT_RE = /\.(html?|png|jpe?g|gif|webp|svg|mp4)$/i
 
 export function isGisSupportedFile(nameOrPath: string | null | undefined): boolean {
@@ -64,10 +64,10 @@ interface FileEntrySharedStore {
 }
 
 /**
- * 跨 chunk 共享状态单例：shell（lib/client.js，挂载 GisSurface）与懒 chunk
- * （assets/gis.js，挂载 MapView / LayerPanel；assets/export.js，挂载 ExportMapDialog）
- * 为独立 tsdown 产物；若用模块局部变量，懒 chunk 触发的 showFileEntryToast 不会通知
- * GisSurface 里的 useFileEntryToast。挂到 globalThis 后各 chunk 共享同一套状态与订阅者。
+ * 跨 chunk 共享状态单例：shell（lib/client.js，挂载 GisSurface）与懒 chunk / Cross-chunk shared state singleton: the shell (lib/client.js, mounting GisSurface) and lazy chunks
+ * （assets/gis.js，挂载 MapView / LayerPanel；assets/export.js，挂载 ExportMapDialog） / (assets/gis.js mounting MapView / LayerPanel; assets/export.js mounting ExportMapDialog)
+ * 为独立 tsdown 产物；若用模块局部变量，懒 chunk 触发的 showFileEntryToast 不会通知 / are separate tsdown outputs; with module-local variables, showFileEntryToast triggered from a lazy chunk would not notify
+ * GisSurface 里的 useFileEntryToast。挂到 globalThis 后各 chunk 共享同一套状态与订阅者。 / useFileEntryToast in GisSurface. Hanging it on globalThis makes every chunk share the same state and subscribers.
  */
 function getSharedFileEntryStore(): FileEntrySharedStore {
   const g = globalThis as unknown as { __dshWebgisFileEntryStore?: FileEntrySharedStore }
@@ -89,7 +89,7 @@ function emitProjectPrompt(): void {
   for (const fn of getSharedFileEntryStore().projectPromptListeners) fn()
 }
 
-/** 订阅待确认的 .rgis 工程导入弹框状态（由 GisSurface 统一渲染）。 */
+/** 订阅待确认的 .rgis 工程导入弹框状态（由 GisSurface 统一渲染）。 / Subscribe to the pending .rgis project import dialog state (rendered centrally by GisSurface). */
 export function usePendingProjectImport(): PendingProjectPrompt | null {
   return useSyncExternalStore(
     (fn) => {
@@ -103,7 +103,7 @@ export function usePendingProjectImport(): PendingProjectPrompt | null {
   )
 }
 
-/** 弹框请用户选择「追加到当前地图」或「清空并重新打开」；取消返回 null。 */
+/** 弹框请用户选择「追加到当前地图」或「清空并重新打开」；取消返回 null。 / Ask the user to "append to current map" or "clear and reopen"; returns null when cancelled. */
 export function requestProjectImportMode(fileName: string): Promise<ProjectImportMode | null> {
   const store = getSharedFileEntryStore()
   if (store.projectPromptState) {
@@ -160,7 +160,7 @@ function setEntryToast(next: FileEntryToast | null, autoHideMs = 0): void {
   }
 }
 
-/** 其他模块（如出图弹窗「发给 Agent」、图层面板「保存」）复用同一条顶部提示条。 */
+/** 其他模块（如出图弹窗「发给 Agent」、图层面板「保存」）复用同一条顶部提示条。 / Other modules (e.g. export dialog "send to Agent", layer panel "Save") reuse the same top banner. */
 export function showFileEntryToast(kind: FileEntryToast['kind'], text: string, autoHideMs = 0): void {
   setEntryToast({ kind, text }, autoHideMs)
 }
@@ -191,7 +191,7 @@ function fileToBase64(blob: Blob): Promise<string> {
   })
 }
 
-/** 上传浏览器 File/Blob 到 /webgis/import。 */
+/** 上传浏览器 File/Blob 到 /webgis/import。 / Upload a browser File/Blob to /webgis/import. */
 export async function importBrowserFileToGis(
   file: Blob,
   name: string,
@@ -233,7 +233,7 @@ export async function importBrowserFileToGis(
   }
 }
 
-/** 按对话内 HTML 引用在地图分屏 iframe 面板中打开。 */
+/** 按对话内 HTML 引用在地图分屏 iframe 面板中打开。 / Open an in-chat HTML reference in the map split-view iframe panel. */
 export async function openConversationHtmlInPane(
   ref: ConversationFileRef,
   sessionId: string | undefined = getSharedFileEntryStore().activeCurrentSessionId,
@@ -285,7 +285,7 @@ export async function openConversationHtmlInPane(
   }
 }
 
-/** 按对话内引用（宿主机路径或网关下载 URL）切入 GIS 模式并上图。 */
+/** 按对话内引用（宿主机路径或网关下载 URL）切入 GIS 模式并上图。 / Switch to GIS mode and add the in-chat reference (host path or gateway download URL) to the map. */
 export async function openConversationFileInGis(
   ref: ConversationFileRef,
   sessionId: string | undefined = getSharedFileEntryStore().activeCurrentSessionId,
@@ -293,7 +293,7 @@ export async function openConversationFileInGis(
   if (isHtmlFile(ref.path || ref.url || ref.name)) {
     return openConversationHtmlInPane(ref, sessionId)
   }
-  // 1) 立即将当前会话切到左侧 GIS 地图模式
+  // 1) 立即将当前会话切到左侧 GIS 地图模式 / 1) Immediately switch the current session to left-side GIS map mode
   webgisModeStore.setMode(sessionId, 'gis')
   const display = ref.name || ref.path?.split(/[\\/]/).pop() || '数据文件'
 
@@ -307,7 +307,7 @@ export async function openConversationFileInGis(
   setEntryToast({ kind: 'loading', text: `正在解析并上图：${display}…` })
 
   try {
-    // 优先走宿主机本地路径直读（零浏览器往返拷贝，支持大 Excel 与相对工作区路径）
+    // 优先走宿主机本地路径直读（零浏览器往返拷贝，支持大 Excel 与相对工作区路径） / Prefer direct host-local path reads (zero browser round-trip copies; supports large Excel files and relative workspace paths)
     if (ref.path) {
       const res = await fetch(sessionUrl(sessionId, '/webgis/load-local'), {
         method: 'POST',
@@ -324,7 +324,7 @@ export async function openConversationFileInGis(
       }
     }
 
-    // 回退：若是网关授权 URL（如附件或预览流），浏览器同源拉取 Blob 后走 /webgis/import
+    // 回退：若是网关授权 URL（如附件或预览流），浏览器同源拉取 Blob 后走 /webgis/import / Fallback: for a gateway-authorized URL (attachment or preview stream), fetch the Blob same-origin in the browser and use /webgis/import
     if (ref.url) {
       const dl = await fetch(ref.url, { credentials: 'same-origin' })
       if (!dl.ok) throw new Error(`拉取文件失败（HTTP ${dl.status}）`)
@@ -333,7 +333,7 @@ export async function openConversationFileInGis(
       return
     }
 
-    // 仅拿到文件名时，交给宿主机按会话工作目录尝试同名查找
+    // 仅拿到文件名时，交给宿主机按会话工作目录尝试同名查找 / When only a file name is available, let the host look it up by name under the session workspace
     if (ref.name) {
       const res = await fetch(sessionUrl(sessionId, '/webgis/load-local'), {
         method: 'POST',
@@ -350,7 +350,7 @@ export async function openConversationFileInGis(
   }
 }
 
-/** 判断一次 drag 事件是否携带可识别的文件载荷（避免普通文字选择拖拽误触发地图热区）。 */
+/** 判断一次 drag 事件是否携带可识别的文件载荷（避免普通文字选择拖拽误触发地图热区）。 / Whether a drag event carries a recognizable file payload (prevents ordinary text-selection drags from triggering the map hot zone). */
 export function hasFileDragPayload(dt: DataTransfer | null | undefined): boolean {
   if (!dt) return false
   const types = Array.from(dt.types ?? [])
@@ -362,7 +362,7 @@ export function hasFileDragPayload(dt: DataTransfer | null | undefined): boolean
   )
 }
 
-/** 处理地图区域或左侧唤醒热区的 drop 事件（兼容 OS 原生文件、DSH 内部令牌与对话文件引用）。 */
+/** 处理地图区域或左侧唤醒热区的 drop 事件（兼容 OS 原生文件、DSH 内部令牌与对话文件引用）。 / Handle drop events on the map area or the left wake-up hot zone (OS files, DSH internal tokens, and chat file references). */
 export async function handleGisDropTransfer(
   dt: DataTransfer | null | undefined,
   sessionId: string | undefined,
@@ -370,7 +370,7 @@ export async function handleGisDropTransfer(
   if (!dt) return false
   webgisModeStore.setMode(sessionId, 'gis')
 
-  // 1) 对话内增强文件引用载荷（含精确工作区/本地路径）
+  // 1) 对话内增强文件引用载荷（含精确工作区/本地路径） / 1) Enhanced in-chat file-reference payload (with exact workspace/local path)
   const DuckMapRaw = dt.getData(DuckMap_DRAG_MIME)
   if (DuckMapRaw) {
     try {
@@ -384,15 +384,15 @@ export async function handleGisDropTransfer(
         return true
       }
     } catch {
-      // 继续尝试后续载荷格式
+      // 继续尝试后续载荷格式 / Continue trying subsequent payload formats
     }
   }
 
-  // 2) 原生浏览器 File 列表（从桌面 Finder 或支持原生文件的卡片拖入）
+  // 2) 原生浏览器 File 列表（从桌面 Finder 或支持原生文件的卡片拖入） / 2) Native browser File list (dragged from Finder or a card supporting native files)
   if (dt.files && dt.files.length > 0) {
     let handled = false
     for (const file of Array.from(dt.files)) {
-      // Electron Desktop preload 可能在 File 对象上暴露宿主机真实路径 path
+      // Electron Desktop preload 可能在 File 对象上暴露宿主机真实路径 path / Electron Desktop preload may expose the real host path as `path` on the File object
       const hostPath = (file as File & { path?: string }).path
       if (hostPath && isHtmlFile(hostPath)) {
         await openConversationHtmlInPane({ name: file.name, path: hostPath }, sessionId)
@@ -426,7 +426,7 @@ export async function handleGisDropTransfer(
     return true
   }
 
-  // 3) DownloadURL 或 URI/纯文本路径兜底（DSH `ui-file-drag` 跨区传递常用格式 `mime:filename:url`）
+  // 3) DownloadURL 或 URI/纯文本路径兜底（DSH `ui-file-drag` 跨区传递常用格式 `mime:filename:url`） / 3) DownloadURL or URI/plain-text path fallback (the common `mime:filename:url` format used by DSH `ui-file-drag` across regions)
   const dlUrl = dt.getData('DownloadURL')
   if (dlUrl) {
     const m = /^[^:]+:([^:]+):(.+)$/.exec(dlUrl)
@@ -463,7 +463,7 @@ export async function handleGisDropTransfer(
   return false
 }
 
-/** 从任意对象（DSH contextMenu targetValue）中提取可上图/分屏打开的路径或 URL。 */
+/** 从任意对象（DSH contextMenu targetValue）中提取可上图/分屏打开的路径或 URL。 / Extract a mappable/split-view path or URL from an arbitrary object (DSH contextMenu targetValue). */
 function extractFileRefFromTarget(val: unknown): ConversationFileRef | null {
   if (!val) return null
   if (typeof val === 'string') {
@@ -485,7 +485,7 @@ function extractFileRefFromTarget(val: unknown): ConversationFileRef | null {
     else foundPath = foundPath ?? s
     foundName = foundName ?? (s.split(/[\\/]/).pop() ?? s)
   }
-  // 嵌套子对象（如 `{ file: { path } }` 或 `{ resource: { path } }`）一层展开
+  // 嵌套子对象（如 `{ file: { path } }` 或 `{ resource: { path } }`）一层展开 / Expand one level of nested sub-objects (e.g. `{ file: { path } }` or `{ resource: { path } }`)
   if (!foundPath && !foundUrl) {
     for (const subKey of ['file', 'resource', 'item', 'entry', 'attachment']) {
       if (rec[subKey] && typeof rec[subKey] === 'object') {
@@ -502,7 +502,7 @@ function extractFileRefFromTarget(val: unknown): ConversationFileRef | null {
   }
 }
 
-/** 从对话区内的 DOM 节点向上查找可上图文件元素（如 `渲染文档 · xxx.xlsx`、`@xxx.xlsx` 引用胶囊、`<a>`）。 */
+/** 从对话区内的 DOM 节点向上查找可上图文件元素（如 `渲染文档 · xxx.xlsx`、`@xxx.xlsx` 引用胶囊、`<a>`）。 / Walk up from a DOM node in the chat area to find a mappable file element (e.g. `rendered doc · xxx.xlsx`, `@xxx.xlsx` chip, `<a>`). */
 function findGisFileElementInConversation(target: EventTarget | null): { el: HTMLElement; ref: ConversationFileRef } | null {
   if (!(target instanceof HTMLElement)) return null
   const inConv = target.closest('[data-slot="main.conversation"], [data-slot="conversation"]')
@@ -530,10 +530,10 @@ function findGisFileElementInConversation(target: EventTarget | null): { el: HTM
         }
       }
     }
-    // 识别对话工具行里的内联文件名节点（如截图中虚线下划线的 `xxx.xlsx` / `xxx.html`）
+    // 识别对话工具行里的内联文件名节点（如截图中虚线下划线的 `xxx.xlsx` / `xxx.html`） / Recognize inline file-name nodes in chat tool rows (e.g. the dashed-underlined `xxx.xlsx` / `xxx.html` in screenshots)
     const txt = (cur.textContent ?? '').trim()
     if (txt.length > 0 && txt.length <= 180 && !txt.includes('\n') && isGisOrHtmlFile(txt)) {
-      // 去除前缀如「渲染文档 · 」或 `@`
+      // 去除前缀如「渲染文档 · 」或 `@` / Strip prefixes such as "rendered doc · " or `@`
       const cleaned = txt.replace(/^.*·\s*/, '').replace(/^@/, '').trim()
       if (isGisOrHtmlFile(cleaned)) {
         return {
@@ -550,7 +550,7 @@ function findGisFileElementInConversation(target: EventTarget | null): { el: HTM
 }
 
 /**
- * 安装对话内文件「右键用 GIS 窗口打开」与「拖拽至左侧地图」全链路集成。
+ * 安装对话内文件「右键用 GIS 窗口打开」与「拖拽至左侧地图」全链路集成。 / Install the full in-chat integration: "Open in GIS window" context menu and "drag to the left map".
  */
 export function installConversationFileEntry(ctx: Context): void {
   const getLabel = (isHtml = false): string => {
@@ -563,7 +563,7 @@ export function installConversationFileEntry(ctx: Context): void {
     }
   }
 
-  // ---- 层 1：对接 DSH 原生 ctx.contextMenus 服务（若宿主挂载了 ui-context-menu）----
+  // ---- 层 1：对接 DSH 原生 ctx.contextMenus 服务（若宿主挂载了 ui-context-menu）---- / Layer 1: integrate with the native DSH ctx.contextMenus service (if the host mounted ui-context-menu)
   interface ContextMenuService {
     registeredKinds?: { getSnapshot?: () => ReadonlySet<string> | readonly string[] }
     register: (spec: {
@@ -579,7 +579,7 @@ export function installConversationFileEntry(ctx: Context): void {
     const registeredTargets = new Set<string>()
     const tryRegisterTarget = (kind: string): void => {
       if (registeredTargets.has(kind)) return
-      // 跳过明显与文件无关的目标（如会话标题栏、会话列表行）
+      // 跳过明显与文件无关的目标（如会话标题栏、会话列表行） / Skip targets clearly unrelated to files (e.g. session title bar, session list rows)
       if (kind === 'sessionHeader' || kind === 'session' || kind === 'message') return
       try {
         const dispose = cm.register({
@@ -603,7 +603,7 @@ export function installConversationFileEntry(ctx: Context): void {
         registeredTargets.add(kind)
         disposers.push(dispose)
       } catch {
-        // 个别目标限制失败静默跳过
+        // 个别目标限制失败静默跳过 / Silently skip targets that fail individual restrictions
       }
     }
 
@@ -640,11 +640,11 @@ export function installConversationFileEntry(ctx: Context): void {
         }
       })
     } catch {
-      // 未安装 contextMenus 服务时不阻断客户端
+      // 未安装 contextMenus 服务时不阻断客户端 / Do not block the client when the contextMenus service is not installed
     }
   }
 
-  // ---- 层 2：对话区文件元素 DOM 级拖拽赋能 + 浮动右键菜单无缝补齐 ----
+  // ---- 层 2：对话区文件元素 DOM 级拖拽赋能 + 浮动右键菜单无缝补齐 ---- / Layer 2: DOM-level drag enablement for chat file elements + seamless floating context-menu completion
   if (typeof document === 'undefined') return
 
   ctx.effect(() => {
@@ -673,16 +673,16 @@ export function installConversationFileEntry(ctx: Context): void {
       if (menuEl.querySelector('[data-duckmap-open-gis="true"]')) return
       const items = Array.from(menuEl.querySelectorAll<HTMLElement>('[role="menuitem"], button'))
       if (items.length === 0) return
-      // 若层 1 已成功注入同名菜单项，则无需重复插入
+      // 若层 1 已成功注入同名菜单项，则无需重复插入 / If Layer 1 already injected a menu item with the same name, no duplicate insertion is needed
       const html = isHtmlFile(ref.path || ref.url || ref.name)
       const label = getLabel(html)
       if (items.some((it) => (it.textContent ?? '').includes(label))) return
 
-      // 优先插在「在浮窗中打开 / Open in floating panel」或「在侧边栏打开」之后，视觉与原生菜单完全融为一体
+      // 优先插在「在浮窗中打开 / Open in floating panel」或「在侧边栏打开」之后，视觉与原生菜单完全融为一体 / Prefer inserting after "Open in floating panel" or "Open in sidebar" so it blends visually with the native menu
       const anchorItem = items.find((it) => /浮窗|侧边栏|floating|sidebar/i.test(it.textContent ?? '')) ?? items[0]!
       const clone = anchorItem.cloneNode(true) as HTMLElement
       clone.setAttribute('data-duckmap-open-gis', 'true')
-      // 保留首个 SVG 图标槽位并替换为简洁地图图标，更新文字节点
+      // 保留首个 SVG 图标槽位并替换为简洁地图图标，更新文字节点 / Keep the first SVG icon slot, replace it with a simple map icon, and update the text node
       const svg = clone.querySelector('svg')
       if (svg) {
         svg.innerHTML = '<path d="M3 6.5 9 4l6 2.5 6-2.5v13l-6 2.5-6-2.5-6 2.5v-13Z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/><path d="M9 4v13M15 6.5v13" stroke="currentColor" stroke-width="1.4"/>'
@@ -707,7 +707,7 @@ export function installConversationFileEntry(ctx: Context): void {
       clone.onclick = (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
-        // 触发 Escape 关闭宿主当前打开的右键菜单浮层
+        // 触发 Escape 关闭宿主当前打开的右键菜单浮层 / Dispatch Escape to close the host's currently open context-menu overlay
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
         void openConversationFileInGis(ref)
       }
@@ -721,7 +721,7 @@ export function installConversationFileEntry(ctx: Context): void {
         return
       }
       lastContextRef = { ref: hit.ref, at: Date.now() }
-      // 等宿主渲染右键菜单 Portal 后检查并补齐条目
+      // 等宿主渲染右键菜单 Portal 后检查并补齐条目 / Wait for the host to render the context-menu Portal, then check and complete the entries
       requestAnimationFrame(() => {
         if (!lastContextRef || Date.now() - lastContextRef.at > 800) return
         const menus = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"]'))
@@ -742,9 +742,9 @@ export function installConversationFileEntry(ctx: Context): void {
     })
     menuObserver.observe(document.body, { childList: true, subtree: true })
 
-    // DSH 桌面端把对话里的图片做成系统级原生拖拽，拖回本窗口时只带 Files 类型，DSH 的附件遮罩会把它当成外部文件显示。
-    // 这里在应用内原生拖拽进行期间拦下 dragenter（遮罩只在 dragenter 里激活），dragover 和 drop 照常放行，
-    // 所以图片拖到输入框仍可添加；从访达拖入的文件没有经过本窗口的 dragstart，遮罩照常显示。
+    // DSH 桌面端把对话里的图片做成系统级原生拖拽，拖回本窗口时只带 Files 类型，DSH 的附件遮罩会把它当成外部文件显示。 / DSH Desktop makes in-chat images system-native drags; when dragged back into this window they carry only the Files type, and DSH's attachment overlay treats them as external files.
+    // 这里在应用内原生拖拽进行期间拦下 dragenter（遮罩只在 dragenter 里激活），dragover 和 drop 照常放行， / Here, intercept dragenter while an in-app native drag is in progress (the overlay activates only on dragenter), while dragover and drop pass through,
+    // 所以图片拖到输入框仍可添加；从访达拖入的文件没有经过本窗口的 dragstart，遮罩照常显示。 / so images can still be dropped into the composer; files dragged in from Finder never went through this window's dragstart, so the overlay shows normally.
     const NATIVE_DRAG_START_GRACE_MS = 3000
     const NATIVE_DRAG_IDLE_MS = 2000
     let nativeDragDeadline = 0
@@ -752,7 +752,7 @@ export function installConversationFileEntry(ctx: Context): void {
       const types = Array.from(dt?.types ?? [])
       return types.includes('Files') && !types.includes(DuckMap_DRAG_MIME) && !types.includes(DSH_FILE_DRAG_MIME)
     }
-    // DSH 改用系统拖拽时会取消网页内拖拽（阻止默认行为）；在冒泡阶段读取，确保晚于 DSH 自己的处理
+    // DSH 改用系统拖拽时会取消网页内拖拽（阻止默认行为）；在冒泡阶段读取，确保晚于 DSH 自己的处理 / When DSH uses system drag it cancels in-page drags (preventDefault); read during bubbling to run after DSH's own handler
     const onDragStartBubble = (e: DragEvent): void => {
       if (e.defaultPrevented && e.target instanceof Element) {
         nativeDragDeadline = performance.now() + NATIVE_DRAG_START_GRACE_MS

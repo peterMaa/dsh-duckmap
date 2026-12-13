@@ -1,6 +1,8 @@
 /**
  * 客户端 → host 的 JSON 回传，**失败时把原因也送回去**。
  *
+ * Client -> host JSON reporting that also sends the failure reason back.
+ *
  * ## 为什么需要
  *
  * 「等客户端回传」类的工具（`webgis_get_pick` / `webgis_export_basemap` / `webgis_export_map`）
@@ -20,12 +22,21 @@
  * 失败后用**一个独立的小请求**把原因送回去（`{ok:false, message}`，正是
  * `routes-pick.ts` / `routes-basemap.ts` 已有的失败分支）。用独立小请求而非重发原请求：
  * 大请求若因体积被拒，小请求仍能送达 —— 这正是我们要区分的那一类失败。
+ *
+ * Why: "wait for client callback" tools (`webgis_get_pick` / `webgis_export_basemap` / `webgis_export_map`)
+ * poll on the host, so a callback means success and `{ok:false}` returns an error immediately; otherwise
+ * they wait until timeout. The callback itself can fail (body rejected with 413, wrong route with 404, or
+ * network/host gone), and both previous handlers (`fetch(...).catch(() => {})` and a bare `console.warn`)
+ * left the host with only "timeout", unable to tell "client absent" from "callback rejected" or "operation failed".
+ * Approach: on failure, send the reason back in one separate small request (`{ok:false, message}`, matching the
+ * existing failure branch in `routes-pick.ts` / `routes-basemap.ts`). Unlike resending the original request,
+ * a small request still gets through when the large one was rejected for size - exactly the failure class we need to distinguish.
  */
 import { sessionUrl } from './sessionUrl.js'
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
-/** 把失败原因回传 host（小请求；宿主机已断时静默放弃）。 */
+/** 把失败原因回传 host（小请求；宿主机已断时静默放弃）。 / Report the failure reason back to host via a small request (silently give up if the host is already gone). */
 export async function reportFailure(
   path: string,
   sessionId: string | undefined,
@@ -39,14 +50,16 @@ export async function reportFailure(
       body: JSON.stringify({ ok: false, message, ...extra }),
     })
   } catch {
-    // 连失败上报都发不出去：只能留给 host 侧的轮询心跳诊断（见 wait-utils 的 clientLiveness）。
+    // 连失败上报都发不出去：只能留给 host 侧的轮询心跳诊断（见 wait-utils 的 clientLiveness）。 / Even the failure report cannot be sent; leave it to host-side polling liveness diagnostics (see clientLiveness in wait-utils).
   }
 }
 
 /**
  * POST 一段 JSON；成功即返回，失败则用 {@link reportFailure} 把 HTTP 状态或网络错误送回 host。
  *
- * @param extra 失败上报时额外携带的字段（如底图的 `seq`）。
+ * POST a JSON payload; returns on success, otherwise reports the HTTP status or network error back to host via {@link reportFailure}.
+ *
+ * @param extra 失败上报时额外携带的字段（如底图的 `seq`）。 / Extra fields included in the failure report (e.g. basemap `seq`).
  */
 export async function postJsonReportingFailure(
   path: string,

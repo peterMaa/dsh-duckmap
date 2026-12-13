@@ -63,7 +63,7 @@ const polygonLayer = makeResultLayer({
   source: 'dataset',
 })
 
-test('registerGeoTools：经 inject 注册全局工具纪律系统提示段（#6）；无 inject 的假 ctx 不抛错', () => {
+test('registerGeoTools：经 inject 注册全局工具纪律系统提示段（#6）；无 inject 的假 ctx 不抛错 / registerGeoTools registers the global tool-discipline system prompt section via inject (#6); a fake ctx without inject does not throw', () => {
   const defs = []
   const sections = []
   const ctx = {
@@ -85,7 +85,7 @@ test('registerGeoTools：经 inject 注册全局工具纪律系统提示段（#6
   assert.ok(defs.length >= 35)
 })
 
-test('全部 45 个 geo 工具注册正确', () => {
+test('全部 45 个 geo 工具注册正确 / all 45 geo tools are registered correctly', () => {
   const { defs } = setup()
   const names = defs.map((d) => d.name).sort()
   const expected = [
@@ -105,7 +105,7 @@ test('全部 45 个 geo 工具注册正确', () => {
   assert.deepEqual(names, expected)
 })
 
-test('创建点、线和面，结果上图到当前会话，面边界自动闭合', async () => {
+test('创建点、线和面，结果上图到当前会话，面边界自动闭合 / create point, line and polygon; results are added to the current session and polygon rings auto-close', async () => {
   const { run, stateFor } = setup()
   const sid = 'drawing-session'
   const start = [116.4, 39.9]
@@ -124,7 +124,7 @@ test('创建点、线和面，结果上图到当前会话，面边界自动闭�
   assert.deepEqual(stateFor('other-session').layers, [])
 })
 
-test('创建工具拒绝越界坐标、零长线、退化面及自相交面，图层保持原样', async () => {
+test('创建工具拒绝越界坐标、零长线、退化面及自相交面，图层保持原样 / create tools reject out-of-range coordinates, zero-length lines, degenerate and self-intersecting polygons; layers stay unchanged', async () => {
   const { run, state } = setup([polygonLayer])
   for (const [tool, coordinates, pattern] of [
     ['point', [116.4, 91], /经度.*纬度/],
@@ -142,7 +142,7 @@ test('创建工具拒绝越界坐标、零长线、退化面及自相交面，�
   assert.deepEqual(state.layers, [polygonLayer])
 })
 
-test('buffer 产出新图层，返回要素数/bbox/layerId', async () => {
+test('buffer 产出新图层，返回要素数/bbox/layerId / buffer produces a new layer and returns feature count / bbox / layerId', async () => {
   const single = makeResultLayer({
     id: 'dataset', name: '单地块',
     geojson: featureCollection([square(0, 0, 10, 10)]),
@@ -159,7 +159,7 @@ test('buffer 产出新图层，返回要素数/bbox/layerId', async () => {
   assert.equal(layer.source, 'gis-result')
 })
 
-test('会话隔离：A 会话 buffer 出的图层不影响 B 会话', async () => {
+test('会话隔离：A 会话 buffer 出的图层不影响 B 会话 / session isolation: layers buffered in session A do not affect session B', async () => {
   const { run, stateFor } = setup([polygonLayer])
   const a = await run('webgis_buffer', { layer: 'dataset', distance: 0.5, unit: 'degrees' }, 'sessA')
   assert.equal(a.ok, true)
@@ -168,7 +168,7 @@ test('会话隔离：A 会话 buffer 出的图层不影响 B 会话', async () =
   assert.equal(stateFor('sessB').layers[0].id, 'dataset')
 })
 
-test('链式：buffer 结果再 clip', async () => {
+test('链式：buffer 结果再 clip / chaining: clip the buffered result', async () => {
   const { state, run } = setup([polygonLayer])
   const b = await run('webgis_buffer', { layer: 'dataset', distance: 0.5 })
   const overlay = makeResultLayer({
@@ -184,14 +184,14 @@ test('链式：buffer 结果再 clip', async () => {
   assert.equal(clipped.geojson.features.length, 1)
 })
 
-test('缺图层 → ok:false 中文消息', async () => {
+test('缺图层 → ok:false 中文消息 / missing layer -> ok:false with a Chinese message', async () => {
   const { run } = setup([polygonLayer])
   const out = await run('webgis_buffer', { layer: 'nope', distance: 1 })
   assert.equal(out.ok, false)
   assert.match(out.message, /找不到图层/)
 })
 
-test('dissolve 对点图层 → ok:false 提示仅面要素', async () => {
+test('dissolve 对点图层 → ok:false 提示仅面要素 / dissolve on a point layer -> ok:false, saying only polygon features are supported', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] })]),
@@ -203,7 +203,7 @@ test('dissolve 对点图层 → ok:false 提示仅面要素', async () => {
   assert.match(out.message, /仅支持面要素/)
 })
 
-test('dissolve 按字段分组产出多要素', async () => {
+test('dissolve 按字段分组产出多要素 / dissolve groups by field and outputs multiple features', async () => {
   const multi = makeResultLayer({
     id: 'dataset', name: '地块',
     geojson: featureCollection([
@@ -219,7 +219,7 @@ test('dissolve 按字段分组产出多要素', async () => {
   assert.equal(out.featureCount, 2)
 })
 
-test('dissolve 不再按固定要素数拒绝：是否终止由隔离任务的时限决定', async () => {
+test('dissolve 不再按固定要素数拒绝：是否终止由隔离任务的时限决定 / dissolve no longer rejects a fixed feature count: termination is decided by the time limit of the isolated job', async () => {
   const many = makeResultLayer({
     id: 'dataset', name: '道路缓冲',
     geojson: featureCollection(Array.from({ length: 1001 }, (_, i) => square(i, 0, i + 0.5, 0.5))),
@@ -231,14 +231,14 @@ test('dissolve 不再按固定要素数拒绝：是否终止由隔离任务的�
   assert.equal(state.layers.length, 2)
 })
 
-test('select_by_value 缺字段 → ok:false', async () => {
+test('select_by_value 缺字段 → ok:false / select_by_value with a missing field -> ok:false', async () => {
   const { run } = setup([polygonLayer])
   const out = await run('webgis_select_by_value', { layer: 'dataset', field: 'nope', operator: 'eq', value: 'x' })
   assert.equal(out.ok, false)
   assert.match(out.message, /没有字段/)
 })
 
-test('list_layers / layer_info / feature_summary 形状', async () => {
+test('list_layers / layer_info / feature_summary 形状 / shape of list_layers / layer_info / feature_summary', async () => {
   const { run } = setup([polygonLayer])
   const list = await run('webgis_list_layers', {})
   assert.equal(list.ok, true)
@@ -258,7 +258,7 @@ test('list_layers / layer_info / feature_summary 形状', async () => {
   assert.equal(cnt.value, 2)
 })
 
-test('move_layer: 调整叠放顺序（数组末尾 = 地图最上层）', async () => {
+test('move_layer: 调整叠放顺序（数组末尾 = 地图最上层） / move_layer: reorders stacking (end of array = topmost on the map)', async () => {
   const extra = makeResultLayer({
     id: 'result_1', name: '结果层',
     geojson: featureCollection([square(1, 1, 2, 2)]),
@@ -322,7 +322,7 @@ test('remove_layer / clear_layers / set_layer_visibility', async () => {
 
 // ---- 功能 4：矢量扩展工具 ----
 
-test('smooth 越界迭代钳制并产出新图层', async () => {
+test('smooth 越界迭代钳制并产出新图层 / smooth clamps out-of-range iterations and produces a new layer', async () => {
   const line = makeResultLayer({
     id: 'dataset', name: '线',
     geojson: featureCollection([feature({ type: 'LineString', coordinates: [[0, 0], [2, 0], [4, 2]] }, { name: 'x' })]),
@@ -337,14 +337,14 @@ test('smooth 越界迭代钳制并产出新图层', async () => {
   assert.equal(state.layers[1].geojson.features[0].geometry.coordinates.length, 4)
 })
 
-test('regular_grid: 非法 bbox → ok:false', async () => {
+test('regular_grid: 非法 bbox → ok:false / regular_grid: invalid bbox -> ok:false', async () => {
   const { run } = setup()
   const out = await run('webgis_regular_grid', { bbox: [10, 0, 0, 10], cellSize: 5 })
   assert.equal(out.ok, false)
   assert.match(out.message, /bbox 非法/)
 })
 
-test('voronoi: 不足 3 点 → ok:false', async () => {
+test('voronoi: 不足 3 点 → ok:false / voronoi: fewer than 3 points -> ok:false', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '两点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] }), feature({ type: 'Point', coordinates: [1, 1] })]),
@@ -356,7 +356,7 @@ test('voronoi: 不足 3 点 → ok:false', async () => {
   assert.match(out.message, /至少需要 3 个点/)
 })
 
-test('attribute_join: 缺字段 → ok:false；正常连接 ok', async () => {
+test('attribute_join: 缺字段 → ok:false；正常连接 ok / attribute_join: missing field -> ok:false; normal join returns ok', async () => {
   const target = makeResultLayer({
     id: 'dataset', name: '目标',
     geojson: featureCollection([square(0, 0, 1, 1, { code: 'A', pop: 10 })]),
@@ -377,7 +377,7 @@ test('attribute_join: 缺字段 → ok:false；正常连接 ok', async () => {
   assert.equal(state.layers[state.layers.length - 1].geojson.features[0].properties.label, '甲')
 })
 
-test('select_by_location: overlay+bbox 同传 → ok:false；bbox 筛选 ok', async () => {
+test('select_by_location: overlay+bbox 同传 → ok:false；bbox 筛选 ok / select_by_location: passing overlay and bbox together -> ok:false; bbox filtering works', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [50, 50] })]),
@@ -394,7 +394,7 @@ test('select_by_location: overlay+bbox 同传 → ok:false；bbox 筛选 ok', as
 
 // ---- 功能 4：空间统计工具 ----
 
-test('kernel_density: 点层出图层、面层 ok:false（仅支持点）；默认 mode=plane 并提醒其他展示方式', async () => {
+test('kernel_density: 点层出图层、面层 ok:false（仅支持点）；默认 mode=plane 并提醒其他展示方式 / kernel_density: point layers yield a layer, polygon layers -> ok:false (points only); defaults to mode=plane and notes other display modes', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] }), feature({ type: 'Point', coordinates: [0.05, 0.05] })]),
@@ -417,7 +417,7 @@ test('kernel_density: 点层出图层、面层 ok:false（仅支持点）；默�
   assert.equal(stateHex.layers[stateHex.layers.length - 1].mode, 'hex')
 })
 
-test('set_heatmap_mode: 点层切换成功且不 bump rev；非法 mode/面层/缺图层 ok:false', async () => {
+test('set_heatmap_mode: 点层切换成功且不 bump rev；非法 mode/面层/缺图层 ok:false / set_heatmap_mode: point layer switches successfully without bumping rev; invalid mode, polygon layer or missing layer -> ok:false', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] }), feature({ type: 'Point', coordinates: [1, 0] })]),
@@ -449,7 +449,7 @@ test('set_heatmap_mode: 点层切换成功且不 bump rev；非法 mode/面层/�
   assert.match(badPoly.message, /不是点要素|几何类型.*不支持/)
 })
 
-test('set_render_mode: 四种 deck 出图 + 几何校验 + 参数落 modeParams', async () => {
+test('set_render_mode: 四种 deck 出图 + 几何校验 + 参数落 modeParams / set_render_mode: four deck renderings plus geometry validation, with params stored in modeParams', async () => {
   // 点层：radial 辐射图 + params.radius
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
@@ -505,7 +505,7 @@ test('set_render_mode: 四种 deck 出图 + 几何校验 + 参数落 modeParams'
   assert.match(bad2.message, /不支持「围墙图」/)
 })
 
-test('webgis_od_matrix：双图层配对生成 OD 线图层，自动以 arc 大圆+流量渲染', async () => {
+test('webgis_od_matrix：双图层配对生成 OD 线图层，自动以 arc 大圆+流量渲染 / webgis_od_matrix: pairs two layers into an OD line layer, auto-rendered as great-circle arcs with flow', async () => {
   const pt = (lng, lat, props = {}) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } })
   const origins = makeResultLayer({
     id: 'origins', name: '起点',
@@ -534,7 +534,7 @@ test('webgis_od_matrix：双图层配对生成 OD 线图层，自动以 arc 大�
   }
 })
 
-test('webgis_od_matrix：缺省 destination=同图层，跳过自环，maxPairs 生效', async () => {
+test('webgis_od_matrix：缺省 destination=同图层，跳过自环，maxPairs 生效 / webgis_od_matrix: destination defaults to the same layer, self-loops are skipped, maxPairs takes effect', async () => {
   const pt = (lng, lat, props = {}) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } })
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
@@ -560,7 +560,7 @@ test('webgis_od_matrix：缺省 destination=同图层，跳过自环，maxPairs 
   assert.equal(layer2.featureCount, 2)
 })
 
-test('webgis_od_matrix：几何校验（非点图层拒绝、缺图层拒绝）', async () => {
+test('webgis_od_matrix：几何校验（非点图层拒绝、缺图层拒绝） / webgis_od_matrix: geometry validation (rejects non-point layers and missing layers)', async () => {
   const lineLayer = makeResultLayer({
     id: 'lines', name: '线',
     geojson: featureCollection([feature({ type: 'LineString', coordinates: [[0, 0], [1, 1]] })]),
@@ -575,7 +575,7 @@ test('webgis_od_matrix：几何校验（非点图层拒绝、缺图层拒绝）'
   assert.match(missing.message, /找不到图层/)
 })
 
-test('webgis_od_matrix：warnOver 软提醒——超过阈值仍生成但消息带 ⚠️，未超则无警告', async () => {
+test('webgis_od_matrix：warnOver 软提醒——超过阈值仍生成但消息带 ⚠️，未超则无警告 / webgis_od_matrix: warnOver is a soft warning that still generates above the threshold but tags the message with a warning sign, and stays silent below it', async () => {
   const pt = (lng, lat, props = {}) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } })
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
@@ -597,7 +597,7 @@ test('webgis_od_matrix：warnOver 软提醒——超过阈值仍生成但消息�
   assert.doesNotMatch(quiet.message, /⚠️/)
 })
 
-test('webgis_od_matrix：topN 无硬上限（>100 生效），缺省每起点 100', async () => {
+test('webgis_od_matrix：topN 无硬上限（>100 生效），缺省每起点 100 / webgis_od_matrix: topN has no hard cap (values above 100 work); defaults to 100 per origin', async () => {
   const pt = (lng, lat, props = {}) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } })
   const origins = makeResultLayer({
     id: 'orig', name: '起点',
@@ -623,7 +623,7 @@ test('webgis_od_matrix：topN 无硬上限（>100 生效），缺省每起点 10
   assert.equal(layer2.featureCount, 300)
 })
 
-test('set_layer_style: 点位大小/描边/填充色落字段，不 bump rev；非法值拒绝', async () => {
+test('set_layer_style: 点位大小/描边/填充色落字段，不 bump rev；非法值拒绝 / set_layer_style: point size, stroke and fill are stored as fields without bumping rev; invalid values are rejected', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] }), feature({ type: 'Point', coordinates: [1, 0] })]),
@@ -645,7 +645,7 @@ test('set_layer_style: 点位大小/描边/填充色落字段，不 bump rev；�
   assert.equal(badColor.ok, false)
 })
 
-test('set_layer_style: 空参数和非法混合参数不改状态；单色兼容颜色名且清除专题', async () => {
+test('set_layer_style: 空参数和非法混合参数不改状态；单色兼容颜色名且清除专题 / set_layer_style: empty or invalid mixed params leave state unchanged; single color accepts color names and clears thematic styling', async () => {
   const pts = makeResultLayer({ id: 'dataset', name: '点', geojson: featureCollection([point([0, 0])]), source: 'dataset' })
   const { run } = setup([pts])
   pts.thematic = { field: 'value', method: 'unique', stops: [] }
@@ -665,7 +665,7 @@ test('set_layer_style: 空参数和非法混合参数不改状态；单色兼容
   assert.equal(pts.rev, before.rev)
 })
 
-test('set_attribute / add_sequence: 属性编辑 bump rev，客户端重拉；筛选只改命中要素', async () => {
+test('set_attribute / add_sequence: 属性编辑 bump rev，客户端重拉；筛选只改命中要素 / set_attribute / add_sequence: attribute edits bump rev so clients re-fetch; filters only change matched features', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([
@@ -689,7 +689,7 @@ test('set_attribute / add_sequence: 属性编辑 bump rev，客户端重拉；�
   assert.deepEqual(state.layers[0].geojson.features.map((f) => f.properties.count), [1, 2])
 })
 
-test('webgis_edit_field(action=add): 新增空字段（值 null），已存在的字段拒绝', async () => {
+test('webgis_edit_field(action=add): 新增空字段（值 null），已存在的字段拒绝 / webgis_edit_field(action=add): adds an empty field (value null) and rejects fields that already exist', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([
@@ -729,7 +729,7 @@ test('webgis_edit_field(action=add): 新增空字段（值 null），已存在�
   assert.equal(emptyField.ok, false)
 })
 
-test('average_nearest_neighbor / moran_i: 返回 stat 且不产出图层', async () => {
+test('average_nearest_neighbor / moran_i: 返回 stat 且不产出图层 / average_nearest_neighbor / moran_i: return stat without producing layers', async () => {
   const pts = makeResultLayer({
     id: 'dataset', name: '点',
     geojson: featureCollection([feature({ type: 'Point', coordinates: [0, 0] }), feature({ type: 'Point', coordinates: [1, 0] })]),
@@ -760,7 +760,7 @@ test('average_nearest_neighbor / moran_i: 返回 stat 且不产出图层', async
   assert.ok(mi.value.I > 0)
 })
 
-test('抽样守卫：逐要素空间分析拒做未物化图层；已物化正常；统计注记基于抽样', async () => {
+test('抽样守卫：逐要素空间分析拒做未物化图层；已物化正常；统计注记基于抽样 / sampling guard: per-feature spatial analysis refuses unmaterialized layers; materialized ones work; the stats note reflects sampling', async () => {
   const pts = featureCollection([
     point([113, 23]), point([113.1, 23.1]), point([113.2, 23.2]), point([113.3, 23.3]), point([113.4, 23.4]),
   ])
@@ -793,7 +793,7 @@ test('抽样守卫：逐要素空间分析拒做未物化图层；已物化正�
 
 // ---- 莫兰：体检 → 确认 → 计算 的工作流 ----
 
-test('webgis_moran_inspect：不传 layer 扫描全部图层，推荐数值字段、排除 ID/常量/文本，并给出默认参数', async () => {
+test('webgis_moran_inspect：不传 layer 扫描全部图层，推荐数值字段、排除 ID/常量/文本，并给出默认参数 / webgis_moran_inspect: without a layer it scans all layers, recommends numeric fields excluding IDs, constants and text, and supplies default params', async () => {
   const messy = makeResultLayer({
     id: 'ds_messy', name: '混装',
     geojson: featureCollection([
@@ -822,7 +822,7 @@ test('webgis_moran_inspect：不传 layer 扫描全部图层，推荐数值字�
   assert.match(res.message, /等待确认/)
 })
 
-test('webgis_moran_inspect：无可用数值字段 / 要素过少 → 明确说明不可分析及原因', async () => {
+test('webgis_moran_inspect：无可用数值字段 / 要素过少 → 明确说明不可分析及原因 / webgis_moran_inspect: no usable numeric field or too few features -> clearly states that analysis is impossible and why', async () => {
   const noNum = makeResultLayer({
     id: 'ds_text', name: '纯文本',
     geojson: featureCollection([
@@ -841,7 +841,7 @@ test('webgis_moran_inspect：无可用数值字段 / 要素过少 → 明确说�
   assert.match(res.message, /无法支持莫兰指数分析/)
 })
 
-test('webgis_moran_inspect：抽样图层给出警示（须先筛成全量）', async () => {
+test('webgis_moran_inspect：抽样图层给出警示（须先筛成全量） / webgis_moran_inspect: warns on sampled layers (they must be filtered to full data first)', async () => {
   const sampled = makeResultLayer({
     id: 'ds_big', name: '大文件抽样',
     geojson: featureCollection([
@@ -860,7 +860,7 @@ test('webgis_moran_inspect：抽样图层给出警示（须先筛成全量）', 
   assert.match(res.message, /先用 webgis_filter_layer/)
 })
 
-test('webgis_local_moran：生成带 lisa_class 的新图层并汇总四类', async () => {
+test('webgis_local_moran：生成带 lisa_class 的新图层并汇总四类 / webgis_local_moran: creates a new layer with lisa_class and summarizes the four classes', async () => {
   const vals = [90, 95, 100, 1, 1, 1, 1, 1, 1, 1]
   const grid = makeResultLayer({
     id: 'ds_grid', name: '格网',
@@ -882,7 +882,7 @@ test('webgis_local_moran：生成带 lisa_class 的新图层并汇总四类', as
   assert.match(res.message, /不显著/)
 })
 
-test('webgis_moran_i：weight=distance 需阈值；点图层默认 knn 可算', async () => {
+test('webgis_moran_i：weight=distance 需阈值；点图层默认 knn 可算 / webgis_moran_i: weight=distance requires a threshold; point layers default to knn and compute', async () => {
   const pts = makeResultLayer({
     id: 'ds_pts', name: '点',
     geojson: featureCollection([
@@ -901,7 +901,7 @@ test('webgis_moran_i：weight=distance 需阈值；点图层默认 knn 可算', 
 })
 
 // ---------------------------------------------------------------------------
-// 隔离派发：门控分流 / 预算同源 / 信号透传 / 取消不写图层 / 错误形态统一
+// 隔离派发：门控分流 / 预算同源 / 信号透传 / 取消不写图层 / 错误形态统一 / Isolated dispatch: gating split / shared budget / signal passthrough / no layer writes on cancel / uniform error shape
 // ---------------------------------------------------------------------------
 
 /** 一个"规模很大但几何很小"的图层：用来只测**路由决策**，不真造几十万要素。 */
@@ -914,14 +914,14 @@ const pointLayerForAnn = makeResultLayer({
   geojson: featureCollection([point([0, 0]), point([1, 1]), point([2, 2]), point([3, 3])]),
 })
 
-test('门控：小图层在主线程直算，不调隔离执行器', async () => {
+test('门控：小图层在主线程直算，不调隔离执行器 / gating: small layers are computed inline on the main thread without calling the isolated executor', async () => {
   const { run, calls } = setupWithStubRunner([polygonLayer])
   const out = await run('webgis_dissolve', { layer: 'dataset' })
   assert.equal(out.ok, true, out.message)
   assert.equal(calls.length, 0, '2 个要素远低于 dissolve 阈值(2000)，不该隔离')
 })
 
-test('门控：大图层才隔离，且预算与工具 timeoutMs 同源、signal 原样透传', async () => {
+test('门控：大图层才隔离，且预算与工具 timeoutMs 同源、signal 原样透传 / gating: only large layers are isolated, the budget comes from the same timeoutMs as the tool, and signal is passed through unchanged', async () => {
   // 阈值从 GEO_JOB_GATE 取，不写死数字 —— 否则每次重新标定这条都会红
   const big = bigLayer('result_big', '大层', polygonLayer.geojson, GEO_JOB_GATE.dissolve.min)
   const { run, calls } = setupWithStubRunner([big])
@@ -933,7 +933,7 @@ test('门控：大图层才隔离，且预算与工具 timeoutMs 同源、signal
   assert.equal(calls[0].signal, ac.signal, 'exec.signal 必须原样透传（同一对象，不是副本）')
 })
 
-test('门控判据用 totalCount：抽样层不能被当成小图层（最容易搞反的一条）', async () => {
+test('门控判据用 totalCount：抽样层不能被当成小图层（最容易搞反的一条） / gating uses totalCount: a sampled layer must not be treated as small (the easiest one to get backwards)', async () => {
   // 同一个 geojson，一个声明真实 5 万行、一个没声明 —— 前者必须隔离，后者不必
   const sampled = bigLayer('result_sampled', '抽样层', polygonLayer.geojson, GEO_JOB_GATE.dissolve.min * 2)
   const plain = bigLayer('result_plain', '普通层', polygonLayer.geojson, undefined)
@@ -945,7 +945,7 @@ test('门控判据用 totalCount：抽样层不能被当成小图层（最容易
   assert.equal(b.calls.length, 0, '无 totalCount 时按 featureCount=2 判，不隔离')
 })
 
-test('取消：上游 abort 时返回 ok:false，且**不写入任何图层**', async () => {
+test('取消：上游 abort 时返回 ok:false，且**不写入任何图层** / cancellation: an upstream abort returns ok:false and **writes no layers**', async () => {
   const big = bigLayer('result_big2', '大层', polygonLayer.geojson, GEO_JOB_GATE.dissolve.min)
   const { run, state } = setupWithStubRunner([big], () => { throw new GeoJobAbortedError() })
   const before = state.layers.length
@@ -955,7 +955,7 @@ test('取消：上游 abort 时返回 ok:false，且**不写入任何图层**', 
   assert.equal(state.layers.length, before, '取消后不得留下"模型认为不存在"的图层')
 })
 
-test('错误形态统一：隔离路径下，原本没有 try/catch 的工具也返回 {ok:false} 而不是抛异常', async () => {
+test('错误形态统一：隔离路径下，原本没有 try/catch 的工具也返回 {ok:false} 而不是抛异常 / uniform error shape: on the isolated path, tools without try/catch return {ok:false} instead of throwing', async () => {
   // buffer / simplify / average_nearest_neighbor 都在原先那 7 个「无 try/catch」的名单里。
   // 改动前隔离任务的失败会让异常**逃出 execute()**（变 isError 工具调用失败），
   // 拿不到项目统一的中文结果，而且不同工具形态还不一样。
@@ -977,7 +977,7 @@ test('错误形态统一：隔离路径下，原本没有 try/catch 的工具也
   }
 })
 
-test('错误形态统一：直算路径同样在同一个 try 里（sync 抛异常也收成 ok:false）', async () => {
+test('错误形态统一：直算路径同样在同一个 try 里（sync 抛异常也收成 ok:false） / uniform error shape: the inline path uses the same try block (sync throws also become ok:false)', async () => {
   // 直接在运行时层测，不绕工具 schema —— 框架会先按 enum 校验参数，
   // 用"非法 unit"这类输入根本到不了算子，测不到 sync 分支。
   const rt = createGeoToolRuntime(() => ({ layers: [] }))
@@ -996,7 +996,7 @@ test('错误形态统一：直算路径同样在同一个 try 里（sync 抛异�
   assert.deepEqual(ok, { ok: true, value: { done: true } })
 })
 
-test('错误形态统一：隔离路径与直算路径给出同一种**信封形状**', async () => {
+test('错误形态统一：隔离路径与直算路径给出同一种**信封形状** / uniform error shape: isolated and inline paths return the same **envelope shape**', async () => {
   const rt = createGeoToolRuntime(() => ({ layers: [] }))
   const job = { kind: 'buffer', layer: { geojson: polygonLayer.geojson }, distance: 1, unit: 'meters' }
   const viaLocal = await rt.runGeoOp({
@@ -1017,7 +1017,7 @@ test('错误形态统一：隔离路径与直算路径给出同一种**信封形
 // 规则格网 / 泰森多边形：迁移到隔离执行 + 格数硬上限
 // ---------------------------------------------------------------------------
 
-test('规则格网：格数超过上限时拒绝，并给出可直接照做的 cellSize 建议', async () => {
+test('规则格网：格数超过上限时拒绝，并给出可直接照做的 cellSize 建议 / regular grid: rejects when the cell count exceeds the cap and suggests a directly usable cellSize', async () => {
   const { run } = setup()
   // 全国范围 + 极小格距 → 天文数字的格子
   const out = await run('webgis_regular_grid', { bbox: [73, 18, 135, 54], cellSize: 0.0001, unit: 'degrees' })
@@ -1031,7 +1031,7 @@ test('规则格网：格数超过上限时拒绝，并给出可直接照做的 c
   assert.ok(Number(m[1]) > 0.0001)
 })
 
-test('规则格网：小格网在主线程直算，格子数与 turf 生成的一致', async () => {
+test('规则格网：小格网在主线程直算，格子数与 turf 生成的一致 / regular grid: small grids are computed inline and the cell count matches turf output', async () => {
   const { run, calls } = setupWithStubRunner([])
   const bbox = [113, 23, 113.1, 23.1]
   const out = await run('webgis_regular_grid', { bbox, cellSize: 0.01, unit: 'degrees' })
@@ -1045,7 +1045,7 @@ test('规则格网：小格网在主线程直算，格子数与 turf 生成的�
   assert.equal(calls.length, 0, '格数低于阈值 → 门控应让它留在主线程直算')
 })
 
-test('规则格网：中等格网在主线程直算（生成近乎免费，隔离只会加 169ms 延迟）', async () => {
+test('规则格网：中等格网在主线程直算（生成近乎免费，隔离只会加 169ms 延迟） / regular grid: medium grids also run inline (generation is nearly free; isolation only adds 169ms latency)', async () => {
   // 实测：20,000 格只要 2ms，而隔离固定成本 169ms —— 所以门控阈值定在 100 万格量级。
   // 工具层造不出百万格的真格网（stub 会真的生成它们），所以"越线才派发"由 policy 测试钉，
   // 这里钉相反的一面：中等格网**不该**被送去隔离。
@@ -1055,7 +1055,7 @@ test('规则格网：中等格网在主线程直算（生成近乎免费，隔�
   assert.equal(calls.length, 0, '约 2500 格远低于阈值，应留主线程')
 })
 
-test('规则格网：cellSize 非法时给中文提示，不抛异常', async () => {
+test('规则格网：cellSize 非法时给中文提示，不抛异常 / regular grid: an invalid cellSize yields a Chinese message instead of throwing', async () => {
   const { run } = setup()
   for (const bad of [0, -1]) {
     const out = await run('webgis_regular_grid', { bbox: [0, 0, 1, 1], cellSize: bad, unit: 'degrees' })
@@ -1064,7 +1064,7 @@ test('规则格网：cellSize 非法时给中文提示，不抛异常', async ()
   }
 })
 
-test('泰森多边形：≥3 点可执行；小图层不隔离（门控正确留在主线程）', async () => {
+test('泰森多边形：≥3 点可执行；小图层不隔离（门控正确留在主线程） / voronoi: runs with at least 3 points; small layers are not isolated (gating correctly keeps them on the main thread)', async () => {
   const pts = makeResultLayer({
     id: 'result_pts3', name: '四点', source: 'gis-result',
     geojson: featureCollection([point([113, 23]), point([113.1, 23.1]), point([113.2, 23]), point([113.3, 23.2])]),
@@ -1083,7 +1083,7 @@ test('泰森多边形：≥3 点可执行；小图层不隔离（门控正确留
   assert.match(bad.message, /至少需要 3 个点/)
 })
 
-test('泰森多边形：大图层才走隔离，且 job 形状正确', async () => {
+test('泰森多边形：大图层才走隔离，且 job 形状正确 / voronoi: only large layers go through isolation, with the correct job shape', async () => {
   const big = makeResultLayer({
     id: 'result_bigv', name: '大点层', source: 'gis-result',
     geojson: featureCollection([point([113, 23]), point([113.1, 23.1]), point([113.2, 23]), point([113.3, 23.2])]),

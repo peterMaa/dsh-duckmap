@@ -1,10 +1,10 @@
 /**
- * 远端上报传输层（Node.js Host 侧）：
+ * 远端上报传输层（Node.js Host 侧）： / Remote telemetry transport layer (Node.js host side):
  * - X-Telemetry-Digest = sha256(uncompressedUtf8JsonBody + "." + sent_at + "." + PUBLIC_CLIENT_TAG)
- *   严格在 gzip 压缩前基于未压缩 UTF-8 JSON 字符串计算，彻底消除双端歧义！
- * - 载荷 > 1KB 自动 gzip 压缩（Content-Encoding: gzip）
- * - 追踪所有在途 AbortController，支持 Kill Switch 瞬间中断在途网络请求
- * - 202 部分剔除（rejected_items）、4xx 毒丸丢弃、429/503/5xx Full Jitter 指数退避、三态熔断器
+ *   严格在 gzip 压缩前基于未压缩 UTF-8 JSON 字符串计算，彻底消除双端歧义！ / computed strictly over the uncompressed UTF-8 JSON string before gzip compression, eliminating cross-end ambiguity.
+ * - 载荷 > 1KB 自动 gzip 压缩（Content-Encoding: gzip） / - Payloads > 1KB are gzip-compressed automatically (Content-Encoding: gzip)
+ * - 追踪所有在途 AbortController，支持 Kill Switch 瞬间中断在途网络请求 / - Tracks all in-flight AbortControllers, allowing the Kill Switch to abort in-flight requests instantly
+ * - 202 部分剔除（rejected_items）、4xx 毒丸丢弃、429/503/5xx Full Jitter 指数退避、三态熔断器 / - 202 partial rejection (rejected_items), 4xx poison-pill discard, 429/503/5xx Full Jitter exponential backoff, three-state circuit breaker
  */
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
@@ -57,7 +57,7 @@ export interface TransportOptions {
   random?: () => number
 }
 
-/** 计算压缩前 UTF-8 JSON 正文的轻量防误打摘要（三端冻结公式）。 */
+/** 计算压缩前 UTF-8 JSON 正文的轻量防误打摘要（三端冻结公式）。 / Compute the lightweight anti-spoof digest of the pre-compression UTF-8 JSON body (frozen formula across the three ends). */
 export function computeTelemetryDigest(
   uncompressedJson: string,
   sentAt: number,
@@ -123,7 +123,7 @@ export class TelemetryHttpTransport {
     return this.circuitState === 'OPEN' ? this.circuitOpenUntil : 0
   }
 
-  /** 是否允许当前发起一批事件上报（遵守熔断器状态）。 */
+  /** 是否允许当前发起一批事件上报（遵守熔断器状态）。 / Whether a batch report may be started now (respects circuit-breaker state). */
   canSendBatch(): boolean {
     const now = this.now()
     if (this.circuitState === 'CLOSED') return true
@@ -135,7 +135,7 @@ export class TelemetryHttpTransport {
     return !this.halfOpenProbeActive
   }
 
-  /** Kill Switch：立即中止所有在途请求，并重置熔断器计数。 */
+  /** Kill Switch：立即中止所有在途请求，并重置熔断器计数。 / Kill Switch: abort all in-flight requests immediately and reset circuit-breaker counters. */
   abortInFlight(): void {
     for (const ctrl of this.inFlight) {
       try {
@@ -164,7 +164,7 @@ export class TelemetryHttpTransport {
     return Math.max(500, Math.round(this.random() * exp))
   }
 
-  /** 批量上报事件（POST /v1/telemetry/events）。 */
+  /** 批量上报事件（POST /v1/telemetry/events）。 / Report events in batches (POST /v1/telemetry/events). */
   async sendBatch(payload: TelemetryBatchPayload, timeoutOverrideMs?: number): Promise<BatchSendResult> {
     if (!this.canSendBatch()) {
       return {
@@ -200,7 +200,7 @@ export class TelemetryHttpTransport {
         }
       }
 
-      // 不可重试的客户端语义错误（400/403/413/415 等）：毒丸批次直接丢弃，不计熔断
+      // 不可重试的客户端语义错误（400/403/413/415 等）：毒丸批次直接丢弃，不计熔断 / Non-retryable client semantic errors (400/403/413/415 etc.): drop the poison-pill batch without counting it toward the breaker
       if (
         res.status === 400 ||
         res.status === 401 ||
@@ -218,7 +218,7 @@ export class TelemetryHttpTransport {
         }
       }
 
-      // 可重试错误（429 / 503 / 5xx）
+      // 可重试错误（429 / 503 / 5xx） / Retryable errors (429 / 503 / 5xx)
       const headerHint = parseRetryAfterMs(res.headers.get('retry-after'))
       const bodyHint =
         typeof body.error?.retry_after_ms === 'number' && Number.isFinite(body.error.retry_after_ms)
@@ -242,7 +242,7 @@ export class TelemetryHttpTransport {
     }
   }
 
-  /** 独立显式反馈通道（POST /v1/telemetry/feedback）：对 502/503/504/429 及网络抖动做短延迟重试一次。 */
+  /** 独立显式反馈通道（POST /v1/telemetry/feedback）：对 502/503/504/429 及网络抖动做短延迟重试一次。 / Separate explicit feedback channel (POST /v1/telemetry/feedback): retries once with a short delay on 502/503/504/429 and network jitter. */
   async sendFeedback(payload: TelemetryFeedbackPayload): Promise<SimpleSendResult> {
     let lastResult: SimpleSendResult = { ok: false, retryable: true, message: '网络请求失败' }
     for (let attempt = 1; attempt <= this.feedbackMaxAttempts; attempt++) {
@@ -298,7 +298,7 @@ export class TelemetryHttpTransport {
     return lastResult
   }
 
-  /** 匿名云端数据删除接口（POST /v1/telemetry/privacy/delete）。 */
+  /** 匿名云端数据删除接口（POST /v1/telemetry/privacy/delete）。 / Anonymous cloud data deletion endpoint (POST /v1/telemetry/privacy/delete). */
   async sendPrivacyDelete(payload: TelemetryDeletePayload): Promise<SimpleSendResult> {
     try {
       const res = await this.postJson('/v1/telemetry/privacy/delete', payload, payload.sent_at, false)
@@ -329,7 +329,7 @@ export class TelemetryHttpTransport {
     allowGzip: boolean,
     timeoutOverrideMs?: number,
   ): Promise<Response> {
-    // 1. 先序列化为未压缩 UTF-8 JSON 字符串并计算摘要（三端冻结契约）
+    // 1. 先序列化为未压缩 UTF-8 JSON 字符串并计算摘要（三端冻结契约） / 1. First serialize to an uncompressed UTF-8 JSON string and compute the digest (frozen contract across the three ends)
     const uncompressedJson = JSON.stringify(payload)
     const digest = computeTelemetryDigest(uncompressedJson, sentAt, this.publicClientTag)
     const rawBytes = Buffer.byteLength(uncompressedJson, 'utf8')

@@ -23,7 +23,7 @@ function cross(a: LngLat, b: LngLat, c: LngLat): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-/** 线段包围盒相交，且两条线段分别跨越对方的延长线。包含相切与共线重叠。 */
+/** 线段包围盒相交，且两条线段分别跨越对方的延长线。包含相切与共线重叠。 / Segment bounding boxes intersect and each segment straddles the other's line (includes touching and collinear overlap). */
 function segmentsMeet(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
   return Math.max(a[0], b[0]) >= Math.min(c[0], d[0]) && Math.max(c[0], d[0]) >= Math.min(a[0], b[0])
     && Math.max(a[1], b[1]) >= Math.min(c[1], d[1]) && Math.max(c[1], d[1]) >= Math.min(a[1], b[1])
@@ -34,7 +34,7 @@ function segmentsMeet(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
 function isSimpleRing(ring: LngLat[]): boolean {
   const edgeCount = ring.length - 1
   for (let i = 0; i < edgeCount; i++) {
-    // 相邻边本来就共享顶点。首尾边也相邻。
+    // 相邻边本来就共享顶点。首尾边也相邻。 / Adjacent edges naturally share a vertex; the first and last edges are also adjacent.
     const end = i === 0 ? edgeCount - 1 : edgeCount
     for (let j = i + 2; j < end; j++) {
       if (segmentsMeet(ring[i]!, ring[i + 1]!, ring[j]!, ring[j + 1]!)) return false
@@ -86,22 +86,24 @@ function namedFeature(build: BuildFeature, coordinates: unknown, name: unknown, 
 
 export function registerCreateTools(ctx: Context, rt: GeoToolRuntime): void {
   const tools = [
-    { kind: 'point', label: '点', coordinates: '[经度, 纬度]', build: buildPoint },
-    { kind: 'line', label: '线', coordinates: '按连线顺序排列的 [[经度, 纬度], ...]，至少两个不同的点', build: buildLine },
-    { kind: 'polygon', label: '面', coordinates: `按外边界顺序排列的 [[经度, 纬度], ...]，3 到 ${MAX_RING_VERTICES} 个顶点，自动闭合`, build: buildPolygon },
+    { kind: 'point', label: '点', coordinates: '[经度, 纬度] / English: [longitude, latitude]', build: buildPoint },
+    { kind: 'line', label: '线', coordinates: '按连线顺序排列的 [[经度, 纬度], ...]，至少两个不同的点 / English: Ordered [[longitude, latitude], ...], at least two distinct points', build: buildLine },
+    { kind: 'polygon', label: '面', coordinates: `按外边界顺序排列的 [[经度, 纬度], ...]，3 到 ${MAX_RING_VERTICES} 个顶点，自动闭合 / English: Outer boundary [[longitude, latitude], ...] in ring order, 3 to ${MAX_RING_VERTICES} vertices, auto-closed`, build: buildPolygon },
   ]
   for (const { kind, label, coordinates, build } of tools) {
     ctx.tools.register(defineTool({
       name: `webgis_create_${kind}`,
       description: `用已知的 WGS84 经纬度创建${label}要素并加载为当前会话的新图层。坐标顺序为经度、纬度，坐标未知时不要猜测。`
-        + (kind === 'point' ? '单点传 coordinates，多个点传 points。可以直接用 webgis_locate_map_points 返回的 points。' : ''),
+        + (kind === 'point' ? '单点传 coordinates，多个点传 points。可以直接用 webgis_locate_map_points 返回的 points。' : '')
+        + ` / English: Create ${kind} feature(s) from known WGS84 [longitude, latitude] coordinates as a new layer in the current session (do not guess unknown coordinates).`
+        + (kind === 'point' ? ' Pass coordinates for a single point or points for a batch (accepts webgis_locate_map_points output directly).' : ''),
       parameters: {
         coordinates: { type: 'json', ...(kind === 'point' ? {} : { required: true as const }), description: coordinates },
         ...(kind === 'point' ? {
-          points: { type: 'json', description: `批量点列表（1 到 ${MAX_POINT_BATCH} 项），每项有 coordinates: [经度, 纬度]，可附 name 和 properties。与单点 coordinates 二选一。` } as const,
+          points: { type: 'json', description: `批量点列表（1 到 ${MAX_POINT_BATCH} 项），每项有 coordinates: [经度, 纬度]，可附 name 和 properties。与单点 coordinates 二选一。 / English: Batch point list (1 to ${MAX_POINT_BATCH} items), each with coordinates: [longitude, latitude] plus optional name and properties; mutually exclusive with coordinates.` } as const,
         } : {}),
-        name: { type: 'string', description: '图层名称。创建单个要素时也用作要素名称。' },
-        properties: { type: 'json', description: '可选的要素属性 JSON 对象，例如 {"类型":"示意"}' },
+        name: { type: 'string', description: '图层名称。创建单个要素时也用作要素名称。 / English: Layer name (also used as the feature name when creating a single feature).' },
+        properties: { type: 'json', description: '可选的要素属性 JSON 对象，例如 {"类型":"示意"} / English: Optional feature properties JSON object, e.g. {"type":"demo"}' },
       },
       output: { schema: rt.LAYER_RESULT_SCHEMA, render: (_args, value) => rt.text(JSON.stringify(value)) },
       isConcurrencySafe: () => false,

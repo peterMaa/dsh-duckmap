@@ -1,33 +1,40 @@
 /**
  * 底图矢量瓦片的图层目录：把用户的说法（"河流"）映射到 MVT 的 source-layer（`waterway`）。
+ * Basemap vector tile layer catalog: maps user terms (e.g., "river") to MVT `source-layer` names (e.g., `waterway`).
  *
  * source-layer 名单取自实测：Carto（source id `carto`）与 OpenFreeMap（`openmaptiles`）
  * 都用 OpenMapTiles schema，图层名一致。两家的 `maxzoom` 都是 14。
+ * Verified against Carto (`carto`) and OpenFreeMap (`openmaptiles`), both using the OpenMapTiles schema with `maxzoom` 14.
  *
  * ⚠️ 道路的名字**不在** `transportation` 里 —— OpenMapTiles 把几何与路名拆成两个图层
  * （`transportation` 带 class 无 name，`transportation_name` 带 name）。按名字选路要跨图层匹配；
  * 河流没这个问题（`waterway` 自带 name）。
+ * ⚠️ Road names are **not** in `transportation` — OpenMapTiles splits road geometry (`transportation`, class without name)
+ * and road names (`transportation_name`); waterways carry `name` directly in `waterway`.
  */
 
 export interface BasemapLayerSpec {
-  /** MVT 的 source-layer 名。 */
+  /** MVT 的 source-layer 名。 / MVT `source-layer` identifier. */
   sourceLayer: string
-  /** 中文名（工具描述里列给模型看）。 */
+  /** 中文名（工具描述里列给模型看）。 / Chinese display name (listed in tool descriptions for the LLM). */
   name: string
-  /** 用户可能的说法。 */
+  /** 用户可能的说法。 / Possible user-facing aliases and synonyms. */
   aliases: string[]
-  /** 常见几何类型。 */
+  /** 常见几何类型。 / Typical geometry family. */
   geometry: 'line' | 'polygon' | 'point' | 'mixed'
-  /** 常见 class 取值（供可选过滤）。 */
+  /** 常见 class 取值（供可选过滤）。 / Common `class` attribute values (for optional filtering). */
   classes?: string[]
-  /** 该图层是否带 name 属性（决定能否按名字筛选）。 */
+  /** 该图层是否带 name 属性（决定能否按名字筛选）。 / Whether features in this layer carry a `name` attribute. */
   hasName: boolean
   /**
    * 有值则在默认"导出全部"时跳过，值是原因。
+   * If set, skipped during default "export all" mode; the string explains why.
    *
    * 只用于**几何与其他图层重复**的图层 —— 跳过的唯一理由是避免同一段几何出现在结果里两次，
    * 不是"它不重要"。地名(place)、山峰、机场这些尽管长得像标注，但都是**独立的点位数据**，
    * 默认导出包含它们（低缩放级别下它们往往是仅有的点要素来源）。
+   * Used exclusively for layers whose geometry duplicates another layer to avoid double-counting.
+   * Point layers like `place`, `mountain_peak`, and `aerodrome_label` are distinct point datasets and are included by default.
    */
   skipDefault?: string
   note?: string
@@ -161,12 +168,12 @@ export const BASEMAP_LAYERS: BasemapLayerSpec[] = [
   },
 ]
 
-/** 默认导出遍历的图层名（排除几何重复的图层）。 */
+/** 默认导出遍历的图层名（排除几何重复的图层）。 / Layer names traversed in default export-all mode (excluding duplicate-geometry layers). */
 export function defaultExportLayerNames(): string[] {
   return BASEMAP_LAYERS.filter((s) => !s.skipDefault).map((s) => s.sourceLayer)
 }
 
-/** 归一化：小写、去空格与常见分隔符。 */
+/** 归一化：小写、去空格与常见分隔符。 / Normalize query string: lowercase and strip whitespace & common separators. */
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[\s\-_/（）()·]/g, '')
 }
@@ -174,6 +181,8 @@ function normalize(s: string): string {
 /**
  * 按用户说法解析图层。优先精确匹配 source-layer 名，其次别名包含匹配。
  * 返回 null 表示没认出来（由调用方给出可选清单，而不是猜一个）。
+ * Resolve basemap layer spec from user query: exact `sourceLayer` match first, then longest alias substring match.
+ * Returns null if unrecognized so the caller can list valid options instead of guessing.
  */
 export function resolveBasemapLayer(query: string): BasemapLayerSpec | null {
   const q = normalize(query)
@@ -184,7 +193,7 @@ export function resolveBasemapLayer(query: string): BasemapLayerSpec | null {
     for (const a of spec.aliases) {
       const n = normalize(a)
       if (n === q) return spec
-      // 包含匹配：取更长的别名更可信（"河流" 命中而不是 "河"）
+      // 包含匹配：取更长的别名更可信（"河流" 命中而不是 "河"） / Substring match: prefer longer alias matches for higher specificity
       if (q.includes(n) || n.includes(q)) {
         const score = Math.min(n.length, q.length)
         if (!best || score > best.score) best = { spec, score }
@@ -194,7 +203,7 @@ export function resolveBasemapLayer(query: string): BasemapLayerSpec | null {
   return best?.spec ?? null
 }
 
-/** 目录清单（写进工具描述/错误提示里）；几何重复的图层单独列，说明为什么默认导出不含它。 */
+/** 目录清单（写进工具描述/错误提示里）；几何重复的图层单独列，说明为什么默认导出不含它。 / Formatted catalog summary for tool descriptions and error messages (listing duplicate-geometry layers separately). */
 export function basemapLayerCatalog(): string {
   const content = BASEMAP_LAYERS.filter((s) => !s.skipDefault).map((s) => `${s.sourceLayer}（${s.name}）`)
   const skipped = BASEMAP_LAYERS.filter((s) => s.skipDefault).map((s) => `${s.sourceLayer}（${s.name}）`)

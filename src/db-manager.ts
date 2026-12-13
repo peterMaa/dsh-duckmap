@@ -6,6 +6,12 @@
  *   返回缓存、`clearSchema()` 清除、`ensureSchema(refresh)` 重扫更新——对应配置卡片里的
  *   「清除 / 重新读取库结构」；
  * - 全部 DB 访问串行化（同一时刻至多一次扫描），避免并发大查询打爆连接池。
+ *
+ * PostgreSQL connection and schema-cache management.
+ *
+ * - Lazily creates the Pool and rebuilds it when the config fingerprint changes (saving a new host/account in the GUI needs no plugin restart);
+ * - Schema cache: in memory plus persisted to `~/.dsh/webgis-dbschema.json`; `webgis_db_schema` returns the cache, `clearSchema()` clears it, and `ensureSchema(refresh)` rescans and updates it -- matching the "clear / re-read schema" actions in the settings card;
+ * - All DB access is serialized (at most one scan at a time) so concurrent heavy queries cannot exhaust the connection pool.
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import { Pool } from 'pg'
@@ -21,9 +27,9 @@ import {
 } from './postgis.js'
 
 export interface DbManagerDeps {
-  /** 返回当前生效的 PostGIS 配置（GUI 设置 / 命名空间 / 插件配置合并后）。 */
+  /** 返回当前生效的 PostGIS 配置（GUI 设置 / 命名空间 / 插件配置合并后）。 / Returns the effective PostGIS config (merged from GUI settings, namespace, and plugin config). */
   getConfig: () => PostgisConfig
-  /** schema 缓存持久化文件路径。 */
+  /** schema 缓存持久化文件路径。 / Path of the persisted schema cache file. */
   schemaFile: string
   logger: { warn: (msg: string, ...args: unknown[]) => void }
 }
@@ -31,20 +37,20 @@ export interface DbManagerDeps {
 export interface DbSchemaSnapshot {
   savedAt: string
   tables: DbTableInfo[]
-  /** 连接目标指纹（去敏，不含密码）：缓存只对同一 host/port/database/user 生效，不匹配即作废。 */
+  /** 连接目标指纹（去敏，不含密码）：缓存只对同一 host/port/database/user 生效，不匹配即作废。 / Connection-target fingerprint (redacted, no password): the cache is valid only for the same host/port/database/user; any mismatch invalidates it. */
   connKey: string
 }
 
 export interface DbManager {
-  /** 返回当前配置对应的连接池（懒建、配置变更自动重建）。 */
+  /** 返回当前配置对应的连接池（懒建、配置变更自动重建）。 / Returns the Pool for the current config (lazily created, rebuilt automatically on config changes). */
   getPool(): Pool
   isConfigured(): boolean
   getConfig(): PostgisConfig
-  /** 测试连接，返回可读结论。 */
+  /** 测试连接，返回可读结论。 / Tests the connection and returns a human-readable conclusion. */
   test(): Promise<{ ok: true; message: string } | { ok: false; message: string }>
-  /** 返回库结构；refresh=true 强制重扫更新缓存；首次（无缓存）自动扫描。 */
+  /** 返回库结构；refresh=true 强制重扫更新缓存；首次（无缓存）自动扫描。 / Returns the schema; refresh=true forces a rescan and cache update; the first call (no cache) scans automatically. */
   ensureSchema(refresh?: boolean): Promise<{ tables: DbTableInfo[]; text: string; fromCache: boolean }>
-  /** 清除库结构缓存（下次调用自动重扫）。 */
+  /** 清除库结构缓存（下次调用自动重扫）。 / Clears the schema cache (the next call rescans automatically). */
   clearSchema(): Promise<void>
 }
 
@@ -52,11 +58,11 @@ export function createDbManager(deps: DbManagerDeps): DbManager {
   let pool: Pool | null = null
   let poolKey: string | null = null
   let cache: DbSchemaSnapshot | null = null
-  /** 串行化扫描：进行中的扫描共享同一个 promise。 */
+  /** 串行化扫描：进行中的扫描共享同一个 promise。 / Serializes scans: concurrent callers share the same in-flight promise. */
   let scanning: Promise<DbSchemaSnapshot> | null = null
   let ready: Promise<void> | null = null
 
-  /** 启动时读一次持久化缓存（失败静默，不影响插件启动）。缓存带连接指纹，目标变了即作废。 */
+  /** 启动时读一次持久化缓存（失败静默，不影响插件启动）。缓存带连接指纹，目标变了即作废。 / Reads the persisted cache once at startup (failures are silent and do not affect plugin startup). The cache carries a connection fingerprint, so a changed target invalidates it. */
   function ensureReady(): void {
     if (ready) return
     ready = readFile(deps.schemaFile, 'utf8')

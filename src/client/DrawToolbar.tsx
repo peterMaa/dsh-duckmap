@@ -18,7 +18,7 @@ import styles from './webgis.module.css'
 
 type DrawTarget = 'point' | 'linestring' | 'polygon' | 'bezier' | 'select' | null
 
-/** 从地图所有 geojson 源收集顶点坐标（dataset 的 data 源 + 结果/导入层的 gis-* 源），超 cap 均匀抽样。 */
+/** 从地图所有 geojson 源收集顶点坐标（dataset 的 data 源 + 结果/导入层的 gis-* 源），超 cap 均匀抽样。 / Collect vertex coordinates from all GeoJSON sources on the map (data + gis-*), uniformly sampling if over cap. */
 async function collectSnapPoints(map: MapLibreMap, cap = 5000): Promise<Position[]> {
   const pts: Position[] = []
   const sources = map.getStyle()?.sources ?? {}
@@ -29,7 +29,7 @@ async function collectSnapPoints(map: MapLibreMap, cap = 5000): Promise<Position
       const data = (await src.getData()) as FeatureCollection | undefined
       if (data) collectCoords(data, pts)
     } catch {
-      // 单个源读取失败跳过
+      // 单个源读取失败跳过 / Skip source on read failure
     }
   }
   if (pts.length <= cap) return pts
@@ -39,7 +39,7 @@ async function collectSnapPoints(map: MapLibreMap, cap = 5000): Promise<Position
   return out
 }
 
-/** 递归收集几何所有坐标对。 */
+/** 递归收集几何所有坐标对。 / Recursively collect all coordinate pairs from a geometry. */
 function collectCoords(geo: unknown, out: Position[]): void {
   const g = geo as { type?: string; features?: unknown[]; geometry?: unknown; coordinates?: unknown } | null | undefined
   if (!g?.type) return
@@ -79,6 +79,13 @@ function collectCoords(geo: unknown, out: Position[]): void {
  *
  * 顺序注意：terra-draw 的 addFeatures 内部走 checkEnabled()，未 start 时抛 "Terra Draw is not
  * enabled"——所以必须先 draw.start() 再 addFeatures(existing)，否则画布上有要素时切换模式会静默失败。
+ *
+ * Drawing toolbar: Point / Line / Polygon / Bezier / Select / Delete Selected / Clear / Save as Layer / Done.
+ * Expanded on demand below LayerPanel via Create. Powered by terra-draw on main thread.
+ * - Vertex snapping: snaps to existing layer vertices within pixel threshold (toCustom + projection cache).
+ * - Bezier: draws control polyline via linestring, then smooths with @turf/bezier-spline on finish.
+ * - Save: getSnapshot() -> base64 GeoJSON -> POST /webgis/import -> new import_<n> layer.
+ * Note: draw.start() MUST run before addFeatures(existing) because addFeatures checks enabled state.
  */
 export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
   mapRef: { current: MapLibreMap | null }
@@ -93,9 +100,9 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
   const bezierRef = useRef(false)
   const selectedIdsRef = useRef<Set<string>>(new Set())
   const snapPointsRef = useRef<Position[]>([])
-  /** 吸附投影缓存：地图 transform 变化时重建（避免每次 mousemove 全量 project）。 */
+  /** 吸附投影缓存：地图 transform 变化时重建（避免每次 mousemove 全量 project）。 / Snap projection cache: rebuilt when map transform changes (avoids full project() on every mousemove). */
   const projCacheRef = useRef<{ sig: string; pts: Array<{ x: number; y: number; p: Position }> }>({ sig: '', pts: [] })
-  /** 供 style.load 重建回调读取的最新激活态（闭包拿不到 state）。 */
+  /** 供 style.load 重建回调读取的最新激活态（闭包拿不到 state）。 / Latest active state read by style.load rebuild callback (avoids stale closure). */
   const modeRef = useRef<DrawTarget>(null)
   const activeRef = useRef(false)
 
@@ -103,14 +110,15 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
     // 换底图（setStyle）后 terradraw 图层已随旧样式销毁：maplibre 的 removeLayer 对不存在的图层是
     // fire(ErrorEvent)（有监听才不打印）而非同步 throw，try/catch 接不住。临时挂一个 error 过滤器，
     // 把「Cannot remove non-existing layer/source」这类清理期无谓错误吞掉（有监听 maplibre 即不刷 console）。
+    // After basemap switch (setStyle), terradraw layers are already destroyed with old style; attach a temporary error filter to suppress "Cannot remove non-existing layer/source" ErrorEvents during cleanup.
     const map = mapRef.current
     const swallow = (e: { error?: { message?: string } | null; preventDefault?: () => void }): void => {
       const msg = e?.error?.message ?? ''
       if (msg.includes('Cannot remove non-existing layer') || msg.includes('Cannot remove non-existing source')) e.preventDefault?.()
     }
     if (map) map.on('error', swallow)
-    try { drawRef.current?.stop() } catch { /* 图层可能已不存在 */ }
-    try { adapterRef.current?.unregister() } catch { /* 同上 */ }
+    try { drawRef.current?.stop() } catch { /* 图层可能已不存在 / Layer may no longer exist */ }
+    try { adapterRef.current?.unregister() } catch { /* 同上 / Same as above */ }
     if (map) map.off('error', swallow)
     adapterRef.current = null
     drawRef.current = null
@@ -136,7 +144,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
             toCustom: (event: TerraDrawMouseEvent): Position | undefined => {
               const pts = snapPointsRef.current
               if (pts.length === 0) return undefined
-              // 投影缓存：transform 或吸附点集变化时重建
+              // 投影缓存：transform 或吸附点集变化时重建 / Projection cache: rebuild when transform or snap point set changes
               const sig = `${map.getCenter().lng.toFixed(5)},${map.getCenter().lat.toFixed(5)},`
                 + `${map.getZoom().toFixed(2)},${map.getPitch().toFixed(1)},${map.getBearing().toFixed(1)},${pts.length}`
               let cache = projCacheRef.current
@@ -175,6 +183,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
           // 选择模式缺省 flags={} 会让 select() 因 flags[feature.mode].feature 不存在而直接跳过——
           // 必须显式启用 point/linestring/polygon 可选中（含拖拽）；styles 提供选中高亮色
           // （缺省回退到要素原色，选中看不出任何变化）。
+          // Select mode defaults to flags={}, which skips selection unless point/linestring/polygon flags (including draggable) and highlight styles are explicitly enabled.
           new TerraDrawSelectMode({
             flags: {
               point: { feature: { draggable: true } },
@@ -196,11 +205,12 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
       })
       // 必须先 start 再 addFeatures(existing)：addFeatures 内部 checkEnabled()，未 start 直接抛错
       // （画布上已有要素时切模式会静默失败）。start 后模式已注册，原要素按各自 mode 校验重建。
+      // Must start() before addFeatures(existing) because addFeatures calls checkEnabled() internally.
       draw.start()
       if (existing.length > 0) draw.addFeatures(existing as never)
       drawRef.current = draw
 
-      // 贝塞尔：复用 linestring 的控制点绘制，finish 后用 bezier-spline 平滑
+      // 贝塞尔：复用 linestring 的控制点绘制，finish 后用 bezier-spline 平滑 / Bezier: reuse linestring for control points, then smooth with bezier-spline on finish
       bezierRef.current = target === 'bezier'
       draw.on('finish', (featureId: string) => {
         if (!bezierRef.current) return
@@ -225,7 +235,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
       activeRef.current = true
       modeRef.current = target
     } catch (err) {
-      // 激活失败：清理现场并复位，避免工具条卡在「点了没反应」的状态。
+      // 激活失败：清理现场并复位，避免工具条卡在「点了没反应」的状态。 / Activation failed: clean up and reset so toolbar doesn't get stuck unresponsive.
       teardown()
       activeRef.current = false
       modeRef.current = null
@@ -241,7 +251,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
     modeRef.current = null
     onActiveChange(false)
     setMode(null)
-    // 完成 = 结束本次创建会话，收起工具条（由父组件卸载本组件，自动再清理一次）。
+    // 完成 = 结束本次创建会话，收起工具条（由父组件卸载本组件，自动再清理一次）。 / Done = end creation session and collapse toolbar (parent unmounts component).
     onDone?.()
   }
 
@@ -252,7 +262,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
   const deleteSelected = (): void => {
     const draw = drawRef.current
     if (!draw) return
-    // removeFeatures 对不存在的 id 会抛错（如先删了一个、又选过另一个再删）→ 先过滤掉已失效的。
+    // removeFeatures 对不存在的 id 会抛错（如先删了一个、又选过另一个再删）→ 先过滤掉已失效的。 / removeFeatures throws on non-existent IDs -> filter out stale IDs first.
     const ids = [...selectedIdsRef.current].filter((id) => draw.hasFeature(id))
     if (ids.length > 0) draw.removeFeatures(ids)
     selectedIdsRef.current = new Set()
@@ -278,15 +288,15 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: t('draw.defaultLayerName'), data: btoa(binary) }),
       })
-      // 只在保存成功后清空画布；失败保留已绘内容，可重试或改完再存。
+      // 只在保存成功后清空画布；失败保留已绘内容，可重试或改完再存。 / Clear canvas only after successful save; keep drawn features on failure for retry.
       if (!res.ok) return
       draw.clear()
     } catch {
-      // 网络错误忽略：保留画布内容，靠轮询回显
+      // 网络错误忽略：保留画布内容，靠轮询回显 / Ignore network error: retain canvas features
     }
   }
 
-  // 换底图（setStyle）后 terradraw 图层消失：style.load 时若仍在激活态则重建实例。
+  // 换底图（setStyle）后 terradraw 图层消失：style.load 时若仍在激活态则重建实例。 / Rebuild TerraDraw instance on style.load if active when basemap changes (setStyle).
   useEffect(() => {
     const map = mapRef.current
     if (!map) return

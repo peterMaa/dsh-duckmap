@@ -1,43 +1,43 @@
 /**
- * 地图交互模式与跨图层选中态管理 Hook（纯前端状态 + 集合运算，无宿主/Node 依赖）。
+ * 地图交互模式与跨图层选中态管理 Hook（纯前端状态 + 集合运算，无宿主/Node 依赖）。 / Map interaction mode and cross-layer selection state hook (pure frontend state + set operations, no host/Node dependencies).
  *
- * 职责：
- * - 管理互斥交互模式：`pan`（默认平移）| `select-point` | `select-box` | `select-lasso`；
- * - 管理多图层选中集 `MapSelectionState`（普通物化层 `rowIndices` + DuckDB 大层 `rids`/`serverSelectionId` + 预览要素）；
- * - 提供标准 4 种集合运算（`new` / `add` / `remove` / `subset`）与跨图层高亮 FeatureCollection 汇总；
- * - 图层被移除时自动清理失效选中项；清空选择时默认将鼠标复位为 `pan`。
+ * 职责： / Responsibilities:
+ * - 管理互斥交互模式：`pan`（默认平移）| `select-point` | `select-box` | `select-lasso`； / - Manage mutually exclusive interaction modes: `pan` (default pan) | `select-point` | `select-box` | `select-lasso`;
+ * - 管理多图层选中集 `MapSelectionState`（普通物化层 `rowIndices` + DuckDB 大层 `rids`/`serverSelectionId` + 预览要素）； / - Manage the multi-layer selection `MapSelectionState` (materialized layers `rowIndices` + DuckDB large layers `rids`/`serverSelectionId` + preview features);
+ * - 提供标准 4 种集合运算（`new` / `add` / `remove` / `subset`）与跨图层高亮 FeatureCollection 汇总； / - Provide the four standard set operations (`new` / `add` / `remove` / `subset`) and aggregate a cross-layer highlight FeatureCollection;
+ * - 图层被移除时自动清理失效选中项；清空选择时默认将鼠标复位为 `pan`。 / - Automatically prune stale selections when a layer is removed; reset the cursor to `pan` when clearing the selection.
  */
 import { useCallback, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import type { Feature, FeatureCollection } from 'geojson'
 
-/** 地图左侧工具条控制的鼠标交互模式。 */
+/** 地图左侧工具条控制的鼠标交互模式。 / Mouse interaction mode controlled by the left map toolbar. */
 export type MapInteractionMode = 'pan' | 'select-point' | 'select-box' | 'select-lasso'
 
-/** 空间选择子模式（默认单击点选）。 */
+/** 空间选择子模式（默认单击点选）。 / Spatial selection submode (single-click picking by default). */
 export type SpatialSelectMode = 'select-point' | 'select-box' | 'select-lasso'
 
-/** RustGIS 4 种集合选择类型。 */
+/** RustGIS 4 种集合选择类型。 / The four RustGIS set-selection types. */
 export type SelectionCombineMode = 'new' | 'add' | 'remove' | 'subset'
 
-/** 单个图层的选中集记录。 */
+/** 单个图层的选中集记录。 / Selection record for a single layer. */
 export interface LayerSelection {
   layerId: string
   layerName: string
-  /** 物化图层：layer.geojson.features 的 0-based 去重升序下标。 */
+  /** 物化图层：layer.geojson.features 的 0-based 去重升序下标。 / Materialized layer: deduplicated, ascending 0-based indexes into layer.geojson.features. */
   rowIndices?: number[]
-  /** DuckDB 未物化大图层：__rid 去重升序列表。 */
+  /** DuckDB 未物化大图层：__rid 去重升序列表。 / Unmaterialized DuckDB large layer: deduplicated, ascending __rid list. */
   rids?: number[]
-  /** 超大选区时后端保存在 WebgisState 中的令牌 ID。 */
+  /** 超大选区时后端保存在 WebgisState 中的令牌 ID。 / Token ID stored in WebgisState by the backend for very large selections. */
   serverSelectionId?: string
-  /** 真实命中总数（可能大于 previewFeatures.length）。 */
+  /** 真实命中总数（可能大于 previewFeatures.length）。 / Total real hit count (may exceed previewFeatures.length). */
   totalCount: number
-  /** 选中要素预览（标准 WGS-84 完整几何，用于高亮与底部属性表，大图层通常截断到 2,000）。 */
+  /** 选中要素预览（标准 WGS-84 完整几何，用于高亮与底部属性表，大图层通常截断到 2,000）。 / Selected-feature preview (full WGS-84 geometry for highlighting and the bottom attribute table; large layers are usually truncated to 2,000). */
   previewFeatures?: Feature[]
-  /** 所属图层渲染器（用于把高亮精准路由到 MapLibre 或 Deck.gl）。 */
+  /** 所属图层渲染器（用于把高亮精准路由到 MapLibre 或 Deck.gl）。 / Layer renderer (routes the highlight precisely to MapLibre or Deck.gl). */
   renderer?: 'maplibre' | 'deck'
 }
 
-/** 全局跨图层选中集状态。 */
+/** 全局跨图层选中集状态。 / Global cross-layer selection state. */
 export interface MapSelectionState {
   byLayer: Record<string, LayerSelection>
   totalSelected: number
@@ -50,7 +50,7 @@ const EMPTY_SELECTION_STATE: MapSelectionState = {
   rev: 0,
 }
 
-/** 数值数组去重并升序排列。 */
+/** 数值数组去重并升序排列。 / Deduplicate a numeric array and sort ascending. */
 export function sortUniqueNums(nums: readonly number[]): number[] {
   if (nums.length <= 1) return nums.filter((n) => Number.isInteger(n) && n >= 0)
   const set = new Set<number>()
@@ -60,12 +60,12 @@ export function sortUniqueNums(nums: readonly number[]): number[] {
   return [...set].sort((a, b) => a - b)
 }
 
-/** 并集（升序去重）。 */
+/** 并集（升序去重）。 / Union (ascending, deduplicated). */
 export function mergeSortedUnique(a: readonly number[], b: readonly number[]): number[] {
   return sortUniqueNums([...a, ...b])
 }
 
-/** 差集 a \ b（升序去重）。 */
+/** 差集 a \ b（升序去重）。 / Difference a \ b (ascending, deduplicated). */
 export function diffSorted(a: readonly number[], b: readonly number[]): number[] {
   if (a.length === 0) return []
   if (b.length === 0) return sortUniqueNums(a)
@@ -73,14 +73,14 @@ export function diffSorted(a: readonly number[], b: readonly number[]): number[]
   return sortUniqueNums(a.filter((n) => !removeSet.has(n)))
 }
 
-/** 交集 a ∩ b（升序去重）。 */
+/** 交集 a ∩ b（升序去重）。 / Intersection a ∩ b (ascending, deduplicated). */
 export function intersectSorted(a: readonly number[], b: readonly number[]): number[] {
   if (a.length === 0 || b.length === 0) return []
   const bSet = new Set(b)
   return sortUniqueNums(a.filter((n) => bSet.has(n)))
 }
 
-/** 按 4 种集合选择类型合并下标数组。 */
+/** 按 4 种集合选择类型合并下标数组。 / Merge index arrays according to the four set-selection types. */
 export function applyIndexSetOp(
   prev: readonly number[],
   incoming: readonly number[],
@@ -98,7 +98,7 @@ export function applyIndexSetOp(
   }
 }
 
-/** 为 Feature 生成尽量稳定的键（用于合并 previewFeatures 去重）。 */
+/** 为 Feature 生成尽量稳定的键（用于合并 previewFeatures 去重）。 / Generate a key for a Feature that is as stable as possible (for deduping merged previewFeatures). */
 function previewFeatureKey(f: Feature, fallbackIdx: number): string {
   const props = f.properties as Record<string, unknown> | null | undefined
   if (props && typeof props.__i === 'number') return `i:${props.__i}`
@@ -107,7 +107,7 @@ function previewFeatureKey(f: Feature, fallbackIdx: number): string {
   return `k:${fallbackIdx}`
 }
 
-/** 合并两份 previewFeatures（按 __i / __rid / id 去重，保持上限）。 */
+/** 合并两份 previewFeatures（按 __i / __rid / id 去重，保持上限）。 / Merge two previewFeatures lists (dedupe by __i / __rid / id, keeping the cap). */
 function mergePreviewFeatures(
   prev: readonly Feature[] | undefined,
   incoming: readonly Feature[] | undefined,
@@ -142,7 +142,7 @@ function mergePreviewFeatures(
   return prevArr.filter((f, i) => keepKeys.has(previewFeatureKey(f, i))).slice(0, cap)
 }
 
-/** 递归收集 FeatureCollection 中全部坐标，计算 [west, south, east, north] 外接框。 */
+/** 递归收集 FeatureCollection 中全部坐标，计算 [west, south, east, north] 外接框。 / Recursively collect all coordinates in a FeatureCollection and compute the [west, south, east, north] bounding box. */
 export function computeSelectionBbox(fc: FeatureCollection): [number, number, number, number] | null {
   let minLng = Infinity
   let minLat = Infinity
@@ -228,27 +228,27 @@ export interface UseMapSelectionReturn {
   setMode: (next: MapInteractionMode) => void
   activateSpatial: (subMode?: SpatialSelectMode) => void
   /**
-   * 写入单个图层的选择结果。
-   * - `alreadyCombined = true`：后端已完成集合运算（如 POST /webgis/select-attr），直接覆盖该图层条目；
-   * - `alreadyCombined = false`（默认）：前端按 `combineMode` 与该图层既有选中集做并/差/交运算；
-   * - `replaceAll = true`：当 `combineMode === 'new'` 时先清空其他图层。
+   * 写入单个图层的选择结果。 / Write the selection result for a single layer.
+   * - `alreadyCombined = true`：后端已完成集合运算（如 POST /webgis/select-attr），直接覆盖该图层条目； / - `alreadyCombined = true`: the backend already performed the set operation (e.g. POST /webgis/select-attr); overwrite the layer entry directly;
+   * - `alreadyCombined = false`（默认）：前端按 `combineMode` 与该图层既有选中集做并/差/交运算； / - `alreadyCombined = false` (default): the frontend unions/diffs/intersects with the layer's existing selection according to `combineMode`;
+   * - `replaceAll = true`：当 `combineMode === 'new'` 时先清空其他图层。 / - `replaceAll = true`: clear other layers first when `combineMode === 'new'`.
    */
   applyLayerSelection: (
     incoming: LayerSelection,
     options?: { combineMode?: SelectionCombineMode; alreadyCombined?: boolean; replaceAll?: boolean },
   ) => void
-  /** 批量应用多图层空间选择结果（点选/拉框/套索命中多个可见图层）。 */
+  /** 批量应用多图层空间选择结果（点选/拉框/套索命中多个可见图层）。 / Batch-apply multi-layer spatial selection results (click/box/lasso hitting multiple visible layers). */
   applyBatchSelection: (
     updates: readonly LayerSelection[],
     combineMode: 'new' | 'add' | 'remove',
   ) => void
-  /** 清空所有图层的选中要素，并默认把鼠标模式重置回默认平移（pan）。 */
+  /** 清空所有图层的选中要素，并默认把鼠标模式重置回默认平移（pan）。 / Clear selected features across all layers and reset the mouse mode to default pan. */
   clearSelection: (options?: { resetMode?: boolean; onClearTokens?: (tokenIds: string[]) => void }) => void
-  /** 移除已删除图层的选中项（在图层列表变更时调用）。 */
+  /** 移除已删除图层的选中项（在图层列表变更时调用）。 / Remove selections of deleted layers (called when the layer list changes). */
   pruneRemovedLayers: (validLayerIds: ReadonlySet<string>) => void
-  /** 返回所有有选中要素的图层列表（按 layers 顺序优先）。 */
+  /** 返回所有有选中要素的图层列表（按 layers 顺序优先）。 / Return all layers that have selected features (ordered by layers order). */
   getSelectedLayers: (layerOrder?: readonly string[]) => LayerSelection[]
-  /** 汇总用于渲染高亮的 GeoJSON（按 MapLibre / Deck 分流，支持从客户端缓存按 rowIndex 取完整几何）。 */
+  /** 汇总用于渲染高亮的 GeoJSON（按 MapLibre / Deck 分流，支持从客户端缓存按 rowIndex 取完整几何）。 / Aggregate GeoJSON for highlight rendering (split between MapLibre / Deck, with full geometry resolvable from the client cache by rowIndex). */
   buildHighlightCollections: (
     resolveFeature?: (layerId: string, rowIndex: number) => Feature | null,
     maxPerRenderer?: number,
@@ -313,7 +313,7 @@ export function useMapSelection(): UseMapSelectionReturn {
       }
 
       const existing = nextByLayer[incoming.layerId]
-      // 有 rowIndices 走普通物化层集合运算
+      // 有 rowIndices 走普通物化层集合运算 / With rowIndices, use regular materialized-layer set operations
       if (incoming.rowIndices !== undefined || existing?.rowIndices !== undefined) {
         const mergedRows = applyIndexSetOp(existing?.rowIndices ?? [], incoming.rowIndices ?? [], combineMode)
         if (mergedRows.length === 0) {
@@ -331,7 +331,7 @@ export function useMapSelection(): UseMapSelectionReturn {
         return recount(nextByLayer, prev.rev + 1)
       }
 
-      // DuckDB 大图层（rids 或 serverSelectionId）
+      // DuckDB 大图层（rids 或 serverSelectionId） / DuckDB large layers (rids or serverSelectionId)
       if (incoming.serverSelectionId) {
         if (incoming.totalCount > 0) nextByLayer[incoming.layerId] = incoming
         else delete nextByLayer[incoming.layerId]

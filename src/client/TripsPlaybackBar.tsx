@@ -25,6 +25,8 @@ export interface TripsPlaybackBarProps {
 /**
  * 轨迹动画（TripsLayer）底部毛玻璃播放控制条（macOS 原生胶囊风格）。
  * 仅在当前存在可见 trips 图层时展示；自动避让 SelectionBottomDrawer，窄屏自动精简。
+ * Frosted-glass bottom playback control bar (macOS native pill style) for TripsLayer trajectory animation.
+ * Shown only when a visible trips layer exists; automatically dodges SelectionBottomDrawer and compacts on narrow screens.
  */
 export function TripsPlaybackBar({
   snapshot,

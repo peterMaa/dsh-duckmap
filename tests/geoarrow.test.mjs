@@ -8,7 +8,7 @@ import wkx from 'wkx'
 import { DuckDbEngine } from '../lib/duckdb.js'
 import { pointCoordinatesToGeoArrowTable, pointsToGeoArrowTable, tableToIpc, wkbRowsToGeoArrowTable } from '../lib/geoarrow.js'
 
-test('pointsToGeoArrowTable：结构 + 扩展元数据 + IPC 往返', () => {
+test('pointsToGeoArrowTable：结构 + 扩展元数据 + IPC 往返 / pointsToGeoArrowTable: structure + extension metadata + IPC round trip', () => {
   const rows = [
     { lon: 113.3, lat: 23.1, name: 'a', v: 1 },
     { lon: 113.4, lat: 23.2, name: 'b', v: 2 },
@@ -30,7 +30,7 @@ test('pointsToGeoArrowTable：结构 + 扩展元数据 + IPC 往返', () => {
   assert.deepEqual(Array.from(back.getChild('__geometry')?.get(0) ?? []), [113.3, 23.1])
 })
 
-test('pointsToGeoArrowTable：空结果 / 属性列类型（数值→Float64、字符串→Utf8）', () => {
+test('pointsToGeoArrowTable：空结果 / 属性列类型（数值→Float64、字符串→Utf8） / pointsToGeoArrowTable: empty result / attribute column types (number -> Float64, string -> Utf8)', () => {
   const empty = pointsToGeoArrowTable([], 'lon', 'lat', ['name'])
   assert.equal(empty.numRows, 0)
   const mixed = pointsToGeoArrowTable([{ lon: 113, lat: 23, n: 5, s: 'x' }], 'lon', 'lat', ['n', 's'])
@@ -38,7 +38,7 @@ test('pointsToGeoArrowTable：空结果 / 属性列类型（数值→Float64、�
   assert.equal(mixed.getChild('s')?.get(0), 'x')
 })
 
-test('pointsToGeoArrowTable：空属性（attrs=[]）→ 只出几何列（arrow 路由只拉坐标的契约，防 SELECT * 全属性爆堆回归）', () => {
+test('pointsToGeoArrowTable：空属性（attrs=[]）→ 只出几何列（arrow 路由只拉坐标的契约，防 SELECT * 全属性爆堆回归） / pointsToGeoArrowTable: empty attributes (attrs=[]) -> geometry-only columns (arrow route only pulls coordinates; guards against SELECT * attribute blowup)', () => {
   const rows = Array.from({ length: 5 }, (_, i) => ({ lon: 113 + i, lat: 23, name: `p${i}`, addr: 'x' }))
   const table = pointsToGeoArrowTable(rows, 'lon', 'lat', [])
   assert.equal(table.numRows, 5)
@@ -51,7 +51,7 @@ test('pointsToGeoArrowTable：空属性（attrs=[]）→ 只出几何列（arrow
   assert.equal(back.schema.fields.find((f) => f.name === '__geometry')?.metadata.get('ARROW:extension:name'), 'geoarrow.point')
 })
 
-test('pointCoordinatesToGeoArrowTable：直接复用列式坐标缓冲区，不经 JS 行对象', () => {
+test('pointCoordinatesToGeoArrowTable：直接复用列式坐标缓冲区，不经 JS 行对象 / pointCoordinatesToGeoArrowTable: reuses columnar coordinate buffers directly, bypassing JS row objects', () => {
   const positions = new Float64Array([113.3, 23.1, 113.4, 23.2])
   const table = pointCoordinatesToGeoArrowTable(positions)
   assert.equal(table.numRows, 2)
@@ -60,7 +60,7 @@ test('pointCoordinatesToGeoArrowTable：直接复用列式坐标缓冲区，不�
   assert.equal(table.schema.fields[0]?.metadata.get('ARROW:extension:name'), 'geoarrow.point')
 })
 
-test('wkbRowsToGeoArrowTable：WKB → GeoArrow（经 objex-utils，混合几何取主类型）', () => {
+test('wkbRowsToGeoArrowTable：WKB → GeoArrow（经 objex-utils，混合几何取主类型） / wkbRowsToGeoArrowTable: WKB -> GeoArrow (via objex-utils, mixed geometry uses the dominant type)', () => {
   const wkb = (g) => wkx.Geometry.parseGeoJSON(g).toWkb()
   const rows = [
     { __wkb: wkb({ type: 'Point', coordinates: [113.3, 23.1] }), name: 'a' },
@@ -76,7 +76,7 @@ test('wkbRowsToGeoArrowTable：WKB → GeoArrow（经 objex-utils，混合几何
   assert.equal(back.getChild('name')?.get(1), 'b')
 })
 
-test('wkbRowsToGeoArrowTable：线/面 WKB → GeoArrow（线面放行后的 arrow 路由数据源）', () => {
+test('wkbRowsToGeoArrowTable：线/面 WKB → GeoArrow（线面放行后的 arrow 路由数据源） / wkbRowsToGeoArrowTable: line/polygon WKB -> GeoArrow (arrow route source after lines and polygons are allowed)', () => {
   const wkb = (g) => wkx.Geometry.parseGeoJSON(g).toWkb()
   // 线 → geoarrow.linestring
   const lineTable = wkbRowsToGeoArrowTable([
@@ -100,12 +100,12 @@ test('wkbRowsToGeoArrowTable：线/面 WKB → GeoArrow（线面放行后的 arr
   assert.equal(back.schema.fields.find((f) => f.metadata.get('ARROW:extension:name') === 'geoarrow.polygon')?.name, 'geometry')
 })
 
-test('wkbRowsToGeoArrowTable：无有效几何 → null', () => {
+test('wkbRowsToGeoArrowTable：无有效几何 → null / wkbRowsToGeoArrowTable: no valid geometry -> null', () => {
   assert.equal(wkbRowsToGeoArrowTable([{ __wkb: null }], '__wkb', []), null)
   assert.equal(wkbRowsToGeoArrowTable([], '__wkb', []), null)
 })
 
-test('真实引擎：duckTable 全表 → Point GeoArrow 表（arrow 路由的数据来源）', async () => {
+test('真实引擎：duckTable 全表 → Point GeoArrow 表（arrow 路由的数据来源） / Real engine: full duckTable -> Point GeoArrow table (data source for the arrow route)', async () => {
   const dir = join(tmpdir(), `dsh-duckmap-geoarrow-${process.pid}`)
   mkdirSync(dir, { recursive: true })
   let out = 'id,name,lon_wgs84,lat_wgs84,city\n'

@@ -7,7 +7,7 @@ import { buildGeoArrowTables } from '@walkthru-earth/objex-utils'
 import { pointsToGeoArrowTable, tableToIpc } from '../lib/geoarrow.js'
 import { geojsonFamilies, geojsonKindOf, geometryKindOf, hexToRgb, rawLineData, rawPointData, rawPolygonData } from '../lib/client/geoarrow-utils.js'
 
-test('geometryKindOf：按扩展元数据识别几何类型（点/线，含 IPC 往返）', () => {
+test('geometryKindOf：按扩展元数据识别几何类型（点/线，含 IPC 往返） / geometryKindOf: detects geometry type from extension metadata (point/line, including IPC round trip)', () => {
   const pts = pointsToGeoArrowTable([{ lon: 113.3, lat: 23.1 }], 'lon', 'lat', [])
   assert.equal(geometryKindOf(pts), 'point')
   assert.equal(geometryKindOf(tableFromIPC(tableToIpc(pts))), 'point')
@@ -20,7 +20,7 @@ test('geometryKindOf：按扩展元数据识别几何类型（点/线，含 IPC 
   assert.equal(geometryKindOf(pointsToGeoArrowTable([], 'lon', 'lat', [])), 'point') // 空点表仍是 point
 })
 
-test('rawPointData：只留合法 Point（非法坐标/非点跳过）', () => {
+test('rawPointData：只留合法 Point（非法坐标/非点跳过） / rawPointData: keeps only valid Points (skips invalid coordinates and non-points)', () => {
   const fc = featureCollection([
     point([113.3, 23.1]),
     point([113.4, 23.2]),
@@ -32,7 +32,7 @@ test('rawPointData：只留合法 Point（非法坐标/非点跳过）', () => {
   assert.deepEqual(out[0].geometry.coordinates, [113.3, 23.1])
 })
 
-test('rawLineData / rawPolygonData / geojsonKindOf：geojson 线面要素过滤与类型分派', () => {
+test('rawLineData / rawPolygonData / geojsonKindOf：geojson 线面要素过滤与类型分派 / rawLineData / rawPolygonData / geojsonKindOf: geojson line/polygon feature filtering and type dispatch', () => {
   const fc = featureCollection([
     lineString([[113, 23], [113.2, 23.1]]),
     { type: 'Feature', geometry: { type: 'LineString', coordinates: [[113.5, 23.5], [null, 23.6]] }, properties: {} }, // 非法顶点整条跳过
@@ -49,13 +49,13 @@ test('rawLineData / rawPolygonData / geojsonKindOf：geojson 线面要素过滤�
   assert.equal(geojsonKindOf(featureCollection([])), 'other')
 })
 
-test('hexToRgb：#rrggbb / #rgb / 非法回退', () => {
+test('hexToRgb：#rrggbb / #rgb / 非法回退 / hexToRgb: #rrggbb / #rgb / invalid-input fallback', () => {
   assert.deepEqual(hexToRgb('#10b981'), [16, 185, 129])
   assert.deepEqual(hexToRgb('f73'), [255, 119, 51])
   assert.deepEqual(hexToRgb('nope'), [249, 115, 22])
 })
 
-test('geojsonFamilies：混合几何按出现顺序列出；空集合 []', () => {
+test('geojsonFamilies：混合几何按出现顺序列出；空集合 [] / geojsonFamilies: lists mixed geometry families in order of appearance; empty set gives []', () => {
   const fc = featureCollection([
     point([1, 1]),
     polygon([[[0, 0], [0, 1], [1, 0], [0, 0]]]),

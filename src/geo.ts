@@ -1,29 +1,36 @@
 // @ts-nocheck —— 本项目启用了 noUncheckedIndexedAccess，纯矩阵运算逐位索引
 // 会遍地报 undefined；此模块为无地形相机数学的忠实移植，正确性由
 // 独立单测（roundtrip / 与 maplibre 数值对照）保证，导出签名仍被 index.ts 校验。
+// English: @ts-nocheck — noUncheckedIndexedAccess is enabled project-wide, which flags element-wise
+// matrix indexing as possibly undefined; this module faithfully ports terrain-free camera math, verified
+// by standalone unit tests (roundtrip & numerical parity with MapLibre), while index.ts checks exported types.
 /**
  * 纯函数投影数学：截图像素 ↔ 经纬度互转（host 侧）。
  *
  * 从 maplibre-gl 的 Transform（src/geo/transform.ts）移植，
  * 只实现无地形（elevation=0）、无中心偏移（centerOffset=[0,0]）的情形，
  * 结果与浏览器里 maplibre 的 map.project / map.unproject 一致。
+ *
+ * Pure projection math: bidirectional conversion between screenshot pixels and lng/lat (host-side).
+ * Ported from maplibre-gl's Transform (src/geo/transform.ts) for elevation=0 and centerOffset=[0,0],
+ * matching map.project / map.unproject in the browser.
  */
 
-/** 相机视野角（maplibre 默认，弧度）。 */
+/** 相机视野角（maplibre 默认，弧度）。 / Camera field of view (MapLibre default, in radians). */
 const FOV = 0.6435011087932844
-/** Web Mercator 有效纬度上限。 */
+/** Web Mercator 有效纬度上限。 / Maximum valid latitude in Web Mercator. */
 const MAX_VALID_LATITUDE = 85.051129
-/** 世界半径（米），maplibre 默认值。 */
+/** 世界半径（米），maplibre 默认值。 / Earth radius in meters (MapLibre default). */
 const EARTH_RADIUS = 6371008.8
 
-/** 截图那一刻的地图视口（css 像素尺寸，bearing/pitch 为角度）。 */
+/** 截图那一刻的地图视口（css 像素尺寸，bearing/pitch 为角度）。 / Map viewport at screenshot capture (CSS pixel dimensions, bearing/pitch in degrees). */
 export interface GeoViewport {
-  /** 地图容器 css 宽度。 */
+  /** 地图容器 css 宽度。 / Map container CSS width. */
   width: number
-  /** 地图容器 css 高度。 */
+  /** 地图容器 css 高度。 / Map container CSS height. */
   height: number
   zoom: number
-  /** 顺时针方向角（度）。 */
+  /** 顺时针方向角（度）。 / Clockwise bearing angle in degrees. */
   bearing: number
   pitch: number
   centerLng: number
@@ -62,7 +69,7 @@ function wrapLng(lng: number): number {
   return (r % 360) - 180
 }
 
-// ---- 4x4 矩阵（gl-matrix mat4 风格，column-major，Float64Array[16]）----
+// ---- 4x4 矩阵（gl-matrix mat4 风格，column-major，Float64Array[16]）---- / 4x4 matrix (gl-matrix mat4 style, column-major, Float64Array[16]) ----
 
 type Mat4 = Float64Array
 
@@ -195,7 +202,7 @@ function perspective(fovy: number, aspect: number, near: number, far: number): M
   return out
 }
 
-// ---- 相机矩阵 ----
+// ---- 相机矩阵 ---- / Camera matrices ----
 
 interface PixelMatrices {
   pixelMatrix: Mat4
@@ -203,7 +210,7 @@ interface PixelMatrices {
   worldSize: number
 }
 
-/** 按 maplibre Transform._calcMatrices 重建相机矩阵（elevation=0、centerOffset=0）。 */
+/** 按 maplibre Transform._calcMatrices 重建相机矩阵（elevation=0、centerOffset=0）。 / Reconstruct camera matrices following MapLibre Transform._calcMatrices (elevation=0, centerOffset=0). */
 function calcMatrices(v: GeoViewport): PixelMatrices {
   const { width, height, zoom, bearing, pitch, centerLng, centerLat } = v
   const halfFov = FOV / 2
@@ -216,7 +223,7 @@ function calcMatrices(v: GeoViewport): PixelMatrices {
   const cx = mercatorXfromLng(centerLng) * worldSize
   const cy = mercatorYfromLat(clampLat(centerLat)) * worldSize
 
-  // farZ：无地形（elevation=0、minElevation=0）→ lowestPlane = cameraToCenterDistance
+  // farZ：无地形（elevation=0、minElevation=0）→ lowestPlane = cameraToCenterDistance / farZ: no terrain (elevation=0, minElevation=0) -> lowestPlane = cameraToCenterDistance
   const lowestPlane = cameraToCenterDistance
   const groundAngle = Math.PI / 2 + pitchRad
   const fovAboveCenter = halfFov
@@ -236,7 +243,7 @@ function calcMatrices(v: GeoViewport): PixelMatrices {
   m = translate(m, [1, -1, 0])
   const labelPlaneMatrix = m
 
-  // 相机矩阵（同 maplibre _calcMatrices 顺序）
+  // 相机矩阵（同 maplibre _calcMatrices 顺序） / Camera matrix (same order as MapLibre _calcMatrices)
   m = perspective(FOV, width / height, nearZ, farZ)
   m = scale(m, [1, -1, 1])
   m = translate(m, [0, 0, -cameraToCenterDistance])
@@ -254,17 +261,20 @@ function clamp(x: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, x))
 }
 
-// ---- 对外 API ----
+// ---- 对外 API ---- / Public API ----
 
 /**
  * 经纬度 → 地图容器 css 像素坐标（screenshot 尺度下需再乘 scale）。
  * 结果与 maplibre map.project 一致。
+ *
+ * Project lng/lat to map container CSS pixel coordinates (multiply by scale for screenshot pixels).
+ * Matches MapLibre map.project.
  */
 export function projectLngLatToCss(v: GeoViewport, lng: number, lat: number): { x: number; y: number } {
   const { pixelMatrix, worldSize } = calcMatrices(v)
   const mx = mercatorXfromLng(lng) * worldSize
   const my = mercatorYfromLat(clampLat(lat)) * worldSize
-  // coordinatePoint(coord, 0)：p = [x, y, 0, 1] · pixelMatrix
+  // coordinatePoint(coord, 0)：p = [x, y, 0, 1] · pixelMatrix / coordinatePoint(coord, 0): p = [x, y, 0, 1] · pixelMatrix
   const p = transformMat4(pixelMatrix, [mx, my, 0, 1])
   return { x: p[0] / p[3], y: p[1] / p[3] }
 }
@@ -272,10 +282,13 @@ export function projectLngLatToCss(v: GeoViewport, lng: number, lat: number): { 
 /**
  * 地图容器 css 像素坐标 → 经纬度（screenshot 像素需先除以 scale）。
  * 结果与 maplibre map.unproject 一致。
+ *
+ * Unproject map container CSS pixel coordinates to lng/lat (divide screenshot pixels by scale first).
+ * Matches MapLibre map.unproject.
  */
 export function unprojectCssToLngLat(v: GeoViewport, x: number, y: number): { lng: number; lat: number } {
   const { pixelMatrixInverse, worldSize } = calcMatrices(v)
-  // pointCoordinate：反投影 z=0 与 z=1 两点成射线，求 z=0 交点
+  // pointCoordinate：反投影 z=0 与 z=1 两点成射线，求 z=0 交点 / pointCoordinate: unproject z=0 and z=1 into a ray and intersect with z=0
   const c0 = transformMat4(pixelMatrixInverse, [x, y, 0, 1])
   const c1 = transformMat4(pixelMatrixInverse, [x, y, 1, 1])
   const w0 = c0[3], w1 = c1[3]
@@ -288,7 +301,7 @@ export function unprojectCssToLngLat(v: GeoViewport, x: number, y: number): { ln
   return { lng: wrapLng(lngFromMercatorX(mx)), lat: latFromMercatorY(my) }
 }
 
-/** m · v（gl-matrix transformMat4）。 */
+/** m · v（gl-matrix transformMat4）。 / Matrix-vector product m · v (gl-matrix transformMat4). */
 function transformMat4(m: Mat4, v: number[]): number[] {
   return [
     m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],

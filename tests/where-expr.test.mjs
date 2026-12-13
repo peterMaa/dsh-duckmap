@@ -86,7 +86,7 @@ function mockRes() {
 // 1. where-expr.ts：词法 / 解析 / 内存求值 / DuckDB 编译 / 安全拦截
 // =========================================================================
 
-test('parseWhereExpr + evaluateWhereExpr：比较运算符、负数、科学计数与单引号转义', () => {
+test('parseWhereExpr + evaluateWhereExpr：比较运算符、负数、科学计数与单引号转义 / parseWhereExpr + evaluateWhereExpr: comparison operators, negative numbers, scientific notation and single-quote escaping', () => {
   const row = { pop_est: 1400000000, score: -99, ratio: 1.5e2, name: "O'Brien", flag: true }
 
   assert.equal(evaluateWhereExpr(parseWhereExpr('pop_est > 1000000000'), row), true)
@@ -101,7 +101,7 @@ test('parseWhereExpr + evaluateWhereExpr：比较运算符、负数、科学计�
   assert.equal(evaluateWhereExpr(parseWhereExpr('flag = FALSE'), row), false)
 })
 
-test('evaluateWhereExpr：逻辑优先级 AND > OR、括号分组与 NOT 三值逻辑', () => {
+test('evaluateWhereExpr：逻辑优先级 AND > OR、括号分组与 NOT 三值逻辑 / evaluateWhereExpr: logical precedence AND > OR, parenthesized grouping and three-valued NOT', () => {
   const row = { a: 1, b: 2, c: null }
 
   // a = 1 OR b = 999 AND a = 0 → a = 1 OR (false) → true
@@ -120,7 +120,7 @@ test('evaluateWhereExpr：逻辑优先级 AND > OR、括号分组与 NOT 三值�
   assert.equal(evaluateWhereExpr(parseWhereExpr('a IS NOT NULL'), row), true)
 })
 
-test('evaluateWhereExpr：LIKE / NOT LIKE / ILIKE / NOT ILIKE（含正则特殊字符转义）', () => {
+test('evaluateWhereExpr：LIKE / NOT LIKE / ILIKE / NOT ILIKE（含正则特殊字符转义） / evaluateWhereExpr: LIKE / NOT LIKE / ILIKE / NOT ILIKE (including regex special-character escaping)', () => {
   const row = { city: '北京市(朝阳区)', code: 'AbC.123' }
 
   assert.equal(evaluateWhereExpr(parseWhereExpr("city LIKE '北京%'"), row), true)
@@ -134,7 +134,7 @@ test('evaluateWhereExpr：LIKE / NOT LIKE / ILIKE / NOT ILIKE（含正则特殊�
   assert.equal(evaluateWhereExpr(parseWhereExpr("code LIKE 'AbC.123'"), { code: 'AbCX123' }), false)
 })
 
-test('evaluateWhereExpr：IN / NOT IN 与 BETWEEN', () => {
+test('evaluateWhereExpr：IN / NOT IN 与 BETWEEN / evaluateWhereExpr: IN / NOT IN and BETWEEN', () => {
   const row = { region: 'Europe', gdp: 500, empty: null }
 
   assert.equal(evaluateWhereExpr(parseWhereExpr("region IN ('Asia', 'Europe', 'Africa')"), row), true)
@@ -145,7 +145,7 @@ test('evaluateWhereExpr：IN / NOT IN 与 BETWEEN', () => {
   assert.equal(evaluateWhereExpr(parseWhereExpr('gdp NOT BETWEEN 600 AND 800'), row), true)
 })
 
-test('evaluateWhereExpr：白名单标量函数与算术表达式', () => {
+test('evaluateWhereExpr：白名单标量函数与算术表达式 / evaluateWhereExpr: whitelisted scalar functions and arithmetic expressions', () => {
   const row = { name: '  Sweden  ', delta: -12.345, a: 10, b: 4, opt: null }
 
   assert.equal(evaluateWhereExpr(parseWhereExpr("LOWER(TRIM(name)) = 'sweden'"), row), true)
@@ -159,7 +159,7 @@ test('evaluateWhereExpr：白名单标量函数与算术表达式', () => {
   assert.equal(evaluateWhereExpr(parseWhereExpr('a / 0 = 1'), row), false)
 })
 
-test('中文列名、双引号标识符与标识符收集', () => {
+test('中文列名、双引号标识符与标识符收集 / Chinese column names, double-quoted identifiers and identifier collection', () => {
   const row = { 省份: '宁夏回族自治区', '总 投资(亿元)': 45.6, '含"引号': 'ok' }
   const ast = parseWhereExpr(`省份 LIKE '宁夏%' AND "总 投资(亿元)" >= 40 AND "含""引号" = 'ok'`)
 
@@ -167,7 +167,7 @@ test('中文列名、双引号标识符与标识符收集', () => {
   assert.equal(evaluateWhereExpr(ast, row), true)
 })
 
-test('compileWhereToDuckSql：安全转义与白名单字段校验', () => {
+test('compileWhereToDuckSql：安全转义与白名单字段校验 / compileWhereToDuckSql: safe escaping and whitelisted field validation', () => {
   const allowed = new Set(['name', 'pop_est', '省份', '含"引号'])
   const ast = parseWhereExpr(
     `LOWER(name) = 'o''brien' AND pop_est >= -99 AND 省份 LIKE '%宁夏%' AND "含""引号" IS NOT NULL`,
@@ -185,7 +185,7 @@ test('compileWhereToDuckSql：安全转义与白名单字段校验', () => {
   )
 })
 
-test('parseWhereExpr：拦截 SQL 注入、非法函数与恶意语法', () => {
+test('parseWhereExpr：拦截 SQL 注入、非法函数与恶意语法 / parseWhereExpr: blocks SQL injection, illegal functions and malicious syntax', () => {
   const badExprs = [
     '',
     '   ',
@@ -459,7 +459,7 @@ test('routes-selection：basemap / layer-fields / select-attr / select-spatial /
 
 // ---- 回归测试：BigInt / 嵌套对象序列化 + ERR_HTTP_HEADERS_SENT 防护 ----
 
-test('http-utils & handleSelectAttr: BigInt 属性与 headersSent 防护绝不触发 ERR_HTTP_HEADERS_SENT', async () => {
+test('http-utils & handleSelectAttr: BigInt 属性与 headersSent 防护绝不触发 ERR_HTTP_HEADERS_SENT / http-utils & handleSelectAttr: BigInt attributes and headersSent guard never trigger ERR_HTTP_HEADERS_SENT', async () => {
   // 1) safeJsonStringify 兼容安全 BigInt、超大 BigInt 与循环引用
   const cyclic = { name: 'loop', id: 42n, huge: 90071992547409931234n }
   cyclic.self = cyclic
@@ -543,7 +543,7 @@ test('http-utils & handleSelectAttr: BigInt 属性与 headersSent 防护绝不�
   assert.equal(attrBody.previewFeatures[0].properties.ts_obj.micros, 1735732800000000)
 })
 
-test('可选属性：框选跳过 selectable === false 的图层，按属性选择对不可选图层返回 400', async () => {
+test('可选属性：框选跳过 selectable === false 的图层，按属性选择对不可选图层返回 400 / Optional selectability: box selection skips selectable === false layers, attribute selection returns 400 for non-selectable layers', async () => {
   const state = emptyWebgisState()
   const mk = (id, name, lng) => makeResultLayer({
     id,
@@ -629,7 +629,7 @@ async function callRoute(handler, body, path, state) {
   return { status: res.status, body: responseBody }
 }
 
-test('parseLayerWhere + layerWherePredicate：未设置 / 语法错误 / 有效表达式三种状态', () => {
+test('parseLayerWhere + layerWherePredicate：未设置 / 语法错误 / 有效表达式三种状态 / parseLayerWhere + layerWherePredicate: not set / syntax error / valid expression', () => {
   assert.equal(parseLayerWhere(undefined), undefined)
   assert.equal(parseLayerWhere(''), undefined)
   assert.equal(parseLayerWhere('   '), undefined)
@@ -645,7 +645,7 @@ test('parseLayerWhere + layerWherePredicate：未设置 / 语法错误 / 有效�
   assert.equal(pred(null), false)
 })
 
-test('handleGisResult：有定义查询时只返回匹配要素并带原始行号 __i；无定义查询或表达式非法时返回全集', async () => {
+test('handleGisResult：有定义查询时只返回匹配要素并带原始行号 __i；无定义查询或表达式非法时返回全集 / handleGisResult: with a definition query returns only matching features with original row index __i; without one or with an invalid expression returns all', async () => {
   const state = defQueryState()
   const layer = state.layers[0]
 
@@ -672,7 +672,7 @@ test('handleGisResult：有定义查询时只返回匹配要素并带原始行�
   assert.equal(fallback.body.features.length, 4)
 })
 
-test('update-props：定义查询先校验后写入，非法时不影响同一请求里的其他修改', async () => {
+test('update-props：定义查询先校验后写入，非法时不影响同一请求里的其他修改 / update-props: the definition query is validated before writing; invalid input leaves other changes in the same request untouched', async () => {
   const state = defQueryState()
   const layer = state.layers[0]
   const update = (body) => callRoute(handleLayerAction, { id: 'cities', action: 'update-props', ...body }, '/webgis/layer', state)
@@ -739,7 +739,7 @@ test('update-props：定义查询先校验后写入，非法时不影响同一�
   assert.equal(emptyLayer.where, 'anything = 1')
 })
 
-test('update-props：DuckDB 大图层按表结构校验字段（抽样里没有的列也能保存）', async () => {
+test('update-props：DuckDB 大图层按表结构校验字段（抽样里没有的列也能保存） / update-props: DuckDB large layers validate fields against table schema (columns absent from the sample can still be saved)', async () => {
   const names = ['a', 'b', 'c', 'd', 'e']
   const fc = {
     type: 'FeatureCollection',
@@ -789,7 +789,7 @@ test('update-props：DuckDB 大图层按表结构校验字段（抽样里没有�
   }
 })
 
-test('定义查询之外的要素不可选：select-attr 与 select-spatial 只在匹配定义查询的要素里命中', async () => {
+test('定义查询之外的要素不可选：select-attr 与 select-spatial 只在匹配定义查询的要素里命中 / Features outside the definition query are not selectable: select-attr and select-spatial only hit features matching the definition query', async () => {
   const state = defQueryState()
   const layer = state.layers[0]
   layer.where = "region = '华北'"
@@ -812,7 +812,7 @@ test('定义查询之外的要素不可选：select-attr 与 select-spatial 只�
   assert.deepEqual(all.body.rowIndices, [0, 1, 2, 3])
 })
 
-test('update-props：图层设为不可选时释放服务端登记的该图层选中', async () => {
+test('update-props：图层设为不可选时释放服务端登记的该图层选中 / update-props: marking a layer non-selectable releases its server-side registered selection', async () => {
   const state = defQueryState()
   // 服务端只为 DuckDB 图层登记选中令牌：预置本图层的两条与另一图层的一条
   const token = (id, layerId) => ({ id, layerId, rids: [1], totalCount: 1, createdAt: Date.now() })
@@ -827,7 +827,7 @@ test('update-props：图层设为不可选时释放服务端登记的该图层�
   assert.deepEqual([...state.selectionTokens.keys()], ['sel_other'], '只释放本图层的选中')
 })
 
-test('rowLookupOf：按原始行号取要素（下标缓存与定义查询过滤后的缓存）', () => {
+test('rowLookupOf：按原始行号取要素（下标缓存与定义查询过滤后的缓存） / rowLookupOf: fetch features by original row index (index cache and cache filtered by definition query)', () => {
   const mk = (name) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { name } })
   // 未过滤缓存：数组下标即行号
   const plain = { type: 'FeatureCollection', features: [mk('a'), mk('b'), mk('c')] }
@@ -850,7 +850,7 @@ test('rowLookupOf：按原始行号取要素（下标缓存与定义查询过滤
   assert.equal(byRow(2), undefined, '过滤后的数组下标不再当行号用')
 })
 
-test('查询条件缺省值：normalizeLayerWhere 把空值和全选条件（1=1）规范为「全选」，并去掉 WHERE 前缀', () => {
+test('查询条件缺省值：normalizeLayerWhere 把空值和全选条件（1=1）规范为「全选」，并去掉 WHERE 前缀 / Definition query defaults: normalizeLayerWhere normalizes empty values and select-all conditions (1=1) to "select all" and strips the WHERE prefix', () => {
   assert.equal(DEFAULT_LAYER_WHERE, '1=1')
 
   // 全选：null、空串、1=1 的各种写法（可带 WHERE 前缀）→ null
@@ -874,7 +874,7 @@ test('查询条件缺省值：normalizeLayerWhere 把空值和全选条件（1=1
   assert.equal(layerWherePredicate("region = '华北'")({ region: '华北' }), true)
 })
 
-test('查询条件缺省值：图层元数据默认返回 1=1；保存 1=1 等同于清除；复制粘贴保留查询条件', async () => {
+test('查询条件缺省值：图层元数据默认返回 1=1；保存 1=1 等同于清除；复制粘贴保留查询条件 / Definition query defaults: layer metadata returns 1=1 by default; saving 1=1 equals clearing; copy-paste preserves the definition query', async () => {
   const state = defQueryState()
   const layer = state.layers[0]
   const update = (body) => callRoute(handleLayerAction, { id: 'cities', action: 'update-props', ...body }, '/webgis/layer', state)
@@ -920,7 +920,7 @@ test('查询条件缺省值：图层元数据默认返回 1=1；保存 1=1 等�
   assert.equal(pastedAll.where, undefined)
 })
 
-test('reload：数据库源图层按新查询条件重新加载数据并保留外观；条件错误时原图层不变', async () => {
+test('reload：数据库源图层按新查询条件重新加载数据并保留外观；条件错误时原图层不变 / reload: database-source layers reload data under the new definition query and keep their style; on a bad query the original layer is unchanged', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-reload-'))
   const duckFile = join(dir, 'cities.duckdb')
   const db = await DuckDBInstance.create(duckFile)
@@ -1025,7 +1025,7 @@ test('reload：数据库源图层按新查询条件重新加载数据并保留�
   }
 })
 
-test('本地文件图层记录加载路径：图层属性元数据返回 sourcePath，复制粘贴保留', async () => {
+test('本地文件图层记录加载路径：图层属性元数据返回 sourcePath，复制粘贴保留 / Local file layers record their load path: layer properties metadata returns sourcePath and copy-paste preserves it', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-loadpath-'))
   const file = join(dir, 'points.geojson')
   writeFileSync(file, JSON.stringify({
@@ -1059,7 +1059,7 @@ test('本地文件图层记录加载路径：图层属性元数据返回 sourceP
   }
 })
 
-test('图层摘要带查询条件过滤后的要素数：已加载完的图层在内存里数，未物化的 DuckDB 图层在全表上统计', async () => {
+test('图层摘要带查询条件过滤后的要素数：已加载完的图层在内存里数，未物化的 DuckDB 图层在全表上统计 / Layer summary reports feature counts after the definition query: fully loaded layers are counted in memory, un-materialized DuckDB layers over the full table', async () => {
   const names = Array.from({ length: 60 }, (_, i) => `n${i + 1}`)
   const features = names.map((name, i) => ({
     type: 'Feature',
@@ -1100,7 +1100,7 @@ test('图层摘要带查询条件过滤后的要素数：已加载完的图层�
   }
 })
 
-test('地图名称：打开工程后为文件名（不含后缀），清空图层后恢复为未保存', async () => {
+test('地图名称：打开工程后为文件名（不含后缀），清空图层后恢复为未保存 / Map name: becomes the file name (without extension) after opening a project and resets to unsaved when all layers are cleared', async () => {
   const { serializeRgisProject } = await import('../lib/rgis-project.js')
   const api = {
     ...defQueryApi(),

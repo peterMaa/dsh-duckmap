@@ -2,6 +2,9 @@
  * DuckDB 大数据加载（ingestion）：本地 CSV / 矢量文件 / 大 GeoJSON → DuckDB 内存表 +
  * 上图抽样（≤阈值小文件全量物化，大文件留表按 zoom 分级拉取）。
  * 拆分自 src/duckdb-tools.ts；供 webgis_load_dataset 与 /webgis/import 复用。
+ * DuckDB large-dataset ingestion: local CSV / vector files / large GeoJSON -> DuckDB in-memory table +
+ * map display sampling (small files <= threshold are materialized in full; large files retain table for zoom-tiered Arrow fetching).
+ * Split from `src/duckdb-tools.ts`; shared by `webgis_load_dataset` and `/webgis/import`.
  */
 import type { BBox, FeatureCollection } from 'geojson'
 import { getDuckDb, type DuckDbEngine } from './engine.js'
@@ -18,7 +21,7 @@ import { bbox as turfBbox } from '@turf/bbox'
 import { buildEqualityClause } from './filters.js'
 import { DECK_FROM } from '../render-policy.js'
 
-/** loadCsvSourceData 的产出：CSV → 图层显示的抽样/全量 geojson + 可选 duck 句柄。 */
+/** loadCsvSourceData 的产出：CSV → 图层显示的抽样/全量 geojson + 可选 duck 句柄。 / Output of `loadCsvSourceData`: CSV -> sampled/full GeoJSON for map display + optional DuckDB handles. */
 export interface CsvLayerData {
   totalCount: number
   geojson: FeatureCollection
@@ -31,15 +34,18 @@ export interface CsvLayerData {
   fullBbox?: BBox | null
   /**
    * geojson 是否装着全部**可用**数据（供 `pushResult` 直接采用，不经 `!duckTable` 反推）。
+   * Whether `geojson` holds all **usable** rows (consumed directly by `pushResult` rather than inferred from `!duckTable`).
    *
    * ⚠ 与 `small` 是同一件事但**必须显式传递**：`small` 只表示"没留表"，而图层是否可编辑要看
    * 「有没有被抽样隐藏的行」。坐标不可解析被丢弃的行不算隐藏（它们本就不含信息），
    * 所以丢弃行不会让图层变成不可编辑。
+   * Must be passed explicitly alongside `small`: `small` only means "no table retained", whereas layer editability depends on
+   * whether any valid rows were hidden by sampling. Rows dropped due to unparsable coordinates do not count as hidden.
    */
   materialized: boolean
 }
 
-/** 所有入口共用 CSV 参数；filter 定义图层子集，limit 仅限制展示。 */
+/** 所有入口共用 CSV 参数；filter 定义图层子集，limit 仅限制展示。 / Shared CSV options across entry points; `filter` defines the layer subset, while `limit` caps display rows only. */
 export interface CsvSourceOptions {
   lonField?: string
   latField?: string
@@ -94,6 +100,11 @@ export async function loadCsvSourceData(engine: DuckDbEngine, sourcePath: string
     //   缺省：小文件全量、大文件按阈值抽样。
     // ⚠ cap 不能再被 engine.threshold 二次钳制（上一版写成 Math.min(a, b, engine.threshold)）：
     // 那会让 limit:80000 在大表上静默变成 50000，与文档承诺不符。
+    // `limit` semantics:
+    //   Small files (<= threshold) -> **deterministic LIMIT of first N rows** (matches documented display cap).
+    //   Large files (> threshold)  -> **random sample of N rows**.
+    //   Default: full rows for small files, threshold-sized sample for large files.
+    // Warning: `cap` must NOT be clamped a second time by `engine.threshold`, which would silently cap `limit:80000` at 50000.
     const withinThreshold = totalCount <= engine.threshold
     const cap = Math.min(totalCount, opts.limit ?? (withinThreshold ? totalCount : engine.threshold))
     let sourceCrs: string | null = null
@@ -114,6 +125,7 @@ export async function loadCsvSourceData(engine: DuckDbEngine, sourcePath: string
       const select = [...attrs.map(quoteIdent), buildGeomSelect(geomCol.name, geomFormat, sourceCrs)].join(', ')
       // 「取前 N 行」按 __rid（= 源文件行序，建表时 row_number 定序）排，不能用 DuckDB 的
       // 默认扫描顺序碰运气 —— 那样同一份文件两次加载可能给出不同的"前 N 行"。
+      // Order "first N rows" by `__rid` (source file row order fixed at table creation) rather than relying on non-deterministic scan order.
       const rows = withinThreshold
         ? await engine.run(`SELECT ${select} FROM ${table} ORDER BY ${quoteIdent(DUCK_RID)} LIMIT ${cap}`)
         : await geometrySampleRows(engine, table, select, geomCol.name, families, cap)
@@ -135,23 +147,29 @@ export async function loadCsvSourceData(engine: DuckDbEngine, sourcePath: string
     // ⚠ 两个都不再拿 `geojson.features.length === totalCount` 当判据：坐标不可解析的行会被
     // rowsToGeoJSON 丢掉，一行丢掉就把整份小文件误判成"抽样"，图层随之留表变不可编辑，
     // 而守卫的报错还说"请先筛出全量再分析"——那正是它刚做的事。
+    // `small` (drop table) and `materialized` (geojson holds all usable data) share the same value across three cases:
+    //   Small file, not truncated by `limit` -> read all, drop table, editable.
+    //   Small file, truncated by `limit`     -> display first N rows, **retain table** (`limit` only caps display, not analytical data).
+    //   Large file                           -> retain table + sampled display.
+    // Never judge by `geojson.features.length === totalCount` because rows with unparsable coordinates dropped by `rowsToGeoJSON` would misclassify a small file as sampled.
     const sampled = !withinThreshold
     const truncated = cap < totalCount
     const keepsAll = withinThreshold && !truncated
     const small = keepsAll
-    // 只有大文件是"随机抽样"；小文件被 limit 截断是"取前 N 行"，两种都不算全量。
+    // 只有大文件是"随机抽样"；小文件被 limit 截断是"取前 N 行"，两种都不算全量。 / Only large files use random sampling; small files truncated by `limit` take the first N rows—neither counts as full data.
     const dropped = sampled || truncated ? 0 : totalCount - geojson.features.length
     const fullBbox = keepsAll ? undefined : await duckTableFullBBox(engine, table, { coords: shape.duckCoords, geom: shape.duckGeom })
     if (keepsAll) await engine.dropTable(table)
     const crsLine = crsInfo ? `；${crsReport(crsInfo)}` : ''
     const rangeWarn = crsInfo ? crsRangeWarning(fullBbox ?? turfBbox(geojson), crsInfo.status) : ''
-    // 丢弃的行必须显式说出来，否则「源 3 行、图上 2 行」会被读成抽样。
+    // 丢弃的行必须显式说出来，否则「源 3 行、图上 2 行」会被读成抽样。 / Explicitly report dropped rows so "3 source rows, 2 displayed" is not misread as sampling.
     const droppedNote = dropped > 0 ? `；⚠ 其中 ${dropped} 行坐标无法解析已跳过（不参与后续分析）` : ''
     const truncNote = truncated && withinThreshold ? `；limit 只截展示，其余 ${totalCount - cap} 行仍可用于筛选与统计` : ''
     return {
       totalCount, geojson, small, ...shape,
       // 显式给 materialized，不让上层按行数猜：keepsAll 时 geojson 装着全部**可用**行
       // （被丢弃的行本就不含信息，不是被隐藏的）；否则确有行没进 geojson。
+      // Set `materialized` explicitly instead of letting callers guess by row count: when `keepsAll` holds, `geojson` contains all **usable** rows.
       materialized: keepsAll,
       ...(keepsAll ? {} : { duckTable: table, fullBbox }),
       ...(families.length > 1 ? { families } : {}),
@@ -166,18 +184,18 @@ export async function loadCsvSourceData(engine: DuckDbEngine, sourcePath: string
   }
 }
 
-/** 本地矢量文件扩展名集合（DuckDB spatial ST_Read/GDAL 直读；webgis_load_dataset 路由用）。 */
+/** 本地矢量文件扩展名集合（DuckDB spatial ST_Read/GDAL 直读；webgis_load_dataset 路由用）。 / Local vector file extensions supported directly by DuckDB spatial `ST_Read`/GDAL (used by `webgis_load_dataset` routing). */
 export const VECTOR_SOURCE_EXTS = ['shp', 'gdb', 'gpkg', 'kml', 'tab', 'mif', 'dgn']
 
-/** loadVectorSourceData 的输入：路径 + 可选图层/源坐标系。 */
+/** loadVectorSourceData 的输入：路径 + 可选图层/源坐标系。 / Input options for `loadVectorSourceData`: optional GDAL layer name and source CRS. */
 export interface VectorSourceDataOpts {
   layer?: string
   sourceCrs?: string | null
 }
 
-/** loadVectorSourceData 的输入：路径 + 可选图层/源坐标系。 */
+/** loadVectorSourceData 的输入：路径 + 可选图层/源坐标系。 / Input options for `loadVectorSourceData`: path + optional layer/source CRS. */
 
-/** loadVectorSourceData 的产出：矢量 → 图层显示的抽样/全量 geojson + 可选 duck 句柄（无 duckCoords 点列，几何列即源）。 */
+/** loadVectorSourceData 的产出：矢量 → 图层显示的抽样/全量 geojson + 可选 duck 句柄（无 duckCoords 点列，几何列即源）。 / Output of `loadVectorSourceData`: vector -> sampled/full GeoJSON for display + optional DuckDB handles (geometry column is the source, no `duckCoords`). */
 export type VectorLayerData = Omit<CsvLayerData, 'duckCoords'>
 
 /**
@@ -186,6 +204,10 @@ export type VectorLayerData = Omit<CsvLayerData, 'duckCoords'>
  * ≤阈值小文件全量物化并 DROP 表。几何列 format 按实际检出（GEOMETRY 或 WKB BLOB）：
  * sourceCrs 显式传入优先；GEOMETRY 列 ST_SRID 自动检出（本 duckdb 若无 st_srid 函数则返回 null 按 WGS84）。
  * 多几何族（Point+Polygon 混合）走族分层抽样 + families 标注（makeResultLayer 据此禁 Arrow）。
+ * Load a local vector file (`.shp`/`.gdb`/`.gpkg`/`.kml`/`.tab`/`.mif`, etc.) directly into a DuckDB table via spatial `ST_Read`.
+ * Very large Shapefiles bypass full JS GeoJSON materialization in `shpjs`—GDAL scans once into memory, retaining the table and sampling for display.
+ * Small files (<= threshold) materialize in full and drop the table. Explicit `sourceCrs` takes priority over `ST_SRID` auto-detection.
+ * Multi-family geometries (e.g. Point + Polygon) use stratified sampling and tag `families` (which `makeResultLayer` uses to disable Arrow).
  */
 export async function loadVectorSourceData(
   engine: DuckDbEngine,
@@ -210,7 +232,7 @@ export async function loadVectorSourceData(
   const attrs = created.columns.filter((c) => c !== geomName && c !== DUCK_RID)
   try {
     let sourceCrs = typeof opts.sourceCrs === 'string' && opts.sourceCrs ? opts.sourceCrs : null
-    // 用户显式指定 = 已声明；自动探测的结论（含"是假设还是事实"）要一路带到给模型看的话里。
+    // 用户显式指定 = 已声明；自动探测的结论（含"是假设还是事实"）要一路带到给模型看的话里。 / Explicit user input = declared; auto-detection outcome (including whether WGS84 is fact or assumption) is surfaced to the LLM.
     let crsInfo: SourceCrsInfo =
       sourceCrs != null ? { crs: sourceCrs, mixed: false, srids: [], status: 'declared' } : { crs: null, mixed: false, srids: [], status: 'assumed-undefined' }
     if (sourceCrs == null && geomFormat === 'geometry') {
@@ -231,7 +253,7 @@ export async function loadVectorSourceData(
       geojson = geometryRowsToGeoJSON(await engine.run(`SELECT ${selList} FROM ${table}`), attrs)
       await engine.dropTable(table)
     } else {
-      // 几何族（全量统计；多族分层抽样每族都上图 + 禁 Arrow）：WKB BLOB 列要先 ST_GeomFromWKB 才能 ST_GeometryType。
+      // 几何族（全量统计；多族分层抽样每族都上图 + 禁 Arrow）：WKB BLOB 列要先 ST_GeomFromWKB 才能 ST_GeometryType。 / Detect geometry families across full table (for stratified sampling + Arrow disabling); WKB BLOB columns require `ST_GeomFromWKB` before `ST_GeometryType`.
       families = geomFormat === 'geometry'
         ? await geomFamiliesOf(engine, table, geomName)
         : geomFormat === 'wkb'
@@ -260,7 +282,7 @@ export async function loadVectorSourceData(
       ...(duckTable ? { fullBbox } : {}),
       ...(families && families.length > 1 ? { families } : {}),
       small,
-      // 同 CSV 路径：丢弃行不算抽样，显式给 materialized 而不是让上层按行数猜。
+      // 同 CSV 路径：丢弃行不算抽样，显式给 materialized 而不是让上层按行数猜。 / Same as CSV path: dropped rows do not count as sampling; pass `materialized` explicitly instead of guessing from row counts.
       materialized: small,
       note: (small ? '' : `（共 ${created.count} 行，抽样上图 ${geojson.features.length} 行）`)
         + crsLine + (rangeWarn ? `\n${rangeWarn}` : ''),
@@ -277,9 +299,10 @@ export async function loadVectorSourceData(
  * ≤阈值小文件全量物化并 DROP 表。几何列 format 按实际检出（GEOMETRY 或 WKB BLOB）：
  * sourceCrs 显式传入优先；GEOMETRY 列 ST_SRID 自动检出（本 duckdb 若无 st_srid 函数则返回 null 按 WGS84）。
  * 多几何族（Point+Polygon 混合）走族分层抽样 + families 标注（makeResultLayer 据此禁 Arrow）。
+ * Direct local vector ingestion via DuckDB spatial `ST_Read` (see `loadVectorSourceData` above).
  */
 
-/** ingestBigGeojson 的产出：大 SHP/GeoJSON 灌表后图层所需句柄 + 上图抽样。 */
+/** ingestBigGeojson 的产出：大 SHP/GeoJSON 灌表后图层所需句柄 + 上图抽样。 / Output of `ingestBigGeojson`: layer handles and display sample after ingesting a large SHP/GeoJSON into DuckDB. */
 export interface IngestBigResult {
   duckTable: string
   duckGeom: DuckGeomSpec
@@ -295,6 +318,10 @@ export interface IngestBigResult {
  * ≤10 万返回 null（保持纯 geojson，走 maplibre）。无几何列的大纯属性数据回退 null。
  * 多几何族 / 混合 SRID 时不走 Arrow（分别回退 geojson 分层渲染 / 整体回退），避免静默丢族或乱重投影。
  * 调用方在图层移除时经 dropLayerResources 联动 DROP 内存表。
+ * Unified large-dataset loader (shared by SHP/GeoJSON/uploads): feature count > 100k (`DECK_FROM`) -> ingest into DuckDB in-memory table
+ * and attach `duckTable`/`duckGeom` -> layer uses Arrow + zoom-tiered fetching + worker earcut.
+ * Returns `null` when <= 100k (stays pure GeoJSON on MapLibre) or when there is no geometry column or mixed SRIDs.
+ * Multi-family geometries disable Arrow and fall back to stratified GeoJSON rendering. Caller drops the table via `dropLayerResources` on layer removal.
  */
 export async function ingestBigGeojson(
   fc: FeatureCollection,
@@ -311,15 +338,15 @@ export async function ingestBigGeojson(
   }
   const crsInfo = await engine.detectSourceCrs(table, geomColumn)
   if (crsInfo.mixed) {
-    // 混合 SRID 且无显式指定：自动整列重投影会把其中一部分转错坐标系 → 拒绝，回退纯 geojson 渲染。
+    // 混合 SRID 且无显式指定：自动整列重投影会把其中一部分转错坐标系 → 拒绝，回退纯 geojson 渲染。 / Mixed SRIDs without explicit CRS: whole-column reprojection would corrupt part of the data -> refuse and fall back to pure GeoJSON rendering.
     console.warn(`[webgis] 数据集含多个 SRID（${crsInfo.srids.join(', ')}），跳过自动重投影与 Arrow，回退抽样 geojson 上图`)
     await engine.dropTable(table).catch(() => {})
     return null
   }
   const sourceCrs = crsInfo.crs
-  // 几何族（全量统计）：多族时按族分层抽样（每族都上图）并把 Arrow 留给单族。
+  // 几何族（全量统计）：多族时按族分层抽样（每族都上图）并把 Arrow 留给单族。 / Full-table geometry families: stratify sample when multi-family and reserve Arrow for single-family layers.
   const families = await geomFamiliesOf(engine, table, geomColumn)
-  // 上图抽样 geojson（≤ threshold 行）；全量数据留在 duckTable，arrow 按 zoom 分级拉取。
+  // 上图抽样 geojson（≤ threshold 行）；全量数据留在 duckTable，arrow 按 zoom 分级拉取。 / Sample GeoJSON for display (<= threshold rows); full data remains in `duckTable` for zoom-tiered Arrow fetching.
   const attrs = (await engine.describe(table)).filter((c) => c.name !== geomColumn && c.name !== DUCK_RID).map((c) => c.name)
   const selList = [...attrs.map((c) => quoteIdent(c)), buildGeomSelect(geomColumn, 'geometry', sourceCrs)].join(', ')
   const rows = await geometrySampleRows(engine, table, selList, geomColumn, families, engine.threshold)
@@ -335,7 +362,7 @@ export async function ingestBigGeojson(
   }
 }
 
-/** load_csv 系列失败文案：按错误类型给可行动提示（temp/内存/超时各给对应建议），其余建议 load_dataset。 */
+/** load_csv 系列失败文案：按错误类型给可行动提示（temp/内存/超时各给对应建议），其余建议 load_dataset。 / Format `load_csv` failure message with actionable guidance categorized by error type (timeout / temp & memory / general). */
 export function csvLoadError(err: unknown): string {
   const msg = String(err instanceof Error ? err.message : err)
   const base = `DuckDB 加载 CSV 失败: ${friendlyDuckError(err)}`

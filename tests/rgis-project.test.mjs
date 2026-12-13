@@ -30,14 +30,14 @@ import {
   resolveSessionWorkDirDetailed,
 } from '../lib/host-workdir.js'
 
-test('isRgisFileName：识别 .rgis / .rgisx / .rgispkg', () => {
+test('isRgisFileName：识别 .rgis / .rgisx / .rgispkg / Recognize .rgis, .rgisx, and .rgispkg extensions', () => {
   assert.equal(isRgisFileName('demo.rgis'), true)
   assert.equal(isRgisFileName('/tmp/old.RGISX'), true)
   assert.equal(isRgisFileName('https://example.com/pkg/a.rgispkg?dl=1'), true)
   assert.equal(isRgisFileName('data.geojson'), false)
 })
 
-test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1、图层顺序反转、瓦片叠加与相机换算）', async () => {
+test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1、图层顺序反转、瓦片叠加与相机换算） / Parse RustGIS Format 2 (Graduated breaks k->k-1, layer order reversal, tile overlays, and camera conversion)', async () => {
   const sample = {
     format: 2,
     requires: ['classified-point-size', 'tile-resampling'],
@@ -51,7 +51,7 @@ test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1�
         tiles: [
           { name: 'Custom XYZ', kind: 'raster', url: 'https://tiles.example.com/{z}/{x}/{y}.png', visible: true },
         ],
-        // RustGIS index 0 在最顶层：TopPoints 在上，BottomPoly 在下
+        // RustGIS index 0 在最顶层：TopPoints 在上，BottomPoly 在下 / RustGIS index 0 is topmost: TopPoints above, BottomPoly below
         layers: [
           {
             id: 1,
@@ -121,13 +121,13 @@ test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1�
   const parsed = await parseRgisProject(JSON.stringify(sample))
   assert.equal(parsed.projectName, 'Earthquakes & Roads')
   assert.equal(parsed.layers.length, 2)
-  // DSH-DuckMap 数组末尾在最顶层 → BottomPoly 在前，TopPoints 在后
+  // DSH-DuckMap 数组末尾在最顶层 → BottomPoly 在前，TopPoints 在后 / DSH-DuckMap array tail is topmost -> BottomPoly first, TopPoints last
   assert.equal(parsed.layers[0].name, 'BottomPoly')
   assert.equal(parsed.layers[0].visible, false)
   assert.equal(parsed.layers[0].thematic?.method, 'category')
   assert.deepEqual(parsed.layers[0].thematic?.categories, ['Urban'])
   assert.equal(parsed.layers[0].thematic?.colors[0], '#22c55e')
-  // 多边形首尾自动闭合
+  // 多边形首尾自动闭合 / Polygon ring auto-closes start and end vertices
   const ring = parsed.layers[0].geojson.features[0].geometry.coordinates[0]
   assert.deepEqual(ring[0], ring[ring.length - 1])
 
@@ -135,7 +135,7 @@ test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1�
   assert.equal(parsed.layers[1].visible, true)
   assert.equal(parsed.layers[1].pointRadius, 4)
   assert.equal(parsed.layers[1].thematic?.method, 'jenks')
-  // RustGIS k=2 上界 → DSH-DuckMap k-1=1 分界点
+  // RustGIS k=2 上界 → DSH-DuckMap k-1=1 分界点 / RustGIS k=2 upper bounds -> DSH-DuckMap k-1=1 inner break
   assert.deepEqual(parsed.layers[1].thematic?.breaks, [24])
   assert.deepEqual(parsed.layers[1].thematic?.colors, ['#fff3d6', '#8e1b3a'])
   assert.equal(parsed.layers[1].geojson.features[0].properties.depth_km, 24)
@@ -149,7 +149,7 @@ test('parseRgisProject：解析 RustGIS Format 2（含 Graduated 断点 k→k-1�
   assert.ok(Math.abs(parsed.navigate.lat - 39.9) < 0.05)
 })
 
-test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分、分级设色与顺序往返无损', async () => {
+test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分、分级设色与顺序往返无损 / Lossless round-trip for multi-layer, mixed-geometry split, choropleth, and layer order', async () => {
   const st = emptyWebgisState()
   const baseLayer = makeResultLayer({
     id: 'res_1',
@@ -168,7 +168,7 @@ test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分
       ],
     },
   })
-  // 模拟含无几何属性行的图层（makeResultLayer 默认清洗空几何，这里直接追加以覆盖 tables 导出分支）
+  // 模拟含无几何属性行的图层（makeResultLayer 默认清洗空几何，这里直接追加以覆盖 tables 导出分支） / Simulate layer with null-geometry attribute row (appended directly to cover tables export branch)
   baseLayer.geojson.features.push({ type: 'Feature', geometry: null, properties: { score: 0, label: 'NoGeom' } })
   const topLayer = makeResultLayer({
     id: 'res_2',
@@ -202,9 +202,9 @@ test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分
     ],
   })
   assert.equal(exported.format, 'rgis')
-  assert.equal(exported.layerCount, 3) // ChoroplethPoints + MixedLayer(点) + MixedLayer(线)
-  assert.equal(exported.tableCount, 1) // 无几何行写入 tables
-  // 密钥已脱敏
+  assert.equal(exported.layerCount, 3) // ChoroplethPoints + MixedLayer(点) + MixedLayer(线) / ChoroplethPoints + MixedLayer(Point) + MixedLayer(Line)
+  assert.equal(exported.tableCount, 1) // 无几何行写入 tables / Null-geometry rows exported to tables
+  // 密钥已脱敏 / Secret tokens redacted
   assert.ok(!exported.rgisJson.includes('SECRET123'))
   assert.ok(!exported.rgisJson.includes('user:pass'))
   assert.ok(exported.rgisJson.includes('layer=vec'))
@@ -217,7 +217,7 @@ test('serializeRgisProject → parseRgisProject：多图层、混合几何拆分
   assert.equal(reimported.tableCount, 1)
 })
 
-test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应用往返无损', async () => {
+test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应用往返无损 / Lossless .rgis serialize -> parse -> apply round-trip for selectable, showLegend, and zoomRange', async () => {
   const st = emptyWebgisState()
   const layer = makeResultLayer({
     id: 'res_props',
@@ -240,11 +240,11 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   layer.opacity = 0.5
   st.layers = [layer]
 
-  // 序列化
+  // 序列化 / Serialize
   const exported = await serializeRgisProject(st, { projectName: 'Props RoundTrip', format: 'auto' })
   assert.equal(exported.format, 'rgis')
 
-  // 解析回来
+  // 解析回来 / Parse back
   const reimported = await parseRgisProject(exported.rgisJson)
   assert.equal(reimported.layers.length, 1)
   const parsed = reimported.layers[0]
@@ -255,7 +255,7 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   assert.deepEqual(parsed.reload, { kind: 'db', sourceId: 'pg_main', table: 'public.cities', geometryColumn: 'geom', sridOverride: 4326 })
   assert.equal(parsed.opacity, 0.5)
 
-  // 应用到 state，验证 GisLayer 字段
+  // 应用到 state，验证 GisLayer 字段 / Apply to state and verify GisLayer fields
   const st2 = emptyWebgisState()
   await applyRgisProjectToState(reimported, st2, 'sess_test', 'replace', {
     seqs: { importSeq: 0, navigateSeq: 0, basemapSeq: 0 },
@@ -269,11 +269,11 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   assert.deepEqual(applied.reload, { kind: 'db', sourceId: 'pg_main', table: 'public.cities', geometryColumn: 'geom', sridOverride: 4326 })
   assert.equal(applied.opacity, 0.5)
 
-  // 验证 JSON 中包含 DuckMap 扩展字段
+  // 验证 JSON 中包含 DuckMap 扩展字段 / Verify DuckMap extension fields exist in JSON
   assert.ok(exported.rgisJson.includes('dsh_show_legend'))
   assert.ok(exported.rgisJson.includes('dsh_zoom_range'))
   assert.ok(exported.rgisJson.includes('dsh_where'))
-  // 重载来源写入工程：只有数据源编号和表名等定位信息，不含连接地址与账号密码
+  // 重载来源写入工程：只有数据源编号和表名等定位信息，不含连接地址与账号密码 / Reload descriptor written to project: only locator metadata (sourceId, table, etc.), never host/credentials
   assert.ok(exported.rgisJson.includes('dsh_reload'))
   const findReload = (node) => {
     if (!node || typeof node !== 'object') return undefined
@@ -292,7 +292,7 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   assert.ok(exported.rgisJson.includes('dsh_opacity'))
 })
 
-test('矢量层不透明度：缺省 1 不写入 .rgis；越界值在解析时钳制到 0.05~1', async () => {
+test('矢量层不透明度：缺省 1 不写入 .rgis；越界值在解析时钳制到 0.05~1 / Vector layer opacity: default 1 omitted from .rgis; out-of-range values clamped to 0.05..1 on parse', async () => {
   const mk = (id) => makeResultLayer({
     id,
     name: id,
@@ -308,7 +308,7 @@ test('矢量层不透明度：缺省 1 不写入 .rgis；越界值在解析时�
   const exported = await serializeRgisProject(st, { projectName: 'Opacity', format: 'auto' })
   assert.equal(exported.rgisJson.includes('dsh_opacity'), false)
 
-  // 手写越界与非法值，验证解析侧钳制 / 忽略
+  // 手写越界与非法值，验证解析侧钳制 / 忽略 / Manually inject out-of-range and invalid values to verify clamping/ignoring on parse
   const json = JSON.parse(exported.rgisJson)
   const layer0 = json.maps[0].layers[0]
   const withOutOfRange = JSON.parse(JSON.stringify(json))
@@ -319,7 +319,7 @@ test('矢量层不透明度：缺省 1 不写入 .rgis；越界值在解析时�
   assert.equal((await parseRgisProject(JSON.stringify(withBadType))).layers[0].opacity, undefined)
 })
 
-test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返', async () => {
+test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返 / Auto-packaging decision (shouldExportAsRgisPkg) and .rgispkg ZIP round-trip', async () => {
   const normal = makeResultLayer({
     id: 'l1',
     name: 'Small',
@@ -337,7 +337,7 @@ test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返', asy
   }
   assert.equal(shouldExportAsRgisPkg([normal, bigUnmaterialized]), true)
 
-  // 手动构造含外部 CSV 的 .rgispkg ZIP 包并解析
+  // 手动构造含外部 CSV 的 .rgispkg ZIP 包并解析 / Manually build and parse a .rgispkg ZIP containing an external CSV
   const pkgProject = {
     format: 2,
     name: 'Zip Pkg Test',
@@ -366,7 +366,7 @@ test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返', asy
   assert.equal(parsed.layers.length, 1)
   assert.equal(parsed.layers[0].geojson.features.length, 2)
 
-  // auto 模式下含 >10 万行未物化图层导出为 .rgispkg ZIP
+  // auto 模式下含 >10 万行未物化图层导出为 .rgispkg ZIP / In auto mode, layers with >100k unmaterialized rows export as .rgispkg ZIP
   const st = emptyWebgisState()
   st.layers = [bigUnmaterialized]
   const autoExp = await serializeRgisProject(st, { format: 'auto', projectName: 'AutoPkg' })
@@ -376,7 +376,7 @@ test('自动打包决策（shouldExportAsRgisPkg）与 .rgispkg ZIP 往返', asy
   assert.ok(Object.keys(files).some((k) => k.endsWith('.rgis')))
 })
 
-test('兼容性与安全护栏：拒绝 format>2、未知 requires、../ 路径穿越及脱敏 URL', async () => {
+test('兼容性与安全护栏：拒绝 format>2、未知 requires、../ 路径穿越及脱敏 URL / Compatibility and safety guards: reject format>2, unknown requires, ../ path traversal, and sanitize URLs', async () => {
   await assert.rejects(
     () => parseRgisProject(JSON.stringify({ format: 3, name: 'Future', maps: [], active_map: 0 })),
     /format 3/,
@@ -395,7 +395,7 @@ test('兼容性与安全护栏：拒绝 format>2、未知 requires、../ 路径�
   assert.equal(cameraToNavigate(null), null)
 })
 
-test('applyRgisProjectToState：merge（追加到当前地图）与 replace（清空并重新打开）语义校验', async () => {
+test('applyRgisProjectToState：merge（追加到当前地图）与 replace（清空并重新打开）语义校验 / Verify merge (append to current map) and replace (clear and reopen) semantics', async () => {
   const st = emptyWebgisState()
   const existing = makeResultLayer({
     id: 'old_1',
@@ -436,7 +436,7 @@ test('applyRgisProjectToState：merge（追加到当前地图）与 replace（�
       dropLayerResources: (l) => dropped.push(l.id),
     }
 
-    // 1) merge：保留旧图层并追加新图层
+    // 1) merge：保留旧图层并追加新图层 / 1) merge: retain existing layers and append new ones
     const resMerge = await applyRgisProjectToState(parsed, st, 'sess-1', 'merge', deps)
     assert.equal(resMerge.mode, 'merge')
     assert.equal(dropped.length, 0)
@@ -444,7 +444,7 @@ test('applyRgisProjectToState：merge（追加到当前地图）与 replace（�
     assert.equal(st.layers[0].id, 'old_1')
     assert.equal(st.layers[1].name, 'GZ')
 
-    // 2) replace：释放旧图层资源并重新打开
+    // 2) replace：释放旧图层资源并重新打开 / 2) replace: release old layer resources and reopen
     const resReplace = await applyRgisProjectToState(parsed, st, 'sess-1', 'replace', deps)
     assert.equal(resReplace.mode, 'replace')
     assert.equal(dropped.length, 2)
@@ -456,7 +456,7 @@ test('applyRgisProjectToState：merge（追加到当前地图）与 replace（�
 })
 
 
-test('工程元数据：保存时间与会话来源往返，并生成「引用原会话」提示', async () => {
+test('工程元数据：保存时间与会话来源往返，并生成「引用原会话」提示 / Project metadata: savedAt and session origin round-trip, generating reference prompt for cross-session import', async () => {
   const now = new Date('2026-12-03T04:00:00.000Z')
   const exported = await serializeRgisProject(emptyWebgisState(), {
     projectName: 'Meta', format: 'rgis', now,
@@ -470,9 +470,9 @@ test('工程元数据：保存时间与会话来源往返，并生成「引用�
   const parsed = await parseRgisProject(exported.rgisJson)
   assert.equal(parsed.dsh?.sessionId, 'session-abc')
   assert.equal(parsed.dsh?.sessionName, '浦东分析')
-  // 同会话导入不提示
+  // 同会话导入不提示 / Same-session import produces no prompt
   assert.equal(buildSessionReferencePrompt(parsed.dsh, 'session-abc', 1), null)
-  // 跨会话导入生成规范引用
+  // 跨会话导入生成规范引用 / Cross-session import generates formatted session reference prompt
   const prompt = buildSessionReferencePrompt(parsed.dsh, 'session-other', 7)
   assert.equal(prompt?.seq, 7)
   assert.match(prompt.text, /浦东分析/)
@@ -480,7 +480,7 @@ test('工程元数据：保存时间与会话来源往返，并生成「引用�
   assert.match(prompt.text, /原会话参考背景和地图数据已加载/)
 })
 
-test('visualStyle 与 .rgis 双向联动：无损还原预设/色板 + 兼容标准 RustGIS transparency/labels', async () => {
+test('visualStyle 与 .rgis 双向联动：无损还原预设/色板 + 兼容标准 RustGIS transparency/labels / Two-way visualStyle <-> .rgis sync: lossless preset/palette round-trip + standard RustGIS transparency/labels compatibility', async () => {
   const poly = makeResultLayer({
     id: 'poly_style',
     name: '行政区划',
@@ -528,7 +528,7 @@ test('visualStyle 与 .rgis 双向联动：无损还原预设/色板 + 兼容标
   assert.equal(rl.labels.max_scale, null)
   assert.equal(rl.renderer.Single.stroke_width, 1.75)
 
-  // 1) DuckMap 双向无损还原（含 presetId 与 palette）
+  // 1) DuckMap 双向无损还原（含 presetId 与 palette） / 1) Lossless DuckMap round-trip (including presetId and palette)
   const parsed = await parseRgisProject(exported.rgisJson)
   assert.equal(parsed.layers[0].visualStyle?.presetId, 'cyber-neon')
   assert.deepEqual(parsed.layers[0].visualStyle?.palette, ['#f472b6', '#38bdf8', '#fde047', '#c084fc'])
@@ -536,7 +536,7 @@ test('visualStyle 与 .rgis 双向联动：无损还原预设/色板 + 兼容标
   assert.equal(parsed.layers[0].visualStyle?.labelField, '名称')
   assert.equal(parsed.layers[0].visualStyle?.labelSize, 'lg')
 
-  // 2) 剥离 dsh_style 模拟外部 RustGIS 桌面端保存的 .rgis：仍应从 transparency / labels / Single 还原样式
+  // 2) 剥离 dsh_style 模拟外部 RustGIS 桌面端保存的 .rgis：仍应从 transparency / labels / Single 还原样式 / 2) Strip dsh_style to simulate external RustGIS desktop .rgis: still reconstruct style from transparency, labels, and Single
   delete rl.dsh_style
   const parsedPlain = await parseRgisProject(JSON.stringify(doc))
   assert.equal(parsedPlain.layers[0].visualStyle?.presetId, 'custom')
@@ -547,7 +547,7 @@ test('visualStyle 与 .rgis 双向联动：无损还原预设/色板 + 兼容标
   assert.equal(parsedPlain.layers[0].visualStyle?.strokeColor, '#ec4899')
 })
 
-test('chartSymbol（叠加图表符号）与 .rgis 双向无损往返', async () => {
+test('chartSymbol（叠加图表符号）与 .rgis 双向无损往返 / Lossless two-way round-trip for chartSymbol (overlay chart symbols) and .rgis', async () => {
   const poly = makeResultLayer({
     id: 'poly_chart',
     name: '调研区域',
@@ -588,7 +588,7 @@ test('chartSymbol（叠加图表符号）与 .rgis 双向无损往返', async ()
   assert.deepEqual(parsed.layers[0].chartSymbol, poly.chartSymbol)
 })
 
-test('toRgisRamp 与分级导出：所有色带均严格映射至 RustGIS 合法 ColorRamp 枚举，杜绝 unknown variant', async () => {
+test('toRgisRamp 与分级导出：所有色带均严格映射至 RustGIS 合法 ColorRamp 枚举，杜绝 unknown variant / toRgisRamp and graduated export: map all color ramps strictly to valid RustGIS ColorRamp enums without unknown variants', async () => {
   const allInputs = [
     'ylorrd', 'gnbu', 'ylgn', 'purples', 'bluered', 'greys', 'turbo', 'viridis',
     'blues', 'greens', 'oranges', 'reds', 'spectral', 'set2', 'custom', 'unknown-ramp', '',
@@ -631,7 +631,7 @@ test('toRgisRamp 与分级导出：所有色带均严格映射至 RustGIS 合法
   assert.equal(doc.maps[0].layers[0].renderer.Graduated.ramp, 'Ember')
 })
 
-test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打包后自动清理、支持免解压与异地解压导入', async () => {
+test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打包后自动清理、支持免解压与异地解压导入 / format=zip portable archive: stage data/ and .rgis under work/temp, auto-clean after zipping, and support direct or unpacked import', async () => {
   const workDir = mkdtempSync(join(tmpdir(), 'dsh-work-zip-'))
   const unpackDir = mkdtempSync(join(tmpdir(), 'dsh-unpack-zip-'))
   try {
@@ -695,7 +695,7 @@ test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打
 
     const pt = makeResultLayer({
       id: 'l_pt',
-      name: '省份统计', // 故意重名，验证 data/ 下自动去重
+      name: '省份统计', // 故意重名，验证 data/ 下自动去重 / Intentional duplicate name to verify automatic deduplication under data/
       source: 'draw',
       geojson: {
         type: 'FeatureCollection',
@@ -711,22 +711,22 @@ test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打
     )
     assert.equal(exported.format, 'zip')
     assert.ok(exported.pkgBytes && exported.pkgBytes.byteLength > 0)
-    // work/temp 临时组装目录已自动清理，无残留
+    // work/temp 临时组装目录已自动清理，无残留 / Temporary staging directory work/temp is auto-cleaned without residue
     assert.equal(existsSync(join(workDir, 'temp')), false)
 
-    // 区分工程 .zip 与普通 Shapefile .zip
+    // 区分工程 .zip 与普通 Shapefile .zip / Distinguish project .zip from plain Shapefile .zip
     assert.equal(isRgisZipBuffer(exported.pkgBytes), true)
     const fakeShpZip = zipSync({ 'roads.shp': strToU8('shp'), 'roads.dbf': strToU8('dbf') })
     assert.equal(isRgisZipBuffer(fakeShpZip), false)
 
-    // 校验压缩包目录结构：含 .rgis + data/*.geojson（重名已去重）
+    // 校验压缩包目录结构：含 .rgis + data/*.geojson（重名已去重） / Verify archive layout: contains .rgis + data/*.geojson (duplicate names deduplicated)
     const entries = unzipSync(exported.pkgBytes)
     const keys = Object.keys(entries).sort()
     assert.ok(keys.includes('华东分析.rgis'))
     const dataKeys = keys.filter((k) => k.startsWith('data/') && k.endsWith('.geojson'))
     assert.equal(dataKeys.length, 2)
 
-    // 校验 .rgis 内容严格对齐 RustGIS 桌面端规范（dataset.source 相对路径 + 内嵌要素 + 合法 ColorRamp/labels）
+    // 校验 .rgis 内容严格对齐 RustGIS 桌面端规范（dataset.source 相对路径 + 内嵌要素 + 合法 ColorRamp/labels） / Verify .rgis conforms strictly to RustGIS desktop spec (relative dataset.source + embedded features + valid ColorRamp/labels)
     const doc = JSON.parse(exported.rgisJson)
     const rgisPoly = doc.maps[0].layers.find((l) => l.dataset.geometry_type === 'Polygon')
     assert.ok(rgisPoly)
@@ -736,14 +736,14 @@ test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打
     assert.equal(rgisPoly.renderer.Graduated.ramp, 'Ember')
     assert.equal(rgisPoly.labels.halo, true)
 
-    // 路径 1：免解压直接打开 .zip
+    // 路径 1：免解压直接打开 .zip / Path 1: open .zip directly without extracting
     const direct = await parseRgisProject(exported.pkgBytes)
     assert.equal(direct.layers.length, 2)
     assert.equal(direct.layers[0].thematic?.field, '亩产')
     assert.equal(direct.layers[0].chartSymbol?.type, 'bar')
     assert.equal(direct.layers[0].visualStyle?.labelField, '名称')
 
-    // 路径 2：解压到另一工作空间目录后读取（并验证清空 features 后仍能沿 data/ 相对路径还原）
+    // 路径 2：解压到另一工作空间目录后读取（并验证清空 features 后仍能沿 data/ 相对路径还原） / Path 2: unpack into another directory and load (verifying restoration via relative data/ path when embedded features are cleared)
     mkdirSync(join(unpackDir, 'data'), { recursive: true })
     for (const [k, v] of Object.entries(entries)) {
       writeFileSync(join(unpackDir, k), v)
@@ -760,7 +760,7 @@ test('format=zip 便携压缩包：在 work/temp 下组装 data/ 与 .rgis、打
   }
 })
 
-test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支持覆盖清理旧 data/ 文件与完整还原', async () => {
+test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支持覆盖清理旧 data/ 文件与完整还原 / Create {name}_duckmap folder, clean orphaned data/ files on overwrite, and restore completely', async () => {
   const workDir = mkdtempSync(join(tmpdir(), 'dsh-ws-save-'))
   try {
     const poly = makeResultLayer({
@@ -804,7 +804,7 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
       },
     })
 
-    // 首次保存：包含 2 个图层
+    // 首次保存：包含 2 个图层 / Initial save: includes 2 layers
     const saved1 = await saveRgisProjectToWorkspace({ layers: [poly, stalePt], navigate: null }, workDir, {
       projectName: '宁夏调研',
     })
@@ -818,7 +818,7 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
     assert.equal(existsSync(join(saved1.projectDir, 'data/宁夏县区.geojson')), true)
     assert.equal(existsSync(join(saved1.projectDir, 'data/旧站点.geojson')), true)
 
-    // 覆盖保存（删除了「旧站点」）：应清理旧 data/ 下已删图层的孤立文件
+    // 覆盖保存（删除了「旧站点」）：应清理旧 data/ 下已删图层的孤立文件 / Overwrite save (after removing "旧站点"): clean up orphaned file under data/
     const saved = await saveRgisProjectToWorkspace({ layers: [poly], navigate: null }, workDir, {
       projectName: '宁夏调研',
       basemap: { id: 'amap-img' },
@@ -832,7 +832,7 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
     assert.equal(existsSync(join(saved.projectDir, 'data/旧站点.geojson')), false)
     assert.equal(saved.message, '已保存「宁夏调研」至 ' + join(workDir, '宁夏调研_duckmap') + '（宁夏调研.rgis 及 data/，共 1 个图层）')
 
-    // 名称含文件名不支持的字符：目录和文件名被清理，提示里仍写用户输入的名称并说明实际使用的名字
+    // 名称含文件名不支持的字符：目录和文件名被清理，提示里仍写用户输入的名称并说明实际使用的名字 / Name with invalid filename chars: sanitize dir/file names while quoting user input and actual filename in message
     const savedOdd = await saveRgisProjectToWorkspace({ layers: [poly], navigate: null }, workDir, {
       projectName: '宁夏 调研.v2',
     })
@@ -849,7 +849,7 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
     assert.equal(doc.maps[0].layers[0].dataset.features.length, 1)
     assert.equal(doc.maps[0].layers[0].labels.halo, true)
 
-    // 模拟重开该单文件夹中的 .rgis（清空内嵌 features 验证 data/ 相对路径读取）
+    // 模拟重开该单文件夹中的 .rgis（清空内嵌 features 验证 data/ 相对路径读取） / Simulate reopening .rgis from project folder (clear embedded features to verify relative data/ loading)
     doc.maps[0].layers[0].dataset.features = []
     const reloaded = await parseRgisProject(JSON.stringify(doc), { baseDir: saved.projectDir })
     assert.equal(reloaded.layers.length, 1)
@@ -863,8 +863,8 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
   }
 })
 
-test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS Paper 兼容及 replace/merge 底图语义', async () => {
-  // 1) 天地图底图：即使传入真实密钥，也绝不泄露，且保留 {tk} 占位模板
+test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS Paper 兼容及 replace/merge 底图语义 / metadata.dsh.basemap round-trip, token redaction (preserving {tk} for Tianditu), RustGIS Paper compatibility, and replace/merge basemap semantics', async () => {
+  // 1) 天地图底图：即使传入真实密钥，也绝不泄露，且保留 {tk} 占位模板 / 1) Tianditu basemap: never leak real key and preserve {tk} placeholder template
   assert.equal(
     sanitizeBasemapUrl('https://t0.tianditu.gov.cn/DataServer?T=vec_w&x={x}&y={y}&l={z}&tk=REAL_SECRET_TK_999'),
     'https://t0.tianditu.gov.cn/DataServer?T=vec_w&x={x}&y={y}&l={z}&tk={tk}',
@@ -894,7 +894,7 @@ test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS P
   assert.equal(parsedTdt.basemap?.id, 'tianditu-vec')
   assert.equal(parsedTdt.basemap?.crs, 'WGS84')
 
-  // 2) 自定义 default baseTileUrl（带 Basic Auth 与私有 key）：脱敏且自动识别 WGS84
+  // 2) 自定义 default baseTileUrl（带 Basic Auth 与私有 key）：脱敏且自动识别 WGS84 / 2) Custom default baseTileUrl (with Basic Auth and private key): redact secrets and detect WGS84
   const customMeta = buildRgisBasemapMeta(
     { id: 'default' },
     'https://u:p@tiles.mycorp.local/{z}/{x}/{y}.png?apikey=TOPSECRET&v=2',
@@ -905,7 +905,7 @@ test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS P
   assert.ok(!customMeta?.url?.includes('u:p'))
   assert.ok(customMeta?.url?.includes('v=2'))
 
-  // 3) OSM Liberty 矢量样式底图往返
+  // 3) OSM Liberty 矢量样式底图往返 / 3) OSM Liberty vector style basemap round-trip
   const expOsm = await serializeRgisProject(emptyWebgisState(), {
     projectName: 'OsmProj',
     format: 'rgis',
@@ -916,7 +916,7 @@ test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS P
   assert.equal(parsedOsm.basemap?.kind, 'style')
   assert.equal(parsedOsm.basemap?.crs, 'WGS84')
 
-  // 4) applyRgisProjectToState：merge 保留当前底图，replace 恢复工程底图并递增 seq
+  // 4) applyRgisProjectToState：merge 保留当前底图，replace 恢复工程底图并递增 seq / 4) applyRgisProjectToState: merge keeps current basemap; replace restores project basemap and bumps seq
   const targetState = emptyWebgisState()
   targetState.basemap = { seq: 5, id: 'esri-imagery', kind: 'raster', crs: 'WGS84', source: 'client' }
   const deps = { seqs: { importSeq: 0, navigateSeq: 0, basemapSeq: 2 }, dropLayerResources: () => {} }
@@ -934,7 +934,7 @@ test('metadata.dsh.basemap 往返、脱敏（天地图保留 {tk}）、RustGIS P
   assert.equal(deps.seqs.basemapSeq, 6)
 })
 
-/** 构造模拟 Cordis 4.1 严格 inject 护栏的 Proxy ctx：直接读未声明服务属性即抛错，只能经 ctx.get(name) 读取。 */
+/** 构造模拟 Cordis 4.1 严格 inject 护栏的 Proxy ctx：直接读未声明服务属性即抛错，只能经 ctx.get(name) 读取。 / Build a Proxy ctx simulating Cordis 4.1 strict inject guard: direct undeclared service property access throws; must use ctx.get(name). */
 function makeStrictCordisCtx(services) {
   const target = {
     logger: { info() {}, warn() {}, error() {} },
@@ -950,7 +950,7 @@ function makeStrictCordisCtx(services) {
   })
 }
 
-test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录优先、拒绝 DSH 内部目录且绝不回退 process.cwd()', async () => {
+test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录优先、拒绝 DSH 内部目录且绝不回退 process.cwd() / Prioritize workspace root, reject internal DSH directories, and never fall back to process.cwd()', async () => {
   const dirWorkspace = mkdtempSync(join(tmpdir(), 'dsh-ws-root-'))
   const dirAgentSub = mkdtempSync(join(tmpdir(), 'dsh-agent-cd-sub-'))
   const dirSession = mkdtempSync(join(tmpdir(), 'dsh-session-cwd-'))
@@ -960,11 +960,11 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
   const dirDefault = mkdtempSync(join(tmpdir(), 'dsh-default-cwd-'))
   const fakeInternalDir = join(tmpdir(), 'fake-home', '.dsh', 'sessions', 'sess-internal')
   try {
-    // 0) 内部目录护栏校验
+    // 0) 内部目录护栏校验 / 0) Internal DSH directory guard check
     assert.equal(isInternalDshDir(fakeInternalDir), true)
     assert.equal(isInternalDshDir(dirWorkspace), false)
 
-    // 1) workspaceRegistry 优先于运行期 cd 后的 agents+workingDirectory.ensure
+    // 1) workspaceRegistry 优先于运行期 cd 后的 agents+workingDirectory.ensure / 1) workspaceRegistry takes priority over runtime-cd agents + workingDirectory.ensure
     const ctx1 = makeStrictCordisCtx({
       workspaceRegistry: { list: () => [{ path: dirWorkspace, sessionIds: ['s1'] }] },
       sessions: { get: (id) => (id === 's1' ? { header: { cwd: dirSession } } : undefined) },
@@ -977,7 +977,7 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
       source: 'workspace-registry',
     })
 
-    // 2) workspaceRegistry 未命中时，sessions.get(id).header.cwd 优先于 workingDirectory.ensure
+    // 2) workspaceRegistry 未命中时，sessions.get(id).header.cwd 优先于 workingDirectory.ensure / 2) When workspaceRegistry misses, sessions.get(id).header.cwd takes priority over workingDirectory.ensure
     const ctx2 = makeStrictCordisCtx({
       agents: { get: (id) => (id === 's2' ? { id } : undefined) },
       sessions: { get: (id) => (id === 's2' ? { header: { cwd: dirSession } } : undefined) },
@@ -990,7 +990,7 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
     })
     assert.equal(await readSessionTitleSafe(ctx2, 's2'), '北京专题分析')
 
-    // 3) sessionQuery.observeSession(id)：优先 header.cwd（非 projection），且释放 observation
+    // 3) sessionQuery.observeSession(id)：优先 header.cwd（非 projection），且释放 observation / 3) sessionQuery.observeSession(id): prefer header.cwd over projection and dispose observation
     let disposed = false
     const ctx3 = makeStrictCordisCtx({
       sessionQuery: {
@@ -1009,7 +1009,7 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
     })
     assert.equal(disposed, true)
 
-    // 4) 前 3 项未命中或指向 DSH 内部目录（~/.dsh/sessions/...）时，自动跳过并落到有效源
+    // 4) 前 3 项未命中或指向 DSH 内部目录（~/.dsh/sessions/...）时，自动跳过并落到有效源 / 4) Skip when top 3 sources miss or point to internal DSH dir (~/.dsh/sessions/...) and fall back to valid source
     const ctx4 = makeStrictCordisCtx({
       sessions: { get: () => ({ header: { cwd: fakeInternalDir } }) },
       agents: { get: (id) => (id === 's4' ? { id } : undefined) },
@@ -1020,7 +1020,7 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
       source: 'agent-workdir',
     })
 
-    // 5) 客户端 cwd 提示（仅接受真实存在的绝对路径且非内部目录）；非法/内部提示回退到 defaultDirectory
+    // 5) 客户端 cwd 提示（仅接受真实存在的绝对路径且非内部目录）；非法/内部提示回退到 defaultDirectory / 5) Client cwd hint (only existing non-internal absolute paths); invalid/internal hints fall back to defaultDirectory
     const ctx5 = makeStrictCordisCtx({
       workingDirectory: { defaultDirectory: dirDefault },
     })
@@ -1037,14 +1037,14 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
       source: 'default-directory',
     })
 
-    // 6) 全部未命中（且无有效默认目录）时返回 undefined，绝不静默返回 process.cwd()
+    // 6) 全部未命中（且无有效默认目录）时返回 undefined，绝不静默返回 process.cwd() / 6) Return undefined when all sources miss (and defaultDirectory is invalid); never silently return process.cwd()
     const ctxEmpty = makeStrictCordisCtx({
       workingDirectory: { defaultDirectory: fakeInternalDir },
     })
     assert.equal(await resolveSessionWorkDirDetailed(ctxEmpty, 's-none'), undefined)
     assert.equal(await resolveSessionWorkDir(ctxEmpty, ''), undefined)
 
-    // 7) 联合 saveRgisProjectToWorkspace 端到端验证：解析到会话工作区目录后创建 {项目名}_duckmap/
+    // 7) 联合 saveRgisProjectToWorkspace 端到端验证：解析到会话工作区目录后创建 {项目名}_duckmap/ / 7) End-to-end check with saveRgisProjectToWorkspace: resolve session workDir and create {name}_duckmap/
     const resolvedWorkDir = await resolveSessionWorkDir(ctx2, 's2')
     const layer = makeResultLayer({
       id: 'ws_save_layer',

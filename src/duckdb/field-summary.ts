@@ -4,7 +4,7 @@ import type { DuckDbEngine } from './engine.js'
 import { quoteIdent, normalizeValue, DUCK_RID } from './geometry.js'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
-/** 单字段统计下推，只读取聚合结果；绝不把全表转换为 JS 行。 */
+/** 单字段统计下推，只读取聚合结果；绝不把全表转换为 JS 行。 / Push down single-field summary statistics, reading only aggregated results without ever materializing full-table JS rows. */
 export async function summarizeFullField(engine: DuckDbEngine, layer: GisLayer, field: string, stat: string): Promise<JsonValue> {
   if (!layer.duckTable) throw new Error('图层只有抽样，完整数据不可用，请重新加载')
   const columns = await engine.describe(layer.duckTable)
@@ -18,7 +18,7 @@ export async function summarizeFullField(engine: DuckDbEngine, layer: GisLayer, 
     const rows = await engine.run(`SELECT ${text} AS v FROM ${source} WHERE ${present} GROUP BY 1 ${order} LIMIT 20`)
     return rows.map(r => String(r.v))
   }
-  // 与本地 Number() 对齐空白为 0，非有限数不进入数值统计。
+  // 与本地 Number() 对齐空白为 0，非有限数不进入数值统计。 / Align with JS `Number()`: whitespace-only strings map to 0, and non-finite values are excluded from numeric stats.
   const n = `CASE WHEN trim(CAST(${c} AS VARCHAR)) = '' THEN 0 ELSE TRY_CAST(${c} AS DOUBLE) END`
   const numeric = `CASE WHEN isfinite(${n}) THEN ${n} END`
   const expr = stat === 'count' ? 'count(*)'

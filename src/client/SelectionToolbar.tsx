@@ -11,6 +11,12 @@
  * - 测量：点击激活/结束测距测面（与空间选择互斥）
  * - 清空选择：清空全部图层的选中要素，并将鼠标复位为默认平移
  * - Esc：拖拽中取消当前手势；非拖拽时退出选择模式回到平移
+ *
+ * Left-docked "Map Tools" bar (mounted via MapLibre IControl at top-left below NavigationControl)
+ * + real-time SVG box/lasso drawing overlay + bottom gesture hint pill.
+ * - Collapsed by default into a compact toolbox button (shows badge/dot when features are selected or a tool is active)
+ * - Expands into Pan, Spatial Select (Point / Box / Lasso flyout), Select by Attributes, Measure, Clear, Zoom to Selection, and Attribute Table
+ * - Esc cancels active drag or returns to default pan mode
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,34 +26,34 @@ import type { WebgisT } from './webgis-i18n.js'
 import type { MapInteractionMode, SpatialSelectMode } from './use-map-selection.js'
 import styles from './selection.module.css'
 
-/** 拉框 / 套索松手后回调给上层的空间查询载荷。 */
+/** 拉框 / 套索松手后回调给上层的空间查询载荷。 / Spatial query payload passed to parent when box/lasso drag ends. */
 export interface SpatialDragResult {
   kind: 'box' | 'lasso'
-  /** 屏幕像素外接框 [[minX, minY], [maxX, maxY]]。 */
+  /** 屏幕像素外接框 [[minX, minY], [maxX, maxY]]。 / Screen pixel bounding box [[minX, minY], [maxX, maxY]]. */
   screenBbox: [[number, number], [number, number]]
-  /** 屏幕像素顶点（拉框 4 角；套索闭合顶点序列）。 */
+  /** 屏幕像素顶点（拉框 4 角；套索闭合顶点序列）。 / Screen pixel vertices (4 corners for box; closed vertex ring for lasso). */
   screenPolygon: Array<[number, number]>
-  /** 当前地图坐标系下的闭合地理多边形（高德 GCJ-02 底图需由上层转 WGS-84）。 */
+  /** 当前地图坐标系下的闭合地理多边形（高德 GCJ-02 底图需由上层转 WGS-84）。 / Closed geographic polygon in current map CRS (caller converts GCJ-02 to WGS-84 if needed). */
   mapPolygon: Polygon
-  /** 修饰键决定的集合组合方式：默认 new；Shift=add；Ctrl/Cmd=remove。 */
+  /** 修饰键决定的集合组合方式：默认 new；Shift=add；Ctrl/Cmd=remove。 / Selection combine mode from modifier keys: default 'new'; Shift='add'; Ctrl/Cmd='remove'. */
   combineMode: 'new' | 'add' | 'remove'
 }
 
 export interface SelectionToolbarProps {
-  /** MapLibre 地图实例（传 state 或在地图就绪后触发重渲染即可自动挂载 IControl）。 */
+  /** MapLibre 地图实例（传 state 或在地图就绪后触发重渲染即可自动挂载 IControl）。 / MapLibre map instance (mounts IControl automatically once ready). */
   map: MapLibreMap | null
-  /** 当前会话 id（切换/新开会话时自动复位为默认收起态）。 */
+  /** 当前会话 id（切换/新开会话时自动复位为默认收起态）。 / Current session ID (resets toolbar to collapsed on session switch). */
   sessionId?: string
-  /** 地图容器实时宽度（px），用于工具提示条窄屏自动收起与拉宽自动展开。 */
+  /** 地图容器实时宽度（px），用于工具提示条窄屏自动收起与拉宽自动展开。 / Real-time map container width (px) for auto-collapsing/expanding gesture hints. */
   mapWidth?: number
-  /** 地图容器实时高度（px）。 */
+  /** 地图容器实时高度（px）。 / Real-time map container height (px). */
   mapHeight?: number
   mode: MapInteractionMode
   lastSpatialMode: SpatialSelectMode
   totalSelected: number
-  /** 测量工具是否处于激活态。 */
+  /** 测量工具是否处于激活态。 / Whether the measure tool is active. */
   measuring?: boolean
-  /** 底部属性浮窗是否打开（决定底部手势提示胶囊是否上移避让）。 */
+  /** 底部属性浮窗是否打开（决定底部手势提示胶囊是否上移避让）。 / Whether the bottom attribute drawer is open (raises bottom gesture hint pill). */
   bottomDrawerOpen?: boolean
   t?: WebgisT
   onModeChange: (mode: MapInteractionMode) => void
@@ -59,7 +65,7 @@ export interface SelectionToolbarProps {
   onToggleBottomDrawer?: () => void
 }
 
-/** 轻量 MapLibre 原生 IControl 容器，将 React 图标栏挂载进 .maplibregl-ctrl-top-left。 */
+/** 轻量 MapLibre 原生 IControl 容器，将 React 图标栏挂载进 .maplibregl-ctrl-top-left。 / Lightweight MapLibre IControl container that portals the React toolbar into .maplibregl-ctrl-top-left. */
 class PortalControl implements IControl {
   private container: HTMLDivElement | null = null
   private readonly onMount: (el: HTMLDivElement | null) => void
@@ -84,9 +90,9 @@ class PortalControl implements IControl {
   }
 }
 
-// ---- 内联 SVG 图标（对齐 RustGIS 视觉语言，零外部图标库依赖） ----
+// ---- 内联 SVG 图标（对齐 RustGIS 视觉语言，零外部图标库依赖） / Inline SVG icons (aligned with RustGIS visual style, zero external icon dependencies) ----
 
-/** 地图工具箱总开关图标（折叠/展开入口）。 */
+/** 地图工具箱总开关图标（折叠/展开入口）。 / Map toolbox master toggle icon (collapse/expand entry). */
 function ToolboxIcon(): JSX.Element {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -152,7 +158,7 @@ function AttrSelectIcon(): JSX.Element {
   )
 }
 
-/** 尺子 / 测距图标（合入左侧地图工具栏）。 */
+/** 尺子 / 测距图标（合入左侧地图工具栏）。 / Ruler / measure icon (integrated into left map toolbar). */
 function MeasureIcon(): JSX.Element {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -231,9 +237,9 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
 
   const isEn = t?.('meta.lang') === 'en'
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null)
-  /** 默认收起为单一「地图工具」图标；点击后平滑下拉展开工具列表。 */
+  /** 默认收起为单一「地图工具」图标；点击后平滑下拉展开工具列表。 / Collapsed into a single "Map Tools" icon by default; smoothly expands tool list on click. */
   const [expanded, setExpanded] = useState(false)
-  /** 展开动画完成后开启 overflow:visible，防止右侧空间选择子菜单被裁切。 */
+  /** 展开动画完成后开启 overflow:visible，防止右侧空间选择子菜单被裁切。 / Enable overflow:visible after expand animation finishes so right spatial flyout is not clipped. */
   const [overflowVisible, setOverflowVisible] = useState(false)
   const [flyoutOpen, setFlyoutOpen] = useState(false)
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -251,14 +257,14 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
   const measuringRef = useRef(measuring)
   measuringRef.current = measuring
 
-  // 切换或新开会话时自动收起工具栏并关闭弹出子菜单
+  // 切换或新开会话时自动收起工具栏并关闭弹出子菜单 / Auto-collapse toolbar and close flyout on session switch
   useEffect(() => {
     setExpanded(false)
     setOverflowVisible(false)
     setFlyoutOpen(false)
   }, [sessionId])
 
-  // 展开动画结束后才允许子菜单溢出，收起瞬间立刻切回 overflow:hidden 并关子菜单
+  // 展开动画结束后才允许子菜单溢出，收起瞬间立刻切回 overflow:hidden 并关子菜单 / Allow flyout overflow only after expand animation finishes; revert to overflow:hidden immediately on collapse
   useEffect(() => {
     if (!expanded) {
       setOverflowVisible(false)
@@ -269,7 +275,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     return () => window.clearTimeout(timer)
   }, [expanded])
 
-  // 1) 挂载 MapLibre 原生 top-left IControl（紧贴 NavigationControl 下方）
+  // 1) 挂载 MapLibre 原生 top-left IControl（紧贴 NavigationControl 下方） / Mount native MapLibre top-left IControl (right below NavigationControl)
   useEffect(() => {
     if (!map) {
       setPortalHost(null)
@@ -278,12 +284,12 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     const ctrl = new PortalControl(setPortalHost)
     map.addControl(ctrl, 'top-left')
     return () => {
-      try { map.removeControl(ctrl) } catch { /* map 已卸载 */ }
+      try { map.removeControl(ctrl) } catch { /* map 已卸载 / map already unmounted */ }
       setPortalHost(null)
     }
   }, [map])
 
-  // 2) 同步地图交互态：拉框/套索禁用 dragPan 与 boxZoom，平移/点选恢复；统一管理光标避免测量切入时被旧 cleanup 清空
+  // 2) 同步地图交互态：拉框/套索禁用 dragPan 与 boxZoom，平移/点选恢复；统一管理光标避免测量切入时被旧 cleanup 清空 / Sync map interaction state: disable dragPan & boxZoom in box/lasso mode, restore in pan/point mode, and manage cursor
   useEffect(() => {
     if (!map) return
     const canvas = map.getCanvas()
@@ -296,7 +302,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         map.dragPan.enable()
         map.boxZoom.enable()
       }
-    } catch { /* 地图销毁期忽略 */ }
+    } catch { /* 地图销毁期忽略 / Ignore during map teardown */ }
 
     if (canvas) {
       canvas.style.cursor = measuring
@@ -312,12 +318,12 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
       try {
         map.dragPan.enable()
         map.boxZoom.enable()
-      } catch { /* 忽略 */ }
+      } catch { /* 忽略 / Ignore */ }
       if (canvas && !measuringRef.current) canvas.style.cursor = ''
     }
   }, [map, mode, measuring])
 
-  // 3) 拉框 / 套索指针事件（按住左键开启，松开左键闭合触发选择）+ Esc 取消
+  // 3) 拉框 / 套索指针事件（按住左键开启，松开左键闭合触发选择）+ Esc 取消 / Box & lasso pointer events (hold left button to draw, release to close & select) + Esc to cancel
   useEffect(() => {
     if (!map) return
     const isDragMode = mode === 'select-box' || mode === 'select-lasso'
@@ -547,7 +553,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* 顶部「地图工具」折叠/展开主图标按钮（默认收起） */}
+      {/* 顶部「地图工具」折叠/展开主图标按钮（默认收起） / Top "Map Tools" master collapse/expand button (collapsed by default) */}
       <button
         type="button"
         className={`${styles.ctrlBtn}${
@@ -571,7 +577,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         >
           <path d="M2 3.5 5 6.8 8 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-        {/* 收起态状态反馈：有选中显示计数角标，否则若有非平移工具激活显示状态点 */}
+        {/* 收起态状态反馈：有选中显示计数角标，否则若有非平移工具激活显示状态点 / Collapsed status feedback: show count badge if selected, or active dot if a non-pan tool is active */}
         {!expanded && totalSelected > 0 && <span className={styles.ctrlBadge}>{badgeText}</span>}
         {!expanded && totalSelected === 0 && hasActiveTool && (
           <span
@@ -581,14 +587,14 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         )}
       </button>
 
-      {/* 平滑下拉展开的工具清单 */}
+      {/* 平滑下拉展开的工具清单 / Smoothly expanding dropdown tool list */}
       <div
         className={`${styles.ctrlDrawer}${expanded ? ` ${styles.ctrlDrawerOpen}` : ''}${overflowVisible ? ` ${styles.ctrlDrawerOverflowVisible}` : ''}`}
         aria-hidden={!expanded}
       >
         <div className={styles.ctrlDivider} />
 
-        {/* 平移（默认鼠标状态） */}
+        {/* 平移（默认鼠标状态） / Pan (default cursor mode) */}
         <button
           type="button"
           className={`${styles.ctrlBtn}${mode === 'pan' && !measuring ? ` ${styles.ctrlBtnActive}` : ''}`}
@@ -604,7 +610,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           <PanIcon />
         </button>
 
-        {/* 空间选择（默认单击点选；悬停/点击展开点选/拉框/套索子菜单） */}
+        {/* 空间选择（默认单击点选；悬停/点击展开点选/拉框/套索子菜单） / Spatial Select (defaults to Point Select; hover/click opens Point/Box/Lasso flyout) */}
         <div
           className={styles.spatialAnchor}
           onMouseEnter={openFlyout}
@@ -652,7 +658,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           )}
         </div>
 
-        {/* 按属性选择 */}
+        {/* 按属性选择 / Select by Attributes */}
         <button
           type="button"
           className={styles.ctrlBtn}
@@ -667,7 +673,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           <AttrSelectIcon />
         </button>
 
-        {/* 测量（合入地图工具栏，尺子图标 + 激活态高亮） */}
+        {/* 测量（合入地图工具栏，尺子图标 + 激活态高亮） / Measure (integrated into map toolbar with ruler icon & active state) */}
         {onToggleMeasure && (
           <button
             type="button"
@@ -686,7 +692,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
 
         <div className={styles.ctrlDivider} />
 
-        {/* 清空选择（清空所有选中要素并复位为默认平移） */}
+        {/* 清空选择（清空所有选中要素并复位为默认平移） / Clear Selection (clears all selected features and returns to default pan) */}
         <button
           type="button"
           className={`${styles.ctrlBtn} ${styles.ctrlBtnDanger}`}
@@ -706,7 +712,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           {totalSelected > 0 && <span className={styles.ctrlBadge}>{badgeText}</span>}
         </button>
 
-        {/* 缩放至选中 */}
+        {/* 缩放至选中 / Zoom to Selection */}
         <button
           type="button"
           className={styles.ctrlBtn}
@@ -722,7 +728,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           <ZoomToSelIcon />
         </button>
 
-        {/* 可选：打开/收起底部选中属性表 */}
+        {/* 可选：打开/收起底部选中属性表 / Optional: toggle bottom selected-features attribute drawer */}
         {onToggleBottomDrawer && (
           <button
             type="button"
@@ -753,7 +759,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         : '单击要素以选择 · Shift 添加 · Ctrl/Cmd 移除 · Esc 取消')
       : ''
 
-  // 实时测量当前提示文字（中英文自适应）的自然宽度，保证窄地图下零溢出收起、拉宽即时恢复完整文字条
+  // 实时测量当前提示文字（中英文自适应）的自然宽度，保证窄地图下零溢出收起、拉宽即时恢复完整文字条 / Measure natural width of hint text (zh/en adaptive) so narrow maps collapse cleanly and wider maps restore the full pill
   useLayoutEffect(() => {
     if (!hintText) {
       setTipNaturalW(0)
@@ -769,7 +775,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
 
   const tipCollapsed = Boolean(hintText && mapWidth > 0 && tipNaturalW > 0 && mapWidth < tipNaturalW + 24)
 
-  // 地图拉宽恢复完整文字条或切换提示文案时自动关闭手动展开的气泡
+  // 地图拉宽恢复完整文字条或切换提示文案时自动关闭手动展开的气泡 / Auto-close manually opened popover when map widens enough or hint text changes
   useEffect(() => {
     if (!tipCollapsed) setTipPeekOpen(false)
   }, [tipCollapsed, hintText])
@@ -778,14 +784,14 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     <>
       {portalHost && createPortal(toolbarNode, portalHost)}
 
-      {/* 隐藏测量节点：实时获取完整提示条真实宽度 */}
+      {/* 隐藏测量节点：实时获取完整提示条真实宽度 / Hidden measurement node: measures natural width of the full gesture hint pill */}
       {hintText && (
         <span ref={tipMeasureRef} className={styles.gestureHintMeasure} aria-hidden="true">
           {hintText}
         </span>
       )}
 
-      {/* SVG 拉框 / 套索绘制覆层 */}
+      {/* SVG 拉框 / 套索绘制覆层 / SVG box & lasso drawing overlay */}
       {drag && (
         <svg className={styles.dragSvgOverlay} aria-hidden="true">
           {drag.kind === 'box' ? (
@@ -805,7 +811,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         </svg>
       )}
 
-      {/* 地图底部手势提示：宽屏显示完整胶囊，窄屏自动收起为 28×28 ⓘ 图标按钮（点击/悬停可看完整提示） */}
+      {/* 地图底部手势提示：宽屏显示完整胶囊，窄屏自动收起为 28×28 ⓘ 图标按钮（点击/悬停可看完整提示） / Bottom gesture hint: full pill on wide screens, auto-collapses to 28x28 ⓘ button on narrow screens */}
       {hintText && (tipCollapsed ? (
         <div
           className={`${styles.gestureHintCollapsedWrap}${bottomDrawerOpen ? ` ${styles.gestureHintCollapsedWrapRaised}` : ''}`}

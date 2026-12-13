@@ -15,6 +15,9 @@ interface OverlayService {
 /**
  * WebGIS 插件配置卡片内的「叠加地图服务」子区：管理 WMTS / WMS / XYZ 光栅叠加层。
  * 列表（名称 + 类型 + 可见性开关 + 删除）+ 添加表单。数据走 /webgis/services 三路由（全局）。
+ *
+ * "Overlay map services" subsection inside the WebGIS plugin config card: manages WMTS / WMS / XYZ raster overlays.
+ * List (name + type + visibility toggle + delete) plus an add form. Data flows through the three global /webgis/services routes.
  */
 export function OverlayServicesSection({ t }: { t: WebgisT }) {
   const [open, setOpen] = useState(false)
@@ -38,7 +41,7 @@ export function OverlayServicesSection({ t }: { t: WebgisT }) {
       const body = (await res.json().catch(() => null)) as { services?: OverlayService[] } | null
       if (res.ok && body?.services) setServices(body.services)
     } catch {
-      // 网络错误忽略
+      // 网络错误忽略 / Ignore network errors
     } finally {
       setLoading(false)
     }

@@ -12,10 +12,25 @@
  * `result_<n>` 具名图层。注册表状态按会话隔离（`stateFor(exec.agent?.id)` 解析到
  * 该会话自己的注册表，互不串扰）；变更注册表的工具 `isConcurrencySafe: false`
  * （调度器串行化写），重操作设 `timeoutMs` 兜底。
+ *
+ * dsh-duckmap GIS tool layer: exposes geo-processing vector operations as DSH-callable tools.
+ *
+ * The file is split by functional domain (pure refactor, zero behavior/tool-registration changes):
+ * - `geo-tools-runtime.ts`: createGeoToolRuntime(stateFor, hooks?) provides cross-domain session resolution,
+ *   layer output, display/style switching, and shared schema text without depending on ctx;
+ * - `geo-*-tools.ts` (construct/overlay/query/vector/stats/layer/info): each domain's register*Tools(ctx, rt);
+ * - this file keeps only the global system-prompt discipline section (#6, unchanged) plus wiring the seven domains.
+ *
+ * Tools operate on a source-agnostic layer registry: `dataset` is the base dataset layer and result tools produce
+ * named `result_<n>` layers. Registry state is isolated per session (`stateFor(exec.agent?.id)` resolves that
+ * session's own registry), tools that mutate it use `isConcurrencySafe: false` (serialized writes), and heavy
+ * operations set `timeoutMs` as a safety net.
  */
 import type { Context } from '@deepseek-ai/cordis'
 // 仅类型副作用：把 systemPrompt 服务并进 Context 的模块增补（值 import 会被 tsdown purity 拒绝）。
 // 过去这条增补靠 dsh-agent 的传递依赖被顺带加载，依赖树收敛后必须显式引入。
+// Type-only side effect: merges the systemPrompt service into Context (a value import is rejected by tsdown purity).
+// Previously pulled in transitively via dsh-agent; the consolidated dependency tree requires an explicit import.
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { createGeoToolRuntime } from './geo-tools-runtime.js'
 import type { GeoRegistryState, GeoToolDeps, LayerLifecycleHooks } from './geo-tools-runtime.js'
@@ -30,7 +45,7 @@ import { registerBasemapTools } from './basemap-tools.js'
 import { registerLayerTools } from './geo-layer-tools.js'
 import { registerInfoTools } from './geo-info-tools.js'
 
-// 拆分后仍从 geo-tools 具名导出原接口（兼容外部 import './geo-tools.js' 的类型引用）。
+// 拆分后仍从 geo-tools 具名导出原接口（兼容外部 import './geo-tools.js' 的类型引用）。 / Re-export the original interfaces by name after the split (keeps external type imports of './geo-tools.js' working).
 export type { GeoRegistryState, LayerLifecycleHooks } from './geo-tools-runtime.js'
 
 export function registerGeoTools(
@@ -41,6 +56,9 @@ export function registerGeoTools(
 ): void {
   // #6 工具约束纪律：注册为全局系统提示段（order 150 ∈ 工具引导 100–199），所有 agent 组装提示词时都带上。
   // 插件级 ctx 作用域 → 全局生效；防 AI 幻觉工具名、假装执行、以及"尝试-失败-再尝试"死循环。
+  // #6 Tool discipline: registered as a global system-prompt section (order 150 within the 100-199 tool-guidance band),
+  // present whenever any agent assembles its prompt. Plugin-scoped ctx applies globally; prevents hallucinated tool
+  // names, pretended execution, and "try-fail-retry" loops.
   const discipline = {
     name: 'dsh-duckmap:tool-discipline',
     order: 150,
@@ -61,30 +79,30 @@ export function registerGeoTools(
       '11. 语言跟随：回复（包括对用户可见的推理/思考过程）一律使用「用户输入所用的语言」：中文问→中文答；英文问→英文答；除非用户明确要求，不得擅自切换语言或中英混排。',
     ].join('\n'),
   }
-  // 宿主 Cordis：服务必须经 ctx.inject 才能读取，直接 ctx.systemPrompt 会抛 "cannot get property ... without inject"。
+  // 宿主 Cordis：服务必须经 ctx.inject 才能读取，直接 ctx.systemPrompt 会抛 "cannot get property ... without inject"。 / Host Cordis: a service must be read through ctx.inject; accessing ctx.systemPrompt directly throws "cannot get property ... without inject".
   if (typeof ctx.inject === 'function') {
     ctx.inject(['systemPrompt'], (scoped) => {
       scoped.systemPrompt.section(discipline)
     })
   } else {
-    // 假 ctx / 宿主直接把服务挂在 ctx 上（如单测）：直接调用
+    // 假 ctx / 宿主直接把服务挂在 ctx 上（如单测）：直接调用 / Mock ctx / host exposes the service directly on ctx (e.g. unit tests): call it directly
     const manual = ctx as { systemPrompt?: { section?: (s: typeof discipline) => void } }
     if (manual.systemPrompt?.section) manual.systemPrompt.section(discipline)
   }
 
-  // 共享运行时：sess/pushResult/applyMode/applyStyle/COMMON/MODE_*/REMINDER/schema/text/RESULT_COLORS/hooks。
+  // 共享运行时：sess/pushResult/applyMode/applyStyle/COMMON/MODE_*/REMINDER/schema/text/RESULT_COLORS/hooks。 / Shared runtime: sess/pushResult/applyMode/applyStyle/COMMON/MODE_*/REMINDER/schema/text/RESULT_COLORS/hooks.
   const rt = createGeoToolRuntime(stateFor, hooks, deps)
 
-  // ---- 七个功能域（注册顺序与拆分前 registerGeoTools 大函数内一致）----
+  // ---- 七个功能域（注册顺序与拆分前 registerGeoTools 大函数内一致） / Seven tool domains (registration order matches the pre-split registerGeoTools) ----
   registerCreateTools(ctx, rt)
   registerConstructTools(ctx, rt)
   registerOverlayTools(ctx, rt)
   registerQueryTools(ctx, rt)
   registerVectorTools(ctx, rt)
   registerStatsTools(ctx, rt)
-  // 统计指数目录（通用体检 + 基尼/香农/Gi*）：纯新增，不改上面已有的空间统计工具。
+  // 统计指数目录（通用体检 + 基尼/香农/Gi*）：纯新增，不改上面已有的空间统计工具。 / Statistical index catalog (general diagnostics + Gini/Shannon/Gi*): purely additive, existing spatial statistics tools unchanged.
   registerIndexTools(ctx, rt)
-  // 底图矢量要素导出（当前视野 → 新图层）：需要 host 注入「请客户端提取」的回调。
+  // 底图矢量要素导出（当前视野 → 新图层）：需要 host 注入「请客户端提取」的回调。 / Basemap vector feature export (current viewport -> new layer): requires a host-injected "ask the client to extract" callback.
   registerBasemapTools(ctx, rt)
   registerLayerTools(ctx, rt)
   registerInfoTools(ctx, rt)

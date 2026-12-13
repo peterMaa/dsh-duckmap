@@ -43,6 +43,9 @@ function draftConnSignature(d: FormDraft): string {
 /**
  * 插件设置 → 「数据库源」子区：
  * 参考在线地图服务交互：先选数据库类型（PostgreSQL / DuckDB 文件）→ 填写配置 → 测试连接通过后才允许保存。
+ *
+ * Plugin settings → "Database Sources" subsection:
+ * Mirrors the online map service interaction: choose a database type (PostgreSQL / DuckDB file) → fill in the config → saving is allowed only after a successful connection test.
  */
 export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
   const [open, setOpen] = useState(false)

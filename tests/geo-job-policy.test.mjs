@@ -18,7 +18,7 @@ const pt = (x, y) => ({ type: 'Point', coordinates: [x, y] })
 const feat = (x, y) => ({ type: 'Feature', geometry: pt(x, y), properties: {} })
 const fc = (n) => ({ type: 'FeatureCollection', features: Array.from({ length: n }, (_, i) => feat(i * 0.001, i * 0.001)) })
 
-test('workerBudget：恒等于工具预算 − 余量（两者同源，不靠人记）', () => {
+test('workerBudget：恒等于工具预算 − 余量（两者同源，不靠人记） / worker budget is always the tool budget minus headroom, derived from one source instead of hand-copied numbers', () => {
   assert.equal(GEO_JOB_HEADROOM_MS, 2000)
   for (const v of Object.values(GEO_TOOL_TIMEOUTS)) {
     assert.equal(workerBudget(v), v - GEO_JOB_HEADROOM_MS, `${v} 的 worker 预算应为 ${v - 2000}`)
@@ -28,12 +28,12 @@ test('workerBudget：恒等于工具预算 − 余量（两者同源，不靠人
   assert.equal(workerBudget(GEO_TOOL_TIMEOUTS.local), 118_000)
 })
 
-test('workerBudget：极小预算不会算出 0 或负数（timer 会立刻误触发）', () => {
+test('workerBudget：极小预算不会算出 0 或负数（timer 会立刻误触发） / tiny budgets never produce zero or negative values that would trip timers instantly', () => {
   assert.ok(workerBudget(1000) >= 1)
   assert.ok(workerBudget(0) >= 1)
 })
 
-test('layerScale：抽样层必须取 totalCount，不能取 featureCount', () => {
+test('layerScale：抽样层必须取 totalCount，不能取 featureCount / sampled layers must use totalCount rather than featureCount', () => {
   // 抽样层：图上 5 万，真实 60 万 —— 用 featureCount 会把大任务判成小的
   assert.equal(layerScale({ featureCount: 50_000, totalCount: 600_000 }), 600_000)
   // 物化层：两者相等
@@ -41,7 +41,7 @@ test('layerScale：抽样层必须取 totalCount，不能取 featureCount', () =
   assert.equal(layerScale({ featureCount: 1234, totalCount: 1234 }), 1234)
 })
 
-test('estimateScale：各 job kind 的判据正确（双图层用 pairs）', () => {
+test('estimateScale：各 job kind 的判据正确（双图层用 pairs） / every job kind reports the right metric, with two-layer jobs using pairs', () => {
   const layer = (n) => ({ geojson: fc(n) })
   assert.equal(estimateScale({ kind: 'buffer', layer: layer(10), distance: 1, unit: 'meters' }), 10)
   assert.equal(estimateScale({ kind: 'simplify', layer: layer(7), tolerance: 0.1, highQuality: false }), 7)
@@ -57,7 +57,7 @@ test('estimateScale：各 job kind 的判据正确（双图层用 pairs）', () 
   assert.equal(estimateScale({ kind: 'kernelDensity', geojson: fc(12), radius: 1, cell: 1 }), 12)
 })
 
-test('shouldIsolate：阈值边界（恰好等于就走隔离，不是"大于"）', () => {
+test('shouldIsolate：阈值边界（恰好等于就走隔离，不是"大于"） / the threshold is inclusive: equal to the minimum isolates, not strictly greater', () => {
   const job = { kind: 'union', a: { geojson: fc(1) }, b: { geojson: fc(1) } }
   const min = GEO_JOB_GATE.union.min
   assert.equal(shouldIsolate(job, min).isolate, true, '恰好等于阈值应隔离')
@@ -65,7 +65,7 @@ test('shouldIsolate：阈值边界（恰好等于就走隔离，不是"大于"�
   assert.equal(shouldIsolate(job, min + 1).isolate, true)
 })
 
-test('阈值是实测标定的量级（回归守卫：别再把 buffer 设成 2 万、dissolve 设成 2 千）', () => {
+test('阈值是实测标定的量级（回归守卫：别再把 buffer 设成 2 万、dissolve 设成 2 千） / thresholds stay at measured orders of magnitude, guarding against 20k buffer and 2k dissolve', () => {
   // 实测：buffer 1000 面 272ms（极贵）而 dissolve 20k 面只要 9.9ms（极便宜）。
   // 首版凭"线性/二次方"的印象分档，两个方向都错了 30~80 倍。
   // 这条只钉**量级关系**，不钉具体数字 —— 重新标定后数字可变，但关系不该反。
@@ -79,7 +79,7 @@ test('阈值是实测标定的量级（回归守卫：别再把 buffer 设成 2 
     'localMoran 比 moran 贵得多（实测同规模差 100×），阈值必须更低')
 })
 
-test('shouldIsolate：双图层按 pairs 判 —— 只看单层会漏判', () => {
+test('shouldIsolate：双图层按 pairs 判 —— 只看单层会漏判 / two-layer jobs are judged by pairs, since judging one layer alone misses isolation', () => {
   const job = { kind: 'union', a: { geojson: fc(1) }, b: { geojson: fc(1) } }
   const min = GEO_JOB_GATE.union.min
   // 两层各 1000 要素 = 1e6 pairs，越过阈值
@@ -92,14 +92,14 @@ test('shouldIsolate：双图层按 pairs 判 —— 只看单层会漏判', () =
   assert.equal(shouldIsolate(job, 1000).isolate, false)
 })
 
-test('shouldIsolate：overrideMin 可覆盖阈值（测试用；生产不传）', () => {
+test('shouldIsolate：overrideMin 可覆盖阈值（测试用；生产不传） / overrideMin overrides the threshold for tests only and is never passed in production', () => {
   const job = { kind: 'buffer', layer: { geojson: fc(1) }, distance: 1, unit: 'meters' }
   assert.equal(shouldIsolate(job, 5).isolate, false, '默认 buffer 阈值 20000，5 不该隔离')
   assert.equal(shouldIsolate(job, 5, 5).isolate, true, '覆盖成 5 后应隔离')
   assert.equal(shouldIsolate(job, 5, 5).rule.min, GEO_JOB_GATE.buffer.min, 'rule 仍反映该 kind 的真实规则')
 })
 
-test('shouldIsolate：决策带可读理由（排障时能回答"为什么走了这条路"）', () => {
+test('shouldIsolate：决策带可读理由（排障时能回答"为什么走了这条路"） / decisions carry a readable reason that answers why this path was taken when debugging', () => {
   const job = { kind: 'moran', geojson: fc(1), field: 'x', options: {} }
   const yes = shouldIsolate(job, 999_999)
   const no = shouldIsolate(job, 1)
@@ -108,7 +108,7 @@ test('shouldIsolate：决策带可读理由（排障时能回答"为什么走了
   assert.equal(yes.scale, 999_999)
 })
 
-test('GEO_JOB_GATE：覆盖全部 16 个 job kind，且阈值都是正数', () => {
+test('GEO_JOB_GATE：覆盖全部 16 个 job kind，且阈值都是正数 / the gate table covers all 16 job kinds with positive thresholds', () => {
   const kinds = [
     'buffer', 'dissolve', 'simplify', 'clip', 'intersect', 'difference', 'union',
     'spatialJoin', 'selectByLocation', 'voronoi', 'regularGrid',
@@ -124,7 +124,7 @@ test('GEO_JOB_GATE：覆盖全部 16 个 job kind，且阈值都是正数', () =
   assert.equal(GEO_JOB_GATE.regularGrid.metric, 'cells', '规则格网的判据是格数，不是要素数')
 })
 
-test('规则格网：格数与 turf 的生成公式一致（复用它自己的 convertLength，不可能分叉）', () => {
+test('规则格网：格数与 turf 的生成公式一致（复用它自己的 convertLength，不可能分叉） / regular grid cell counts match the turf generation formula by reusing convertLength, so the two cannot diverge', () => {
   // 1° × 1° 的框、格边 0.1° → 10×10 = 100 格
   const cells = estimateScale({ kind: 'regularGrid', bbox: [0, 0, 1, 1], cellSize: 0.1, unit: 'degrees' })
   assert.equal(cells, 100)
@@ -133,14 +133,14 @@ test('规则格网：格数与 turf 的生成公式一致（复用它自己的 c
   assert.ok(km > cells * 100, `公里单位下格子应远多于度数单位（实际 ${km} vs ${cells}）`)
 })
 
-test('规则格网：格数门控用格数判，不是用图层要素数', () => {
+test('规则格网：格数门控用格数判，不是用图层要素数 / regular grid gating uses cell count, not layer feature count', () => {
   const d = shouldIsolate({ kind: 'regularGrid', bbox: [0, 0, 1, 1], cellSize: 1, unit: 'degrees' })
   assert.equal(d.rule.metric, 'cells')
   assert.equal(d.scale, 1, '1° 框 / 1° 格 = 1 格')
   assert.equal(d.isolate, false)
 })
 
-test('注册表：16 个走隔离的工具，timeoutMs 必须取自 GEO_TOOL_TIMEOUTS', () => {
+test('注册表：16 个走隔离的工具，timeoutMs 必须取自 GEO_TOOL_TIMEOUTS / all 16 isolated tools take timeoutMs from GEO_TOOL_TIMEOUTS', () => {
   // 这条是「预算同源」的守护测试：有人手写回一个数字，这里就红。
   //
   // ⚠️ 名单必须与 `await runGeoOp` 的调用点数一一致（`grep -c "await runGeoOp" src/*.ts`）。

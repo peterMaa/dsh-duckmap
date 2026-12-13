@@ -10,9 +10,9 @@ interface PostgisConfig {
   user: string
   password: string
   passwordSet?: boolean
-  /** GET 返回的阈值（嵌套）；本地编辑态用平铺的 askFrom/autoClusterFrom/maxLoad。 */
+  /** GET 返回的阈值（嵌套）；本地编辑态用平铺的 askFrom/autoClusterFrom/maxLoad。 / Thresholds returned by GET (nested); local edit state uses flat askFrom/autoClusterFrom/maxLoad fields. */
   cluster?: { askFrom?: number; autoClusterFrom?: number; maxLoad?: number }
-  /** 加载阈值（结果行数驱动 cluster / 拒绝）。 */
+  /** 加载阈值（结果行数驱动 cluster / 拒绝）。 / Load thresholds (result row count drives clustering / rejection). */
   askFrom: string
   autoClusterFrom: string
   maxLoad: string
@@ -28,6 +28,8 @@ type DbAction = 'test' | 'scan' | 'clear'
 /**
  * 配置字段行。**必须在模块级定义**（不能在卡片组件内联）：内联组件每次重渲染都生成新函数引用，
  * React 按引用比较组件类型 → 判定类型变了 → 每敲一个字符就把输入框卸载重挂 → 输入失焦。
+ *
+ * Configuration field row. **Must be defined at module level** (never inlined inside the card component): an inline component creates a new function reference on every re-render, so React sees a different component type, unmounts and remounts the input on each keystroke, and the field loses focus.
  */
 function Field(props: {
   id: string
@@ -82,6 +84,13 @@ function Field(props: {
  * 与 host 通信，host 持久化到 ~/.dsh/webgis-postgis.json。
  *
  * 密码安全：host 端不回显已保存的密码（GET 只给 passwordSet），卡片密码框留空保存 = 保留原密码。
+ *
+ * "Database" subsection inside the WebGIS plugin settings card (composed by WebgisConfigCard): PostgreSQL/PostGIS connection configuration.
+ *
+ * Looks the same as VisionConfigCard (collapsible header + field rows + footer buttons, all using --dsw-alias-* tokens).
+ * Data travels over the /webgis/postgis-config (read/write) and /webgis/postgis-action (test/scan/clear) HTTP routes; the host persists it to ~/.dsh/webgis-postgis.json.
+ *
+ * Password safety: the host never echoes the saved password (GET returns only passwordSet); submitting the card with an empty password field keeps the existing password.
  */
 export function PostgisConfigSection({ t }: { t: WebgisT }) {
   const [open, setOpen] = useState(false)

@@ -1,5 +1,5 @@
-// V-0.3.1 架构重构单测：在线地图服务目录与迁移、基础底图方案（1~10 校验/只读默认方案/排序解析）、
-// 多数据库源校验与 DuckDB 文件只读连接/列表示例表/转图层、多媒体面板类型检测与停用态白名单。
+// V-0.3.1 架构重构单测：在线地图服务目录与迁移、基础底图方案（1~10 校验/只读默认方案/排序解析）、 / V-0.3.1 architecture refactor unit tests: online map service catalog & migration, basemap schemes (1..10 validation, read-only default, ordered resolution),
+// 多数据库源校验与 DuckDB 文件只读连接/列表示例表/转图层、多媒体面板类型检测与停用态白名单。 / multi-datasource validation & DuckDB read-only connection/table listing/layer query, media pane kind detection, and disabled-state allowlist.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -46,7 +46,7 @@ import { detectPaneMediaKind } from '../lib/html-panes.js'
 import { detectClientMediaKind } from '../lib/client/html-panes-store.js'
 import { isWebgisRouteBlocked, setPluginEnabled } from '../lib/enabled.js'
 
-test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加服务幂等迁移并留备份', async () => {
+test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加服务幂等迁移并留备份 / Online map service catalog: 8 built-in services, custom service validation, and idempotent legacy overlay migration with backup', async () => {
   assert.ok(BUILTIN_MAP_SERVICES.length >= 8)
   assert.ok(BUILTIN_MAP_SERVICES.some((s) => s.provider === 'esri' && s.id === 'esri-topo'))
 
@@ -69,7 +69,7 @@ test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加�
   const testUrl = sampleTileUrlForTest('https://t0.tianditu.gov.cn/DataServer?T=vec_w&x={x}&y={y}&l={z}&tk={tk}', 'xyz', 'mykey')
   assert.ok(testUrl.includes('x=6') && testUrl.includes('y=3') && testUrl.includes('l=3') && testUrl.includes('tk=mykey'))
 
-  // 旧版 webgis-services.json 幂等迁移
+  // 旧版 webgis-services.json 幂等迁移 / Idempotent migration of legacy webgis-services.json
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-v031-svc-'))
   try {
     const legacy = join(dir, 'webgis-services.json')
@@ -86,7 +86,7 @@ test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加�
     assert.equal(existsSync(join(dir, 'webgis-services.bak.json')), true)
     assert.equal(existsSync(target), true)
 
-    // 再次读取幂等
+    // 再次读取幂等 / Subsequent reads are idempotent
     const second = await readCustomMapServices(target, legacy)
     assert.deepEqual(second, first)
   } finally {
@@ -100,21 +100,21 @@ test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加�
   assert.equal(migrated[0].category, '矢量')
 })
 
-test('基础底图方案：默认方案只读、用户方案 1~10 校验、增删改启用与顺序解析', async () => {
+test('基础底图方案：默认方案只读、用户方案 1~10 校验、增删改启用与顺序解析 / Basemap schemes: read-only default scheme, 1..10 validation for user schemes, CRUD/activation, and ordered resolution', async () => {
   const def = defaultBasemapScheme()
   assert.equal(def.id, DEFAULT_SCHEME_ID)
   assert.equal(def.readonly, true)
   assert.equal(def.serviceIds.length, 6)
 
-  // 禁止修改默认方案
+  // 禁止修改默认方案 / Modifying default scheme is rejected
   assert.equal(validateBasemapSchemeInput({ id: DEFAULT_SCHEME_ID, name: '改默认', serviceIds: ['default'] }).ok, false)
-  // 禁止空列表
+  // 禁止空列表 / Empty service list is rejected
   assert.equal(validateBasemapSchemeInput({ name: '空方案', serviceIds: [] }).ok, false)
-  // 禁止超过 10 个服务
+  // 禁止超过 10 个服务 / More than 10 services is rejected
   const eleven = Array.from({ length: MAX_SCHEME_SERVICES + 1 }, (_, i) => `s_${i}`)
   assert.equal(validateBasemapSchemeInput({ name: '超限方案', serviceIds: eleven }).ok, false)
 
-  // 合法方案：顺序严格保留，第 1 项为默认底图
+  // 合法方案：顺序严格保留，第 1 项为默认底图 / Valid scheme: order strictly preserved, first entry acts as default basemap
   const v = validateBasemapSchemeInput({
     id: 'scheme_field',
     name: '野外遥感方案',
@@ -133,7 +133,7 @@ test('基础底图方案：默认方案只读、用户方案 1~10 校验、增�
   assert.equal(resolved.schemeId, 'scheme_field')
   assert.deepEqual(resolved.maps.map((m) => m.id), ['esri-imagery', 'default', 'esri-topo'])
 
-  // 磁盘往返
+  // 磁盘往返 / Disk persistence round-trip
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-v031-scheme-'))
   try {
     const file = join(dir, 'webgis-basemap-schemes.json')
@@ -147,18 +147,18 @@ test('基础底图方案：默认方案只读、用户方案 1~10 校验、增�
     rmSync(dir, { recursive: true, force: true })
   }
 
-  // 删除当前激活方案后自动回退到默认方案；尝试删除默认方案被忽略
+  // 删除当前激活方案后自动回退到默认方案；尝试删除默认方案被忽略 / Deleting active scheme falls back to default; deleting default scheme is ignored
   const afterDel = removeBasemapScheme(st, 'scheme_field')
   assert.equal(afterDel.activeSchemeId, DEFAULT_SCHEME_ID)
   assert.equal(afterDel.schemes.length, 1)
   const afterDelDef = removeBasemapScheme(afterDel, DEFAULT_SCHEME_ID)
   assert.equal(afterDelDef.schemes.length, 1)
 
-  // 损坏 JSON 兜底返回默认方案
+  // 损坏 JSON 兜底返回默认方案 / Corrupted JSON falls back to default scheme
   assert.equal(parseBasemapSchemes('{bad json').activeSchemeId, DEFAULT_SCHEME_ID)
 })
 
-test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例表 + 转地图图层', async () => {
+test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例表 + 转地图图层 / Multi-datasource: validation, read-only DuckDB file connection test, table listing, and query-to-layer', async () => {
   const badPg = validateDataSourceInput({ type: 'postgresql', host: '', database: '' })
   assert.equal(badPg.ok, false)
 
@@ -178,7 +178,7 @@ test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例�
   assert.equal(dsStore.defaultSourceId, 'pg_1')
   assert.equal(parseDataSourcesStore(JSON.stringify(dsStore)).sources.length, 1)
 
-  // 创建临时真实 DuckDB 文件并验证只读测试、表列表与直接上图
+  // 创建临时真实 DuckDB 文件并验证只读测试、表列表与直接上图 / Create temporary real DuckDB file to verify read-only test, table listing, and direct layer loading
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-v031-duck-'))
   const duckFile = join(dir, 'cities.duckdb')
   try {
@@ -235,14 +235,14 @@ test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例�
     assert.equal(added.layer.featureCount, 2)
     assert.equal(added.layer.geojson.features[0].geometry.type, 'Point')
 
-    // 查询条件（SQL WHERE）过滤与 SQL 注入拦截
+    // 查询条件（SQL WHERE）过滤与 SQL 注入拦截 / SQL WHERE filter and SQL injection blocking
     const filtered = await mgr.queryToLayer('duck_cities', 'cities', { where: "name = 'Beijing'" })
     assert.equal(filtered.rowCount, 1)
     assert.equal(filtered.layer.geojson.features[0].properties.name, 'Beijing')
-    // 查询条件同时记为图层的元数据，之后可在图层属性里查看和修改
+    // 查询条件同时记为图层的元数据，之后可在图层属性里查看和修改 / WHERE clause is stored as layer metadata for later inspection and editing in layer properties
     assert.equal(filtered.layer.where, "name = 'Beijing'")
 
-    // 全选条件（可带 WHERE 前缀）等同于不设条件：加载全部要素，图层上不保存查询条件
+    // 全选条件（可带 WHERE 前缀）等同于不设条件：加载全部要素，图层上不保存查询条件 / Select-all tautology (with optional WHERE prefix) equals no filter: loads all features and omits layer.where
     const allRows = await mgr.queryToLayer('duck_cities', 'cities', { where: 'WHERE 1=1' })
     assert.equal(allRows.rowCount, 2)
     assert.equal(allRows.layer.where, undefined)
@@ -256,7 +256,7 @@ test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例�
       /未知字段/,
     )
 
-    // 多几何字段默认优先选择带空间索引的几何列
+    // 多几何字段默认优先选择带空间索引的几何列 / Prefer geometry column with spatial index when multiple geometry columns exist
     const picked = pickDefaultGeometryColumn([
       { column: 'raw_geom', type: 'Polygon', srid: 4326 },
       { column: 'idx_geom', type: 'MultiPolygon', srid: 4326, hasSpatialIndex: true },
@@ -275,7 +275,7 @@ test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例�
   }
 })
 
-test('网页 HTML / 多媒体面板类型识别与停用态白名单', () => {
+test('网页 HTML / 多媒体面板类型识别与停用态白名单 / Web HTML & multimedia pane kind detection and disabled-state route allowlist', () => {
   assert.equal(detectPaneMediaKind('report.html'), 'html')
   assert.equal(detectPaneMediaKind('map.png'), 'image')
   assert.equal(detectPaneMediaKind('photo.JPEG'), 'image')
@@ -295,8 +295,8 @@ test('网页 HTML / 多媒体面板类型识别与停用态白名单', () => {
   }
 })
 
-test('大数据库图层渲染策略：preferRenderer=deck、截断标识与点自动聚合', async () => {
-  // 1) preferRenderer='deck' 使大面图层（如 8 万多边形）路由至 deck，有 duckTable 时进一步走 Arrow
+test('大数据库图层渲染策略：preferRenderer=deck、截断标识与点自动聚合 / Large DB layer render policy: preferRenderer=deck, truncation flag, and automatic point clustering', async () => {
+  // 1) preferRenderer='deck' 使大面图层（如 8 万多边形）路由至 deck，有 duckTable 时进一步走 Arrow / 1) preferRenderer='deck' routes large polygon layers (e.g. 80k polygons) to deck, and to Arrow when duckTable is present
   const polyFc = {
     type: 'FeatureCollection',
     features: [
@@ -331,7 +331,7 @@ test('大数据库图层渲染策略：preferRenderer=deck、截断标识与点�
   assert.equal(deckArrowLayer.renderer, 'deck')
   assert.equal(deckArrowLayer.dataFormat, 'arrow')
 
-  // 2) DuckDB 数据源：超 maxLoad 返回 truncated=true；点要素超 askFrom 自动开启聚合
+  // 2) DuckDB 数据源：超 maxLoad 返回 truncated=true；点要素超 askFrom 自动开启聚合 / 2) DuckDB datasource: sets truncated=true above maxLoad and auto-enables clustering for points above askFrom
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-db-big-'))
   try {
     const dbPath = join(dir, 'pts.duckdb')
@@ -370,7 +370,7 @@ test('大数据库图层渲染策略：preferRenderer=deck、截断标识与点�
     assert.equal(res.cluster, true)
     assert.equal(res.layer.cluster, true)
 
-    // WHERE 过滤到 2 行（<= askFrom 且 <= maxLoad）：不截断、不聚合
+    // WHERE 过滤到 2 行（<= askFrom 且 <= maxLoad）：不截断、不聚合 / WHERE filtered down to 2 rows (<= askFrom and <= maxLoad): neither truncated nor clustered
     const resSmall = await mgr.queryToLayer('duck_trunc', 'pts', { where: 'id <= 2' })
     assert.equal(resSmall.rowCount, 2)
     assert.equal(resSmall.truncated, undefined)

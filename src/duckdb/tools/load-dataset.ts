@@ -1,6 +1,6 @@
 import { normalizeFC } from '../../geo-processing.js'
 import { DECK_FROM } from '../../render-policy.js'
-/** 单一文件加载入口，所有 CSV（包括安全下载的远程文件）共用摄取逻辑。 */
+/** 单一文件加载入口，所有 CSV（包括安全下载的远程文件）共用摄取逻辑。 / Single file-loading entry point; all CSVs (including safely downloaded remote files) share this ingestion logic. */
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -90,12 +90,12 @@ export function registerLoadDatasetTool(ctx: Context, { engine, sess, getAmapKey
             const csv = await loadCsvSourceData(engine, path, args)
             ownedTable = csv.duckTable
             fc = csv.geojson
-            // 行数阈值命中才显式传 true（supercluster）；小文件不传 → 按重合点检测决定「聚合显示」默认值
+            // 行数阈值命中才显式传 true（supercluster）；小文件不传 → 按重合点检测决定「聚合显示」默认值 / Pass true explicitly only when the row-count threshold is hit (supercluster); for small files leave it unset so coincident-point detection decides the "cluster display" default
             extra = { ...extra, ...csv, ...(csv.duckCoords && !csv.small && csv.totalCount <= DECK_FROM ? { cluster: true } : {}) }
             note = csv.note
             small = csv.small
           } catch (csvErr) {
-            // 若 CSV 因缺少经纬度列失败且未设 filter/limit，尝试走省市区离线匹配 + 高德地理编码兜底
+            // 若 CSV 因缺少经纬度列失败且未设 filter/limit，尝试走省市区离线匹配 + 高德地理编码兜底 / If CSV loading failed due to missing lon/lat columns and no filter/limit was set, fall back to offline province/city/district matching + Amap geocoding
             if (args.filter !== undefined || args.limit !== undefined || args.lonField || args.latField || args.geometryColumn) {
               throw csvErr
             }
@@ -126,7 +126,7 @@ export function registerLoadDatasetTool(ctx: Context, { engine, sess, getAmapKey
             note = vec.note
             small = vec.small
           } catch (err) {
-            // 不忽略显式 CRS / 图层参数，否则回退可能悄悄加载错误数据。
+            // 不忽略显式 CRS / 图层参数，否则回退可能悄悄加载错误数据。 / Do not ignore explicit CRS / layer arguments, otherwise the fallback could silently load incorrect data.
             if (ext !== 'shp' || args.sourceCrs || args.layer) throw err
             const ds = await loadDataset(source)
             fc = normalizeFC(ds.geojson)
@@ -147,12 +147,12 @@ export function registerLoadDatasetTool(ctx: Context, { engine, sess, getAmapKey
         }
         const session = sess(exec)
         const push = await session.pushResult(name, fc, extra)
-        ownedTable = undefined // 图层接管表的生命周期
+        ownedTable = undefined // 图层接管表的生命周期 / The layer takes over the table's lifecycle
         if ('pick' in session.st) session.st.pick = null
         const total = extra.totalCount ?? fc.features.length
-        // 措辞必须与实际渲染一致：>DECK_FROM 的大图层走 arrow 按缩放层级拉**完整**表，
-        // 此时"抽样 N 行"只是属性预览，说成"显示 N 行"就是虚报（实测 limit:1000 时地图上
-        // 仍可能画出 5 万个点）。不能让模型拿着这个数字向用户断言图上只有 1000 个。
+        // 措辞必须与实际渲染一致：>DECK_FROM 的大图层走 arrow 按缩放层级拉**完整**表， / Wording must match actual rendering: large layers above DECK_FROM pull the **complete** table via arrow by zoom level,
+        // 此时"抽样 N 行"只是属性预览，说成"显示 N 行"就是虚报（实测 limit:1000 时地图上 / so "sample N rows" is only an attribute preview; calling it "display N rows" would be a misstatement (measured: with limit:1000 the map
+        // 仍可能画出 5 万个点）。不能让模型拿着这个数字向用户断言图上只有 1000 个。 / can still draw 50,000 points). The model must not assert to the user that only 1000 are on the map based on this number.
         const arrowNote = !small && total > DECK_FROM
           ? `；地图按缩放层级渲染完整 ${total} 行，抽样的 ${fc.features.length} 行仅用于属性预览`
           : ''

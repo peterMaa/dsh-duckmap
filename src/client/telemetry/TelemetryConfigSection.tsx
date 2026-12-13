@@ -24,6 +24,12 @@ const INITIAL_CFG: ClientTelemetryConfigView = {
  * - 透明采集清单与绝不采集承诺
  * - 匿名 UID 脱敏预览、一键重置与申请删除云端匿名数据
  * - 显式意见反馈表单（未开启匿名统计时也可独立提交单次反馈）
+ *
+ * "Usage statistics & feedback" subsection inside the DuckMap settings card:
+ * - Strictly opt-in toggle (read-only and disabled when locked by an environment variable)
+ * - Transparent collection manifest plus a never-collect pledge
+ * - Masked preview of the anonymous UID, one-click reset, and requests to delete cloud anonymous data
+ * - Explicit feedback form (a one-off submission is possible even when anonymous statistics are off)
  */
 export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -34,7 +40,7 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
 
-  // 显式反馈表单态
+  // 显式反馈表单态 / Explicit feedback form state
   const [fbCategory, setFbCategory] = useState<FeedbackCategory>('feature')
   const [fbRating, setFbRating] = useState<number | null>(null)
   const [fbComment, setFbComment] = useState('')

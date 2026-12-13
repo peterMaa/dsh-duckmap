@@ -2,6 +2,10 @@
  * 地图出图「浏览器侧」：截图（按版式比例临时调整容器重渲、定位器小图）、按布局样式合成 PNG
  * （地图 / 标题 / 副标题 / 图例 / 色带 / 指北针 / 比例尺 / 注记 / 定位器）。
  * 版式与几何来自 export-layout（纯函数）。本模块依赖 DOM canvas，仅在浏览器运行，不做 node 单测。
+ *
+ * Map export "browser side": screenshots (temporarily resize the container and re-render at the layout aspect ratio; locator thumbnail), and PNG
+ * composition per layout style (map / title / subtitle / legend / color ramp / north arrow / scale bar / note / locator).
+ * Layout and geometry come from export-layout (pure functions). This module depends on DOM canvas, runs only in the browser, and has no node tests.
  */
 import {
   layoutPage,
@@ -16,32 +20,32 @@ import {
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
 export interface ExportComposeOpts {
-  /** 标题（空不画）。 */
+  /** 标题（空不画）。 / Title (not drawn when empty). */
   title?: string
-  /** 副标题，显示在标题下方（空不画）。 */
+  /** 副标题，显示在标题下方（空不画）。 / Subtitle displayed under the title (not drawn when empty). */
   subtitle?: string
   legend?: boolean
   north?: boolean
   scale?: boolean
-  /** 底图注记（版权等，空不画）。 */
+  /** 底图注记（版权等，空不画）。 / Basemap note (copyright etc.; not drawn when empty). */
   note?: string
-  /** 每个输出像素对应的米数（比例尺用）。 */
+  /** 每个输出像素对应的米数（比例尺用）。 / Meters represented by each output pixel (used by the scale bar). */
   metersPerPixel?: number
   layoutStyle: ExportLayoutStyle
-  /** 是否带定位器；只有社论样式会摆放。 */
+  /** 是否带定位器；只有社论样式会摆放。 / Whether to include the locator; only the editorial style places it. */
   locator?: boolean
-  /** 图例面板的标题文字（跟随界面语言），缺省不画。 */
+  /** 图例面板的标题文字（跟随界面语言），缺省不画。 / Title text of the legend panel (follows the UI language); not drawn when omitted. */
   legendCaption?: string
 }
 
 export interface ExportImageInput {
   raster: HTMLCanvasElement
-  /** 输出画布宽高。 */
+  /** 输出画布宽高。 / Output canvas width/height. */
   outW: number
   outH: number
   items: LegendItem[]
   opts: ExportComposeOpts
-  /** 定位器截图（缩小范围的地图）；没有则不画定位器。 */
+  /** 定位器截图（缩小范围的地图）；没有则不画定位器。 / Locator screenshot (the map zoomed out); no locator is drawn when absent. */
   locatorRaster?: HTMLCanvasElement | null
 }
 
@@ -59,7 +63,7 @@ function createCanvas(w: number, h: number): HTMLCanvasElement {
 const SANS = '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
 const SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", serif'
 
-/** 文字超出最大宽度时截断并加省略号。 */
+/** 文字超出最大宽度时截断并加省略号。 / Truncates text with an ellipsis when it exceeds the max width. */
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (maxWidth <= 0 || ctx.measureText(text).width <= maxWidth) return text
   let out = text
@@ -67,7 +71,7 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number):
   return `${out}…`
 }
 
-/** 把光栅按「铺满」方式画进矩形（等比放大到两边都盖住，居中裁切）。 */
+/** 把光栅按「铺满」方式画进矩形（等比放大到两边都盖住，居中裁切）。 / Draws a raster into a rectangle in "cover" mode (uniformly scaled until both sides are covered, center-cropped). */
 function drawCover(ctx: CanvasRenderingContext2D, raster: HTMLCanvasElement, rect: LayoutRect): void {
   if (rect.w <= 0 || rect.h <= 0 || raster.width <= 0 || raster.height <= 0) return
   const s = Math.max(rect.w / raster.width, rect.h / raster.height)
@@ -81,7 +85,7 @@ function drawCover(ctx: CanvasRenderingContext2D, raster: HTMLCanvasElement, rec
   ctx.restore()
 }
 
-/** 每个输出像素对应几个地图光栅像素（比例尺换算用）。 */
+/** 每个输出像素对应几个地图光栅像素（比例尺换算用）。 / How many map raster pixels correspond to one output pixel (used for scale-bar conversion). */
 export function exportPixelsPerRasterPixel(layout: PageLayout, raster: HTMLCanvasElement): number {
   if (raster.width <= 0 || raster.height <= 0) return 1
   return Math.max(layout.map.w / raster.width, layout.map.h / raster.height)
@@ -104,7 +108,7 @@ function drawLegendRow(
   const chipH = row.h * 0.6
   const chipW = Math.max(6, chipH)
   if (numbered) {
-    // 编号圆点与地图上的要素序号对应，这里只做面板里的序号
+    // 编号圆点与地图上的要素序号对应，这里只做面板里的序号 / Numbered dots correspond to feature indices on the map; this only renders the index inside the panel.
     const r = fs * 0.55
     ctx.beginPath()
     ctx.arc(row.x + r, row.y + row.h / 2, r, 0, Math.PI * 2)
@@ -204,7 +208,7 @@ function drawPage(
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'start'
 
-  // 地图铺满自己的矩形
+  // 地图铺满自己的矩形 / The map fills its own rectangle.
   drawCover(ctx, raster, layout.map)
   ctx.strokeStyle = 'rgba(60,70,80,0.6)'
   ctx.lineWidth = 1
@@ -226,7 +230,7 @@ function drawPage(
     ctx.fillRect(layout.rule.x, layout.rule.y, layout.rule.w, layout.rule.h)
   }
 
-  // 经典样式底部的信息方框
+  // 经典样式底部的信息方框 / Information box at the bottom of the classic style.
   if (layout.infoBox) {
     ctx.fillStyle = '#ffffff'
     ctx.strokeStyle = '#cbd5e1'
@@ -235,7 +239,7 @@ function drawPage(
     ctx.fill()
     ctx.stroke()
   }
-  // 模块化样式的图例面板（白底、阴影、编号）
+  // 模块化样式的图例面板（白底、阴影、编号） / Legend panel of the modular style (white background, shadow, numbering).
   if (layout.legend?.numbered) {
     const box = layout.legend.box
     ctx.save()
@@ -262,7 +266,7 @@ function drawPage(
     if (item) drawLegendRow(ctx, row, item, fs, layout.legend!.numbered, i)
   })
 
-  // 色带图例
+  // 色带图例 / Color ramp legend.
   if (layout.ramp) {
     layout.ramp.steps.forEach((step) => {
       ctx.fillStyle = step.fill
@@ -304,7 +308,7 @@ function drawPage(
     ctx.strokeStyle = '#94a3b8'
     ctx.lineWidth = Math.max(1, fs * 0.1)
     ctx.strokeRect(layout.locator.box.x, layout.locator.box.y, layout.locator.box.w, layout.locator.box.h)
-    // 红框标出主图范围
+    // 红框标出主图范围 / Red rectangle marking the main map extent.
     const e = layout.locator.extent
     ctx.strokeStyle = '#dc2626'
     ctx.lineWidth = Math.max(2, fs * 0.12)
@@ -312,7 +316,7 @@ function drawPage(
   }
 }
 
-/** 等 map 空闲（含 3s 兜底超时）。 */
+/** 等 map 空闲（含 3s 兜底超时）。 / Waits until the map is idle (with a 3s fallback timeout). */
 export function waitMapIdle(map: MapLibreMap, timeoutMs = 3000): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(done, timeoutMs)
@@ -324,7 +328,7 @@ export function waitMapIdle(map: MapLibreMap, timeoutMs = 3000): Promise<void> {
   })
 }
 
-/** 把当前 canvas 复制成独立离屏 canvas（原样分辨率）。 */
+/** 把当前 canvas 复制成独立离屏 canvas（原样分辨率）。 / Copies the current canvas into a standalone offscreen canvas (same resolution). */
 function rasterCopy(canvas: HTMLCanvasElement): HTMLCanvasElement {
   const out = createCanvas(canvas.width, canvas.height)
   const ctx = out.getContext('2d')
@@ -338,6 +342,11 @@ const MAX_CANVAS_PX = 8192
  * 截图：scale=2 时临时把容器放大 2×；给出 aspect（宽/高）时把容器临时调成这个比例，
  * 只扩大不缩小，当前视野不会被裁掉；导出横图时地图因此能铺满页面而不留白边。
  * 超浏览器画布上限自动回退。返回独立 canvas。
+ *
+ * Screenshot: with scale=2, temporarily enlarge the container 2x; when aspect (width/height) is given, temporarily resize the container to that ratio,
+ * only growing and never shrinking so the current view is not cropped; this lets the map fill the page without white margins when exporting landscape
+ * images.
+ * Automatically falls back when the browser canvas limit is exceeded. Returns a standalone canvas.
  */
 export async function captureMapRaster(map: MapLibreMap, scale = 1, aspect?: number): Promise<HTMLCanvasElement | null> {
   const container = map.getContainer()
@@ -375,6 +384,9 @@ export async function captureMapRaster(map: MapLibreMap, scale = 1, aspect?: num
 /**
  * 定位器截图：以当前中心把范围缩小 zoomOut 级，用小尺寸容器截一张，再恢复相机与容器。
  * 失败返回 null（出图里不画定位器）。
+ *
+ * Locator screenshot: zoom out by zoomOut levels around the current center, capture with a small container, then restore the camera and container.
+ * Returns null on failure (no locator is drawn in the export).
  */
 export async function captureMapLocator(map: MapLibreMap, aspect: number, zoomOut = 3): Promise<HTMLCanvasElement | null> {
   const container = map.getContainer()
@@ -402,6 +414,9 @@ export async function captureMapLocator(map: MapLibreMap, aspect: number, zoomOu
 /**
  * 合成出图：按布局样式摆放地图、标题、图例、色带、指北针、比例尺、注记和定位器。
  * 返回新 canvas；导出下载/上传由调用方处理。
+ *
+ * Composes the export: places the map, title, legend, color ramp, north arrow, scale bar, note, and locator according to the layout style.
+ * Returns a new canvas; the caller handles download/upload.
  */
 export function composeExportImage(input: ExportImageInput): HTMLCanvasElement {
   const { raster, outW, outH, items, opts, locatorRaster = null } = input

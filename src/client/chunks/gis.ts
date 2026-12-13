@@ -2,11 +2,13 @@
  * gis 懒 chunk 入口（进 GIS 模式才 load）：地图核心 = maplibre + MapView 及地图 UI 全家。
  * 首次执行时注入 maplibre 样式表（此前在 shell index.tsx 无条件注入，现在挪到这——
  * 不进 GIS 就不拉 maplibre css）。host 白名单路由提供 /webgis/maplibre-gl.css。
+ * Lazy `gis` chunk entry (loaded only on entering GIS mode): MapLibre + MapView and full map UI suite.
+ * Injects the MapLibre stylesheet on first execution (served via host whitelist route `/webgis/maplibre-gl.css`).
  */
 import { registerChunk } from '../chunk-loader.js'
 import { MapView } from '../MapView.js'
 
-/** 注入 maplibre 样式表（host 白名单路由提供；幂等去重）。 */
+/** 注入 maplibre 样式表（host 白名单路由提供；幂等去重）。 / Idempotently inject MapLibre stylesheet served by host route. */
 function ensureMaplibreStyles(): void {
   if (document.querySelector('link[data-webgis-css]')) return
   const link = document.createElement('link')

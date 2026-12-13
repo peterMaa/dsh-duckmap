@@ -7,6 +7,10 @@ import { ensureClientTelemetrySingleton, type ClientTelemetryConfigView } from '
  * 首次进入 GIS 模式时的一次性非模态授权轻提示条：
  * - 仅当 `consentStatus === 'unset'` 且 `!lockedByEnv` 时出现；
  * - 用户点击「同意开启」或「暂不开启」后立即持久化落盘，永不重复打扰。
+ *
+ * One-time, non-modal consent banner shown on first entry into GIS mode:
+ * - Appears only when `consentStatus === 'unset'` and `!lockedByEnv`;
+ * - Clicking "Enable" or "Not now" persists the choice immediately so the banner never appears again.
  */
 export function TelemetryConsentBanner({ t }: { t: WebgisT }): JSX.Element | null {
   const [visible, setVisible] = useState(false)

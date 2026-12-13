@@ -6,7 +6,7 @@ import { SqlWhereBuilder } from './SqlWhereBuilder.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
-/** 图层「查询条件」的缺省值：全选（与服务端 DEFAULT_LAYER_WHERE 一致）。 */
+/** 图层「查询条件」的缺省值：全选（与服务端 DEFAULT_LAYER_WHERE 一致）。 / Default layer query condition: match all (aligned with server DEFAULT_LAYER_WHERE). */
 const DEFAULT_QUERY = '1=1'
 
 interface FieldMeta {
@@ -33,16 +33,16 @@ interface LayerMetaPayload {
   selectable: boolean
   showLegend: boolean
   zoomRange?: { min?: number; max?: number }
-  /** 查询条件（SQL WHERE 表达式）；未设置时为全选条件 1=1。 */
+  /** 查询条件（SQL WHERE 表达式）；未设置时为全选条件 1=1。 / Query condition (SQL WHERE expression); defaults to '1=1' when unset. */
   where: string
-  /** 是否可从数据源重新加载（数据库源图层）：应用查询条件时按新条件重新查询数据源。 */
+  /** 是否可从数据源重新加载（数据库源图层）：应用查询条件时按新条件重新查询数据源。 / Whether reloadable from upstream data source (database layers re-query source on WHERE apply). */
   reloadable: boolean
-  /** 数据来自的文件名或表名（数据库源图层为表名，本地文件图层为文件名）。 */
+  /** 数据来自的文件名或表名（数据库源图层为表名，本地文件图层为文件名）。 / Upstream file name or table name. */
   sourceName?: string
-  /** 本地文件的加载路径（按宿主机路径加载的图层才有）。 */
+  /** 本地文件的加载路径（按宿主机路径加载的图层才有）。 / Local host file path (present only for layers loaded from host filesystem). */
   sourcePath?: string
   filteredCount?: number
-  /** 矢量层整体不透明度（0.05~1，缺省 1）。 */
+  /** 矢量层整体不透明度（0.05~1，缺省 1）。 / Overall vector layer opacity (0.05~1, default 1). */
   opacity?: number
   fields: FieldMeta[]
 }
@@ -50,7 +50,7 @@ interface LayerMetaPayload {
 export interface LayerPropertiesModalProps {
   layer: LayerSummary | null
   sessionId?: string
-  /** 各图层的选中要素信息（rowIndices + totalCount），由 LayerPanel 传入。 */
+  /** 各图层的选中要素信息（rowIndices + totalCount），由 LayerPanel 传入。 / Per-layer selected feature info (rowIndices + totalCount) passed from LayerPanel. */
   selectionByLayer?: Record<string, { rowIndices?: number[]; totalCount: number }>
   t: WebgisT
   onClose: () => void
@@ -66,6 +66,11 @@ type PropsTab = 'general' | 'data' | 'query'
  * ③ 显示：栅格层透明度滑块、3D Tiles 高程偏移与点大小。
  *
  * 矢量层显示「常规 + 源」两个页签；栅格/3D Tiles 显示「常规 + 显示」两个页签。
+ *
+ * Context menu "Properties..." 3-tab macOS modal (aligned with RustGIS best practices):
+ * 1) General: Display settings (opacity, zoom range, 3D Tiles params) + visibility, selectability, legend toggle, geometry type, mode;
+ * 2) Data: Source metadata, path, feature counts, CRS, BBox, symbology summary, and field table (name/type/sample);
+ * 3) Query: SQL WHERE filter builder for vector layers.
  */
 export function LayerPropertiesModal({
   layer,
@@ -81,24 +86,24 @@ export function LayerPropertiesModal({
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
 
-  // 常规页可编辑：可见 + 可选 + 显示图例（图层名称在图层面板的重命名里修改）
+  // 常规页可编辑：可见 + 可选 + 显示图例（图层名称在图层面板的重命名里修改） / Editable on General tab: visible + selectable + showLegend (layer name is edited via Rename in LayerPanel)
   const [editVisible, setEditVisible] = useState(true)
   const [editSelectable, setEditSelectable] = useState(true)
   const [editShowLegend, setEditShowLegend] = useState(true)
 
-  // 显示区可编辑参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）
+  // 显示区可编辑参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围） / Editable Display parameters (opacity / 3D Tiles zOffset & pointSize / zoom range)
   const [opacity, setOpacity] = useState(0.9)
   const [zOffset, setZOffset] = useState('0')
   const [pointSize, setPointSize] = useState('2')
   const [zoomMin, setZoomMin] = useState('')
   const [zoomMax, setZoomMax] = useState('')
-  /** 查询页输入框里的查询条件。 */
+  /** 查询页输入框里的查询条件。 / Draft WHERE condition in Query tab input. */
   const [whereExpr, setWhereExpr] = useState(DEFAULT_QUERY)
-  /** 已保存的查询条件：输入内容与它不同时，「应用」才可点击，「保存」会提示先应用。 */
+  /** 已保存的查询条件：输入内容与它不同时，「应用」才可点击，「保存」会提示先应用。 / Last saved WHERE condition: enables "Apply" when dirty and prompts to apply before closing. */
   const [savedWhere, setSavedWhere] = useState(DEFAULT_QUERY)
   const [applying, setApplying] = useState(false)
 
-  /** 重新读取图层元数据（打开弹窗、应用查询条件之后调用）；返回读到的元数据。 */
+  /** 重新读取图层元数据（打开弹窗、应用查询条件之后调用）；返回读到的元数据。 / Reload layer metadata (called on open and after applying WHERE query). */
   const fetchMeta = useCallback(async (layerId: string): Promise<LayerMetaPayload | undefined> => {
     const r = await fetch(sessionUrl(sessionId, `/webgis/layer-meta?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
@@ -151,12 +156,13 @@ export function LayerPropertiesModal({
 
   /**
    * 页签：「常规」里是显示（置顶）和常规项；「数据」里是数据来源信息和字段表（只读）；矢量层另有「查询」页。
+   * Tabs: "General" (display + general toggles), "Data" (read-only source metadata & fields), plus "Query" for vector layers.
    */
   const tabs: PropsTab[] = ['general', 'data', ...(isVector ? ['query' as const] : [])]
 
   const selectedCount = selectionByLayer?.[layer.id]?.totalCount ?? 0
 
-  /** 矢量层透明度的说明文案：聚合圈、热力 / 蜂窝、deck 特效各有独立透明度，按图层展示方式给出对应说明。 */
+  /** 矢量层透明度的说明文案：聚合圈、热力 / 蜂窝、deck 特效各有独立透明度，按图层展示方式给出对应说明。 / Vector opacity hint key tailored to current display mode (heat/hex, deck effects, cluster, or plain). */
   const opacityHintKey =
     layer.mode === 'plane' || layer.mode === 'hex'
       ? 'layerProps.opacityHintHeat'
@@ -166,7 +172,7 @@ export function LayerPropertiesModal({
           ? 'layerProps.opacityHintCluster'
           : 'layerProps.opacityHintPlain'
 
-  /** 保存常规页（可见、可选、显示图例），有改动才提交；出错时停止，不继续保存显示参数。 */
+  /** 保存常规页（可见、可选、显示图例），有改动才提交；出错时停止，不继续保存显示参数。 / Save General toggles (visible, selectable, showLegend) when changed; abort display save on error. */
   const saveGeneral = async (): Promise<boolean> => {
     if (!meta) return true
     setSaving(true)
@@ -186,7 +192,7 @@ export function LayerPropertiesModal({
         if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
       }
 
-      // selectable / showLegend 通过 update-props 批量提交
+      // selectable / showLegend 通过 update-props 批量提交 / Submit selectable & showLegend changes via update-props
       if (selectableChanged || showLegendChanged) {
         const props: Record<string, unknown> = { id: layer.id, action: 'update-props' }
         if (selectableChanged) props.selectable = editSelectable
@@ -210,17 +216,17 @@ export function LayerPropertiesModal({
     }
   }
 
-  /** 保存显示页参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）。 */
+  /** 保存显示页参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）。 / Save Display parameters (opacity / 3D Tiles zOffset & pointSize / zoom range). */
   const saveDisplay = async (): Promise<void> => {
     setSaving(true)
     setErr('')
     try {
-      // 构造 zoomRange payload：空值=清除，有值=设置
+      // 构造 zoomRange payload：空值=清除，有值=设置 / Build zoomRange payload: null clears, object sets min/max
       const minNum = zoomMin.trim() === '' ? undefined : Number(zoomMin)
       const maxNum = zoomMax.trim() === '' ? undefined : Number(zoomMax)
       let zoomRangePayload: unknown
       if (minNum === undefined && maxNum === undefined) {
-        zoomRangePayload = null // 清除
+        zoomRangePayload = null // 清除 / Clear
       } else {
         const zr: Record<string, number> = {}
         if (minNum !== undefined && Number.isFinite(minNum)) zr.min = Math.max(0, Math.min(24, Math.round(minNum)))
@@ -234,10 +240,10 @@ export function LayerPropertiesModal({
       const payload: Record<string, unknown> = {
         id: layer.id,
         action: 'update-props',
-        // 3D Tiles 不支持可见范围：不下发该字段（避免把其它属性的保存误当成「清除范围」）。
+        // 3D Tiles 不支持可见范围：不下发该字段（避免把其它属性的保存误当成「清除范围」）。 / 3D Tiles does not support zoomRange: omit field to avoid clearing unintentionally.
         ...(isTile3d ? {} : { zoomRange: zoomRangePayload }),
       }
-      // 矢量层 / 栅格 / 3D Tiles 各自的透明度与专用参数
+      // 矢量层 / 栅格 / 3D Tiles 各自的透明度与专用参数 / Layer opacity and mode-specific parameters for vector / raster / 3D Tiles
       if (isVector || isRaster) payload.opacity = opacity
       if (isTile3d) {
         payload.opacity = opacity
@@ -261,18 +267,20 @@ export function LayerPropertiesModal({
     }
   }
 
-  /** 常规页的「保存」：常规项和显示参数在同一页，依次保存；常规项保存出错时不保存显示参数。 */
+  /** 常规页的「保存」：常规项和显示参数在同一页，依次保存；常规项保存出错时不保存显示参数。 / "Save" on General tab: saves general toggles then display params; aborts if general save fails. */
   const saveGeneralPage = async (): Promise<void> => {
     if (!(await saveGeneral())) return
     await saveDisplay()
   }
 
-  /** 输入的查询条件与已保存的是否不同。 */
+  /** 输入的查询条件与已保存的是否不同。 / Whether the draft query condition differs from the saved one. */
   const whereDirty = whereExpr.trim() !== savedWhere.trim()
 
   /**
    * 应用查询条件：条件正确才会保存，弹窗保持打开，地图随即按新条件更新。
    * 数据库源图层按新条件重新查询数据源（能取回加载时被截断的要素）；其余图层只在已加载的数据上过滤。
+   * Apply WHERE query: saves valid condition while keeping modal open and refreshing map immediately.
+   * Reloadable DB layers re-query upstream data source; other layers filter in-memory loaded data.
    */
   const applyQuery = async (): Promise<void> => {
     if (!whereDirty || applying) return
@@ -290,7 +298,7 @@ export function LayerPropertiesModal({
       if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
       setSavedWhere(body.where || DEFAULT_QUERY)
       setWhereExpr(body.where || DEFAULT_QUERY)
-      // 重新读取元数据，让「源」页的要素数和过滤后数量跟着更新（读失败不影响已应用的结果）
+      // 重新读取元数据，让「源」页的要素数和过滤后数量跟着更新（读失败不影响已应用的结果） / Refresh metadata so feature & filtered counts on Data tab update immediately
       const latest = await fetchMeta(layer.id).catch(() => undefined)
       if (latest) {
         setSavedWhere(latest.where || DEFAULT_QUERY)
@@ -305,7 +313,7 @@ export function LayerPropertiesModal({
     }
   }
 
-  /** 关闭查询页：查询条件只能通过「应用」保存；改了条件还没应用时，提示先应用。 */
+  /** 关闭查询页：查询条件只能通过「应用」保存；改了条件还没应用时，提示先应用。 / Close from Query tab: prompts user to click "Apply" first if draft query has unapplied edits. */
   const saveQuery = (): void => {
     if (whereDirty) {
       setErr(t('layerProps.whereApplyFirst'))
@@ -356,12 +364,12 @@ export function LayerPropertiesModal({
 
         {loading && <div className={styles.tile3dHint}>{t('attr.loading')}</div>}
 
-        {/* ---- 常规页：显示（置顶）→ 常规项 ---- */}
+        {/* ---- 常规页：显示（置顶）→ 常规项 / General tab: Display (top) -> General toggles ---- */}
         {!loading && meta && tab === 'general' && (
           <div className={styles.layerPropsGrid}>
             <div className={styles.layerPropsSubCard}>
               <div className={styles.layerPropsSubTitle}>{t('layerProps.tabDisplay')}</div>
-              {/* 矢量层整体不透明度：名称与调节条同一行；说明文字解释它与样式里的填充透明度叠加 */}
+              {/* 矢量层整体不透明度：名称与调节条同一行；说明文字解释它与样式里的填充透明度叠加 / Vector layer overall opacity: single-row label + slider; hint explains how it multiplies with fill opacity */}
               {isVector && (
                 <>
                   <label className={styles.layerPropsSliderRow}>
@@ -409,7 +417,7 @@ export function LayerPropertiesModal({
                   </div>
                 </>
               )}
-              {/* 可见范围（min/max zoom）—— 矢量层与栅格层；最小与最大同一行、等宽。3D Tiles 不支持，不显示 */}
+              {/* 可见范围（min/max zoom）—— 矢量层与栅格层；最小与最大同一行、等宽。3D Tiles 不支持，不显示 / Zoom visibility range (min/max zoom) for vector & raster layers; hidden for 3D Tiles */}
               {!isTile3d && (
                 <>
                   <div className={styles.layerPropsPair}>
@@ -483,10 +491,10 @@ export function LayerPropertiesModal({
           </div>
         )}
 
-        {/* ---- 数据页：数据 + 字段（只读） ---- */}
+        {/* ---- 数据页：数据 + 字段（只读） / Data tab: Source metadata + Fields (read-only) ---- */}
         {!loading && meta && tab === 'data' && (
           <div className={styles.layerPropsGrid}>
-            {/* 数据 */}
+            {/* 数据 / Source data */}
             <div className={styles.layerPropsSubCard}>
               <div className={styles.layerPropsSubTitle}>{t('layerProps.sectionData')}</div>
               <div className={styles.layerPropsRow}>
@@ -543,7 +551,7 @@ export function LayerPropertiesModal({
 
             </div>
 
-            {/* 字段 */}
+            {/* 字段 / Fields */}
             <div className={styles.layerPropsSubCard}>
               <div className={styles.layerPropsSubTitle}>{t('layerProps.sectionFields')} ({meta.fields.length})</div>
             <div className={styles.layerPropsTableWrap}>
@@ -574,7 +582,7 @@ export function LayerPropertiesModal({
           </div>
         )}
 
-        {/* ---- 查询页（查询条件，与「添加数据库源」的可选设置共用构造器） ---- */}
+        {/* ---- 查询页（查询条件，与「添加数据库源」的可选设置共用构造器） / Query tab (SQL WHERE builder shared with "Add Database Source") ---- */}
         {!loading && meta && tab === 'query' && (
           <div className={styles.layerPropsGrid}>
             <SqlWhereBuilder

@@ -9,6 +9,14 @@
  * 目录外的指数不是「不支持」：inspect 会走兜底 —— 报告该图层的数据形态（几何族、要素数、可用数值列、
  * 被排除的列），由 AI 用 webgis_sql_layer 按公式计算。**那条路径的公式由模型生成、框架不做校验**，
  * 所以结果必须标注为参考值（目录内的指数才有单测背书）。
+ *
+ * Statistical index tools: general data inspection `webgis_stat_inspect` + three index tools (Gini / Shannon entropy / Getis-Ord Gi*).
+ * Workflow (aligned with Moran's I):
+ *   1. `webgis_stat_inspect` only checks data feasibility and performs NO statistical computation;
+ *   2. The AI presents available indices, candidate/excluded fields, suggested parameters, and missing requirements to the user;
+ *   3. Computation tools are called only after user confirmation.
+ * Unlisted indices are not rejected as unsupported: inspect falls back to reporting layer shape and available fields so the AI
+ * can compute the formula via webgis_sql_layer (clearly labeled as model-generated reference values without framework validation).
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -25,22 +33,22 @@ import { ISOLATED_NOTE, type GeoToolRuntime } from './geo-tools-runtime.js'
 
 const FAMILY_LABEL: Record<string, string> = { point: '点', polygon: '面', line: '线', mixed: '混杂', none: '无几何' }
 
-/** 工具入参 → 缺失值策略（认不出/未传 → undefined，交给 op* 返回「请用户选」）。 */
+/** 工具入参 → 缺失值策略（认不出/未传 → undefined，交给 op* 返回「请用户选」）。 / Parse missing-value policy from tool input (unrecognized/omitted -> undefined, letting op* prompt the user). */
 function asMissingPolicy(v: unknown): MissingPolicy | undefined {
   return v === 'drop' || v === 'zero' || v === 'asCategory' ? v : undefined
 }
 
-/** 结果里回述「按用户定的哪种处理算了」。 */
+/** 结果里回述「按用户定的哪种处理算了」。 / Labels echoing which user-chosen missing-value policy was applied. */
 const MISSING_POLICY_LABEL: Record<string, string> = {
   drop: '丢弃',
   zero: '当 0 计入',
   asCategory: '当成一个独立类别',
 }
 
-/** 图层 → 判定用的数据形态（只读摘要 + 字段体检，不重拉数据、不计算）。 */
+/** 图层 → 判定用的数据形态（只读摘要 + 字段体检，不重拉数据、不计算）。 / Extract read-only layer shape and field diagnostics for feasibility judgment without fetching or computing stats. */
 function shapeOf(layer: GisLayer): LayerShape {
   const { recommended, excluded } = inspectFields(layer.geojson)
-  // BBox 可能是 6 元（带高程），判定只需要前 4 元
+  // BBox 可能是 6 元（带高程），判定只需要前 4 元 / BBox may be 6-element (with elevation); judgment only needs the first 4 elements
   const b = layer.bbox
   const bbox: [number, number, number, number] | null = b && b.length >= 4 ? [b[0]!, b[1]!, b[2]!, b[3]!] : null
   return {
@@ -71,10 +79,11 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       + '未获确认前不得调用本目录的计算工具（gini / shannon / getis_ord / kernel_density），也不得自行替用户选字段。'
       + '注：这条门禁只管指数计算；单纯的字段级统计（webgis_feature_summary / webgis_layer_stats 求个均值/计数）不需要先走本工具。'
       + '若该指数不在已知目录内，本工具会返回图层的数据形态与字段清单（不会只回一句不支持）：'
-      + '此时可按公式用 webgis_sql_layer 计算，但必须告知用户公式由模型生成、未经框架校验，结果仅供参考。',
+      + '此时可按公式用 webgis_sql_layer 计算，但必须告知用户公式由模型生成、未经框架校验，结果仅供参考。'
+      + ' / English: Mandatory first step for cataloged statistical indices (use webgis_moran_inspect for Moran/LISA instead). Inspects workspace layers for feasibility, candidate/excluded fields, and suggested parameters without computing stats. Present findings and wait for user confirmation before calling gini/shannon/getis_ord/kernel_density; for unlisted indices, returns layer shape so webgis_sql_layer can compute a reference value.',
     parameters: {
-      index: { type: 'string', description: '指数名（用户说法即可；缺省=扫描所有图层列出各自可算的指数）' },
-      layer: { type: 'string', description: '目标图层 id（缺省=当前会话所有图层）' },
+      index: { type: 'string', description: '指数名（用户说法即可；缺省=扫描所有图层列出各自可算的指数） / English: Index name in user terms (omit to scan all layers and list feasible indices)' },
+      layer: { type: 'string', description: '目标图层 id（缺省=当前会话所有图层） / English: Target layer ID (omit to inspect all layers in the session)' },
     },
     output: { schema: STAT_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     timeoutMs: 30000,
@@ -97,7 +106,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       const query = typeof args.index === 'string' ? args.index.trim() : ''
       const catalogLine = `已知指数：${INDEX_SPECS.map((s) => s.name).join('、')}。`
 
-      // ---- 不传指数：扫全部图层 × 全部指数，列出各自能算什么 ----
+      // ---- 不传指数：扫全部图层 × 全部指数，列出各自能算什么 ---- / No index specified: scan all layers x all indices and list what each layer can compute ----
       if (!query) {
         const report: Array<Record<string, unknown>> = []
         const lines: string[] = []
@@ -132,7 +141,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
 
       const { spec, candidates } = findIndexSpec(query)
 
-      // ---- 指数不在目录里：兜底报数据形态，而不是回「不支持」 ----
+      // ---- 指数不在目录里：兜底报数据形态，而不是回「不支持」 ---- / Unlisted index: fall back to reporting data shape instead of replying "unsupported" ----
       if (!spec) {
         const lines: string[] = []
         const report: Array<Record<string, unknown>> = []
@@ -165,7 +174,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
         })
       }
 
-      // ---- 命中目录：逐图层判定 ----
+      // ---- 命中目录：逐图层判定 ---- / Catalog match: evaluate feasibility per layer ----
       const verdicts = targets.map((layer) => ({ layer, v: judgeIndex(spec, shapeOf(layer)) }))
       const lines = verdicts.map(({ v }) => formatVerdict(spec, v))
       const anyOk = verdicts.some(({ v }) => v.feasible)
@@ -193,19 +202,20 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
     },
   }))
 
-  // ---- 基尼系数（纯字段统计，不需要几何） ----
+  // ---- 基尼系数（纯字段统计，不需要几何） ---- / Gini coefficient (attribute-only statistic, no geometry required) ----
   ctx.tools.register(defineTool({
     name: 'webgis_gini',
     description: COMMON
       + '计算基尼系数：单个数值列在要素间分布的不平等程度（0=完全平均，越接近 1 越不平均）。'
       + '要求字段非负且合计 > 0；基于抽样显示的子集计算会失真，请先筛出全量图层。'
-      + '调用前应先经 webgis_stat_inspect 体检并把候选字段给用户确认。',
+      + '调用前应先经 webgis_stat_inspect 体检并把候选字段给用户确认。'
+      + ' / English: Compute Gini coefficient measuring inequality of a non-negative numeric field across features (0 = equal, closer to 1 = unequal; sum > 0, requires full data). Inspect with webgis_stat_inspect and confirm field with user first.',
     parameters: {
-      layer: { type: 'string', required: true, description: '目标图层 id' },
-      field: { type: 'string', required: true, description: '要统计的数值字段（非负）' },
+      layer: { type: 'string', required: true, description: '目标图层 id / English: Target layer ID' },
+      field: { type: 'string', required: true, description: '要统计的数值字段（非负） / English: Non-negative numeric field to analyze' },
       missing: {
         type: 'string',
-        description: '缺失值怎么处理，**仅在字段确有缺失时才有意义，且必须由用户选**：drop=丢弃这些要素（认定它们不属于总体）、zero=当 0 参与（认定它们份额为零）。留空则工具不计算，返回选项让你去问用户',
+        description: '缺失值怎么处理，**仅在字段确有缺失时才有意义，且必须由用户选**：drop=丢弃这些要素（认定它们不属于总体）、zero=当 0 参与（认定它们份额为零）。留空则工具不计算，返回选项让你去问用户 / English: Missing-value policy when missing values exist (must be chosen by user): drop = exclude missing features, zero = treat as 0; omit to return choices for user confirmation',
       },
     },
     output: { schema: STAT_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
@@ -216,7 +226,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const res = opGini(layer.geojson, args.field, { missing: asMissingPolicy(args.missing) })
-      // 需要用户先定「缺失值怎么办」—— 不是失败，是把选择交回对话，别当错误重试。
+      // 需要用户先定「缺失值怎么办」—— 不是失败，是把选择交回对话，别当错误重试。 / User must choose missing-value handling first — return choices to conversation rather than treating as a retryable error.
       if (isMissingDecision(res)) return Promise.resolve({ ok: false, message: res.message, needsUserChoice: true })
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
       const sampleNote = layer.materialized === false
@@ -244,21 +254,22 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
     },
   }))
 
-  // ---- 香农熵 / 多样性 ----
+  // ---- 香农熵 / 多样性 ---- / Shannon entropy / diversity ----
   ctx.tools.register(defineTool({
     name: 'webgis_shannon',
     description: COMMON
       + '计算香农熵 H=−Σp·ln p（越大越分散、越小越集中），并给出 Pielou 均匀度 E=H/lnS。'
       + 'field 可以是分类列（土地利用类型等，按类别计数）或数值列（人口等，按数值当丰度）；'
       + 'mode 缺省 auto 自动判断（数值且唯一值多 → 按数值，否则按类别），结果里会说明实际用了哪种。'
-      + '调用前应先经 webgis_stat_inspect 体检并把字段给用户确认。',
+      + '调用前应先经 webgis_stat_inspect 体检并把字段给用户确认。'
+      + ' / English: Compute Shannon entropy H = -sum(p * ln p) and Pielou evenness E = H / ln S for a categorical or numeric abundance field (mode defaults to auto). Inspect with webgis_stat_inspect and confirm field with user first.',
     parameters: {
-      layer: { type: 'string', required: true, description: '目标图层 id' },
-      field: { type: 'string', required: true, description: '分类字段或数值字段' },
-      mode: { type: 'string', enum: ['auto', 'category', 'value'], description: 'category=按类别计数；value=数值当丰度；auto=自动（默认）' },
+      layer: { type: 'string', required: true, description: '目标图层 id / English: Target layer ID' },
+      field: { type: 'string', required: true, description: '分类字段或数值字段 / English: Categorical or numeric field' },
+      mode: { type: 'string', enum: ['auto', 'category', 'value'], description: 'category=按类别计数；value=数值当丰度；auto=自动（默认） / English: category = count by category; value = treat numeric values as abundance; auto = auto-detect (default)' },
       missing: {
         type: 'string',
-        description: '缺失值怎么处理。**按类别统计时才有意义，且必须由用户选**：drop=丢弃、asCategory=把缺失当成一个独立类别。按数值（丰度）统计时缺失与「当 0」等价，不需要选。留空则工具不计算，返回选项让你去问用户',
+        description: '缺失值怎么处理。**按类别统计时才有意义，且必须由用户选**：drop=丢弃、asCategory=把缺失当成一个独立类别。按数值（丰度）统计时缺失与「当 0」等价，不需要选。留空则工具不计算，返回选项让你去问用户 / English: Missing-value policy for category mode (must be chosen by user): drop = exclude, asCategory = treat missing as its own category (not needed in value mode); omit to return choices for user confirmation',
       },
     },
     output: { schema: STAT_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
@@ -302,7 +313,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
     },
   }))
 
-  // ---- Getis-Ord Gi*（热点分析，产出图层） ----
+  // ---- Getis-Ord Gi*（热点分析，产出图层） ---- / Getis-Ord Gi* (hotspot analysis, emits a new layer) ----
   ctx.tools.register(defineTool({
     name: 'webgis_getis_ord',
     description: COMMON
@@ -311,14 +322,15 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       + '权重为二值邻接，默认面用 queen、点线用 knn k=5（需要 ≥6 个要素）；点/线若要素多建议改用 distance。'
       + 'p 用正态近似并做 Benjamini-Hochberg 假发现率校正（gi_q）——要素多时不做校正会冒出大量假热点。'
       + '调用前应先经 webgis_stat_inspect 体检并把字段/权重给用户确认。'
-      + ISOLATED_NOTE,
+      + ISOLATED_NOTE
+      + ' / English: Getis-Ord Gi* hotspot analysis identifying statistically significant hot (z>0) and cold (z<0) clusters with BH FDR correction (gi_z, gi_p, gi_q, gi_class) as a new layer. Inspect via webgis_stat_inspect and confirm field/weight with user first; runs in an isolated worker task.',
     parameters: {
-      layer: { type: 'string', required: true, description: '目标图层 id' },
-      field: { type: 'string', required: true, description: '要分析的数值字段（每个要素都要有值）' },
-      weight: { type: 'string', enum: ['queen', 'rook', 'distance', 'knn'], description: '空间权重：queen=面共边/共点（默认）；rook=仅共边；distance=距离阈值内；knn=最近 K 个' },
-      distanceMeters: { type: 'number', description: 'weight=distance 的距离阈值（米）' },
-      k: { type: 'integer', description: 'weight=knn 的邻居数（默认 5，1..50）' },
-      alpha: { type: 'number', description: '显著性水平（默认 0.05）' },
+      layer: { type: 'string', required: true, description: '目标图层 id / English: Target layer ID' },
+      field: { type: 'string', required: true, description: '要分析的数值字段（每个要素都要有值） / English: Numeric field to analyze (all features must have valid values)' },
+      weight: { type: 'string', enum: ['queen', 'rook', 'distance', 'knn'], description: '空间权重：queen=面共边/共点（默认）；rook=仅共边；distance=距离阈值内；knn=最近 K 个 / English: Spatial weight: queen (polygon shared edge/vertex, default), rook (shared edge only), distance (within threshold), knn (K nearest neighbors)' },
+      distanceMeters: { type: 'number', description: 'weight=distance 的距离阈值（米） / English: Distance threshold in meters when weight=distance' },
+      k: { type: 'integer', description: 'weight=knn 的邻居数（默认 5，1..50） / English: Number of neighbors when weight=knn (default 5, range 1..50)' },
+      alpha: { type: 'number', description: '显著性水平（默认 0.05） / English: Significance level alpha (default 0.05)' },
     },
     output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     timeoutMs: GEO_TOOL_TIMEOUTS.stat,

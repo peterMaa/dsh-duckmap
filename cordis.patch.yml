@@ -1,23 +1,35 @@
 # dsh-duckmap bundle 补丁：把插件行插入 host 组合
+# dsh-duckmap bundle patch: inject the plugin entry into the DSH host composition
 - insert:
     - id: dsh-duckmap
       name: dsh-duckmap
       config:
         # 默认底图：高德标准电子地图瓦片（国内直连秒开，客户端自动处理 GCJ-02 ↔ WGS-84 双向坐标对齐）
+        # Default basemap: AMap standard vector raster tiles (fast direct access in China; client handles bidirectional GCJ-02 <-> WGS-84 alignment automatically)
         baseTileUrl: https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}
         # 高德开放平台 Web 服务密钥（用于精细门牌/POI 地址地理编码与行政区边界检索）：
         # 推荐在「设置 → 插件 → DuckMap → 高德开放平台」中填写（存 DSH 凭据存储，脱敏回显）；此处仅作兜底。
         # 申请：https://lbs.amap.com （创建应用 → 添加「Web服务」类型 Key）
-        # amapKey: <你的高德 Web 服务密钥>
+        # AMap Open Platform Web Service API key (for street/POI geocoding and administrative boundary lookup):
+        # Recommended to configure via Settings -> Plugins -> DuckMap -> Online Map Services (stored encrypted in DSH credential store and masked in UI); this field serves only as a fallback.
+        # Apply at: https://lbs.amap.com (Create App -> add a "Web Service" key)
+        # amapKey: <你的高德 Web 服务密钥 / Your AMap Web Service Key>
         # 天地图密钥（tk）：也可在设置 → 插件 → DuckMap → 天地图 中选择影像/矢量服务并填写密钥。
         # GUI 配置的密钥存 DSH 凭据存储，设置页只回显前 4 位与后 4 位；此处的 tiandituKey 仅作兜底。
         # 申请：https://console.tianditu.gov.cn （创建「浏览器端」应用类型）。留空则天地图条目置灰。
-        # tiandituKey: <你的天地图密钥>
+        # Tianditu access token (tk): can also be configured in Settings -> Plugins -> DuckMap -> Online Map Services.
+        # GUI-configured keys are stored in the DSH credential store (only first/last 4 chars shown); this field is a fallback.
+        # Apply at: https://console.tianditu.gov.cn (create a "Browser" application). Disabled in UI when left blank.
+        # tiandituKey: <你的天地图密钥 / Your Tianditu Token>
         # （不再默认加载示例数据集 assets/sample.geojson；需要的话可取消注释下一行）
+        # (Sample dataset assets/sample.geojson is no longer loaded by default; uncomment below to enable)
         # defaultDataset: assets/sample.geojson
         # 视觉模型（看图委托）：主模型为文本模型时，webgis_get_pick 会委托此模型分析地图截图
         # 并返回文字分析。需先在 DSH 里配置好对应 provider 的 adapter 与 API key。
         # 留空 / 不写则纯文本模型只拿到坐标+要素+截图范围（不看图）。
+        # Vision model delegation: when the primary chat model is text-only, `webgis_get_pick` delegates map screenshot
+        # analysis to this model and returns text findings. Configure the provider adapter and API key in DSH first.
+        # If omitted, text-only models receive coordinates, picked features, and screenshot bounds without visual inspection.
         # vision:
-        #   provider: <如 qwen-vl / glm / openai 等已配置的 provider 路由>
-        #   model: <视觉模型 id，如 qwen-vl-max>
+        #   provider: <如 qwen-vl / glm / openai 等已配置的 provider 路由 / Configured provider route such as qwen-vl / glm / openai>
+        #   model: <视觉模型 id，如 qwen-vl-max / Vision model ID such as qwen-vl-max>

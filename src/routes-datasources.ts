@@ -7,6 +7,15 @@
  * - POST /webgis/datasources/default   设为默认数据源
  * - POST /webgis/datasources/tables    浏览数据源下的表与几何列
  * - POST /webgis/datasources/add-table 将选中的含几何表添加到当前会话地图
+ *
+ * Multi-database data source HTTP routes:
+ * - GET  /webgis/datasources           List all saved data sources
+ * - POST /webgis/datasources/test      Test connection for draft or saved data source (test before saving)
+ * - POST /webgis/datasources           Save added/edited data source
+ * - POST /webgis/datasources/remove    Delete a data source
+ * - POST /webgis/datasources/default   Set as default data source
+ * - POST /webgis/datasources/tables    Browse tables and geometry columns in a data source
+ * - POST /webgis/datasources/add-table Add selected spatial tables as layers in the current session map
  */
 import { json, jsonError, readBody } from './http-utils.js'
 import { validateDataSourceInput } from './datasources.js'
@@ -23,7 +32,7 @@ export const handleDataSourcesTest: RouteHandler = (req, res, _url, _pathname, _
     try {
       const raw = await readBody(req, 32 * 1024)
       const data = JSON.parse(raw) as Record<string, unknown>
-      // 仅传 id 时直接测已保存数据源；否则按草稿校验并测试（空密码时回退已有数据源凭据）
+      // 仅传 id 时直接测已保存数据源；否则按草稿校验并测试（空密码时回退已有数据源凭据） / When only id is passed, test the saved data source directly; otherwise validate and test as a draft (empty password falls back to stored credentials).
       if (typeof data.id === 'string' && data.id.trim() && !data.host && !data.filePath && !data.type) {
         const existing = await api.datasources.getSource(data.id.trim())
         if (!existing) return void jsonError(res, 404, '未找到指定数据源')

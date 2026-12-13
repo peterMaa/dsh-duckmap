@@ -1,23 +1,25 @@
 /**
  * DuckDB 筛选子句构造（纯函数）：等值/bbox/半径/围栏条件的 SQL 文本拼装与几何 → WKT。
  * 拆分自 src/duckdb-tools.ts；供 filter_layer / spatial_filter / spatial_aggregate 共用。
+ * DuckDB filter clause builders (pure functions): SQL text assembly for equality/bbox/radius/fence conditions and GeoJSON-to-WKT conversion.
+ * Split from `src/duckdb-tools.ts`; shared by `filter_layer` / `spatial_filter` / `spatial_aggregate`.
  */
 import type { GisLayer } from '../geo-processing.js'
 import { bboxPredText, haversinePredText, normalizeValue } from './geometry.js'
 
-/** 数值化；非法返回 null。 */
+/** 数值化；非法返回 null。 / Convert to finite number; return `null` if invalid. */
 export function num(v: unknown): number | null {
   const n = Number(v)
   return Number.isFinite(n) ? n : null
 }
 
-/** 正整数化；非法返回 null。 */
+/** 正整数化；非法返回 null。 / Convert to positive integer (floored); return `null` if invalid. */
 export function finiteInt(v: unknown): number | null {
   const n = Number(v)
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null
 }
 
-/** SQL 字符串字面量（单引号翻倍转义）——engine 侧不绑定参数，DDL 场景内联更稳。 */
+/** SQL 字符串字面量（单引号翻倍转义）——engine 侧不绑定参数，DDL 场景内联更稳。 / SQL literal formatter (single quotes escaped by doubling)—inlined for DDL safety where parameter binding is unsupported. */
 export function inlineValue(v: unknown): string {
   if (v === null || v === undefined) return 'NULL'
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
@@ -25,15 +27,15 @@ export function inlineValue(v: unknown): string {
   return `'${String(v).replace(/'/g, "''")}'`
 }
 
-/** SQL 标识符（列名）双引号转义，兼容中文/大写/保留字列名。 */
+/** SQL 标识符（列名）双引号转义，兼容中文/大写/保留字列名。 / Double-quote SQL identifier escaping, compatible with Chinese, uppercase, and reserved-word column names. */
 export function escIdent(k: string): string {
   return `"${k.replace(/"/g, '""')}"`
 }
 
-/** 等于筛选子句（where/filter JSON 对象，多字段取交集，返回不带 WHERE 的列等条件；空则 ''）。几何图层（无经纬度列）也能用。 */
+/** 等于筛选子句（where/filter JSON 对象，多字段取交集，返回不带 WHERE 的列等条件；空则 ''）。几何图层（无经纬度列）也能用。 / Build equality filter predicate (`where`/`filter` JSON object intersected with AND, without leading `WHERE`; returns `''` if empty). Works on geometry layers without lon/lat columns too. */
 export function buildEqualityClause(args: Record<string, unknown>): string {
   const parts: string[] = []
-  // 等于筛选：filter_layer 用 where，load_csv 用 filter（同一个 JSON 对象形状）。
+  // 等于筛选：filter_layer 用 where，load_csv 用 filter（同一个 JSON 对象形状）。 / Equality filter: `filter_layer` uses `where`, `load_csv` uses `filter` (same JSON object shape).
   const eq = args.where ?? args.filter
   if (eq && typeof eq === 'object' && !Array.isArray(eq)) {
     for (const [k, v] of Object.entries(eq as Record<string, unknown>)) {
@@ -48,6 +50,8 @@ export function buildEqualityClause(args: Record<string, unknown>): string {
 /**
  * 把筛选参数（where 等于 / bbox 范围 / radius 半径）拼成内联 WHERE 子句（无则返回 ''）。
  * 值全部转义 + 列名双引号转义，无注入面；半径用 haversine 大圆距离 SQL。bbox/radius 需要经纬度列。
+ * Assemble filter parameters (`where` equality / `bbox` extent / `radius` distance) into an inlined `WHERE` clause (or `''` if empty).
+ * All values and identifiers are escaped against injection; radius uses Haversine great-circle distance SQL. `bbox`/`radius` require lon/lat columns.
  */
 export function buildFilterClause(args: Record<string, unknown>, coords: { lon: string; lat: string }): string {
   const parts: string[] = []
@@ -81,7 +85,7 @@ export function buildFilterClause(args: Record<string, unknown>, coords: { lon: 
   return parts.length > 0 ? `WHERE ${parts.join(' AND ')}` : ''
 }
 
-/** 预览行 JSON 安全化（复用 duckdb.normalizeValue：BigInt/Date/二进制/Interval/List/Struct 归一化）。 */
+/** 预览行 JSON 安全化（复用 duckdb.normalizeValue：BigInt/Date/二进制/Interval/List/Struct 归一化）。 / Make preview rows JSON-safe (reusing `duckdb.normalizeValue` for BigInt/Date/binary/Interval/List/Struct). */
 export function sanitizeRows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   return rows.map((r) => {
     const out: Record<string, unknown> = {}
@@ -90,7 +94,7 @@ export function sanitizeRows(rows: Array<Record<string, unknown>>): Array<Record
   })
 }
 
-/** GeoJSON Polygon / MultiPolygon → WKT（坐标转 [lon lat] 对）。不支持返回 null。 */
+/** GeoJSON Polygon / MultiPolygon → WKT（坐标转 [lon lat] 对）。不支持返回 null。 / Convert GeoJSON Polygon / MultiPolygon to WKT (`lon lat` coordinate pairs); return `null` if unsupported. */
 export function geojsonToWkt(geom: unknown): string | null {
   if (!geom || typeof geom !== 'object') return null
   const g = geom as { type?: string; coordinates?: unknown }
@@ -111,7 +115,7 @@ export function geojsonToWkt(geom: unknown): string | null {
   return null
 }
 
-/** 构造围栏（in-polygon）筛选子句：polygon=GeoJSON 面；polygonLayer=取该图层首个面要素作围栏。 */
+/** 构造围栏（in-polygon）筛选子句：polygon=GeoJSON 面；polygonLayer=取该图层首个面要素作围栏。 / Build point-in-polygon fence predicate: `polygon` = GeoJSON polygon; `polygonLayer` = first polygon feature of the given layer. */
 export function buildPolygonClause(
   args: Record<string, unknown>,
   coords: { lon: string; lat: string },
@@ -135,7 +139,7 @@ export function buildPolygonClause(
   return `ST_Within(ST_Point(${escIdent(coords.lon)}, ${escIdent(coords.lat)}), ST_GeomFromText(${inlineValue(wkt)})::GEOMETRY)`
 }
 
-/** 等值子句（无 WHERE 前缀的列条件串；空串无）——复用现有 where/filter 形状。 */
+/** 等值子句（无 WHERE 前缀的列条件串；空串无）——复用现有 where/filter 形状。 / Equality predicate text (without `WHERE` prefix; `''` if empty)—reuses existing `where`/`filter` object shape. */
 export function eqClauseText(args: Record<string, unknown>): string {
   return buildEqualityClause(args)
 }

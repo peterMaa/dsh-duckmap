@@ -5,7 +5,7 @@ import { acquireLayer, type LayerLease } from './layer-access.js'
 import { filterDuckLayer } from './attr-filter.js'
 import { rowGeomExprOf, duckTableFullBBox, quoteIdent } from './geometry.js'
 
-/** 位置筛选的全表分支：任一侧为抽样时，两侧都使用完整数据。 */
+/** 位置筛选的全表分支：任一侧为抽样时，两侧都使用完整数据。 / Full-table spatial location filter: when either side is sampled, both sides execute against full DuckDB tables. */
 export async function filterFullLocation(engine: DuckDbEngine, layer: GisLayer, relation: string, overlay?: GisLayer, bbox?: number[]): Promise<FullTableAttrFilterOk | { ok: false; message: string }> {
   let source: LayerLease | undefined, other: LayerLease | undefined
   let result: string | undefined

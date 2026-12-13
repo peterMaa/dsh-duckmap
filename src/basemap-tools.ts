@@ -11,6 +11,14 @@
  * 边界（"我们不是爬虫"）：只覆盖**当前视窗、当前 zoom 已加载的瓦片**，不主动多取、不跨级取。
  * 因此它是"把你在图上看到的变成图层"，不是批量导出；要全量数据请走文件导入
  * （Geofabrik 的 OSM 提取 / Overpass API → webgis_load_dataset）。
+ *
+ * Basemap vector feature export tool (webgis_export_basemap).
+ * When the user says "export the map data in the current extent / export the rivers on the map", this tool pulls real features from the **basemap vector tiles** into a result layer that can be analyzed and chained further.
+ * Division of labor (consistent with other plugin capabilities):
+ * - Model: maps the user's wording to a source-layer ("river" -> waterway) plus optional name/category filters.
+ * - Program: extracts, deduplicates, groups by name, and produces layers. All geometry comes from tile data; the model never "guesses" coordinates.
+ * Boundary ("we are not a scraper"): only covers tiles already loaded for the **current viewport and current zoom**; it does not fetch extra tiles or cross zoom levels.
+ * So it turns "what you see on the map" into a layer, not a bulk export; for full datasets use file import (Geofabrik OSM extracts / Overpass API -> webgis_load_dataset).
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -76,7 +84,7 @@ export function registerBasemapTools(ctx: Context, rt: GeoToolRuntime): void {
         if (!res.ok) return { ok: false, message: res.message }
         const r = res.result
         const KIND_LABEL = { point: '点', line: '线', polygon: '面' } as const
-        // 指定了图层 → 一个结果图层；未指定 → 按几何分成点/线/面（最多三个）
+        // 指定了图层 → 一个结果图层；未指定 → 按几何分成点/线/面（最多三个） / A layer was specified -> one result layer; otherwise split by geometry into point/line/polygon (up to three).
         const outs = r.groups.map((g) => ({
           kind: g.kind,
           out: pushResult(
@@ -97,8 +105,8 @@ export function registerBasemapTools(ctx: Context, rt: GeoToolRuntime): void {
         const head = spec
           ? `从底图图层「${spec.sourceLayer}」按当前视野导出：`
           : `按当前视野导出底图全部内容图层（取到 ${r.usedLayers.join('、')}），按几何分成 ${r.groups.length} 个图层：`
-        // 底图瓦片按缩放级别裁剪：级别低时 POI / 建筑 等图层根本不存在。
-        // 这会让"点"图层出奇地少 —— 不说明的话用户会以为是漏导了。
+        // 底图瓦片按缩放级别裁剪：级别低时 POI / 建筑 等图层根本不存在。 / Basemap tiles are clipped by zoom level: at low zooms, layers like POI / building simply do not exist.
+        // 这会让"点"图层出奇地少 —— 不说明的话用户会以为是漏导了。 / This makes the "point" layer surprisingly small — without an explanation users may think features were missed.
         const missing = r.missingLayers.filter((n) => ['poi', 'building', 'housenumber', 'aeroway'].includes(n))
         const zoomHint = !spec && missing.length
           ? `\nℹ 当前缩放级别较低，底图瓦片在该级别不含这些图层：${missing.join('、')}。`

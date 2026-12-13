@@ -12,7 +12,7 @@ import styles from './webgis.module.css'
 
 const ALL_GEOM_VALUE = '__ALL_GEOM__'
 
-/** 「表」下拉菜单的最大 / 最小高度（像素）。 */
+/** 「表」下拉菜单的最大 / 最小高度（像素）。 / Max / min height of the "Table" dropdown menu (pixels). */
 const TABLE_MENU_MAX_HEIGHT = 264
 const TABLE_MENU_MIN_HEIGHT = 120
 
@@ -25,11 +25,11 @@ export interface DbSelectOption {
 interface DbTableSelectProps {
   value: string
   options: DbSelectOption[]
-  /** 没有可选项时按钮上显示的文字。 */
+  /** 没有可选项时按钮上显示的文字。 / Text shown on the button when there are no options. */
   placeholder: string
   disabled?: boolean
   ariaLabel: string
-  /** 菜单不得超出的边界（弹窗主卡片），下方空间不足时改为向上展开。 */
+  /** 菜单不得超出的边界（弹窗主卡片），下方空间不足时改为向上展开。 / Boundary the menu must not overflow (the modal's main card); when there is not enough room below, the menu opens upward instead. */
   boundaryRef: React.RefObject<HTMLElement | null>
   onSelect: (value: string) => void
 }
@@ -41,6 +41,8 @@ function optionTitle(o: DbSelectOption): string {
 /**
  * 「表」下拉：原生 <select> 的弹出菜单会按最长选项撑开宽度，超出主卡片；
  * 这里改为与输入框等宽的自定义菜单，超长表名 / 几何类型以省略号收尾，完整内容放在悬停提示里。
+ *
+ * Table dropdown: the native <select> popup widens to fit its longest option and overflows the main card; this custom menu matches the input width, truncates long table names / geometry types with an ellipsis, and shows the full text in a tooltip.
  */
 function DbTableSelect({
   value,
@@ -84,14 +86,14 @@ function DbTableSelect({
     if (val !== value) onSelect(val)
   }
 
-  // 选项变化后菜单内容已失效，直接收起
+  // 选项变化后菜单内容已失效，直接收起 / Menu contents are stale after the options change, so close it.
   useEffect(() => {
     setMenuOpen(false)
   }, [options, disabled])
 
   useEffect(() => {
     if (!menuOpen) return
-    // 主卡片会阻止 pointerdown 冒泡，这里用捕获阶段才能收到卡片内的点击
+    // 主卡片会阻止 pointerdown 冒泡，这里用捕获阶段才能收到卡片内的点击 / The main card stops pointerdown propagation, so use the capture phase to receive clicks inside the card.
     const onPointerDown = (e: PointerEvent): void => {
       if (!wrapRef.current?.contains(e.target as Node)) setMenuOpen(false)
     }
@@ -117,7 +119,7 @@ function DbTableSelect({
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown)
     }
-    // pick 只依赖已在本依赖里的状态
+    // pick 只依赖已在本依赖里的状态 / pick depends only on state already listed in these deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuOpen, options, activeIndex])
 
@@ -244,6 +246,13 @@ export interface AddDatabaseModalProps {
  * - 可选「设置」区：
  *   1. 几何字段确认：单几何列自动回显并标明几何类型；多几何列提供下拉选择，默认优先填入带空间索引的字段；
  *   2. 查询条件：支持 RustGIS 风格 SQL WHERE 条件配置（字段胶囊 / 运算符胶囊 / 函数菜单 / 清除）。
+ *
+ * Layer module "Add > Database source" modal (modeled on RustGIS' "Add from database" flow):
+ * - Integrates with Settings -> Database sources and lists saved PostgreSQL / DuckDB sources;
+ * - "List tables" browses the spatial tables of the selected source, allowing a single table or "all tables with geometry";
+ * - Optional "Settings" section:
+ *   1. Geometry column confirmation: a single geometry column is auto-filled and labeled with its geometry type; multiple columns offer a dropdown that prefers the spatially indexed column by default;
+ *   2. Query condition: RustGIS-style SQL WHERE builder (field pills / operator pills / function menu / clear).
  */
 export function AddDatabaseModal({
   open,
@@ -261,7 +270,7 @@ export function AddDatabaseModal({
   const [selectedTable, setSelectedTable] = useState<string>(ALL_GEOM_VALUE)
   const [sridOverride, setSridOverride] = useState('')
 
-  // 可选「设置」区状态
+  // 可选「设置」区状态 / State of the optional "Settings" section.
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [geometryColumn, setGeometryColumn] = useState('')
   const [whereExpr, setWhereExpr] = useState('')
@@ -279,7 +288,7 @@ export function AddDatabaseModal({
     const defGeom = pickDefaultGeometryColumn(tb.geometryColumns)
     setGeometryColumn(defGeom?.column ?? '')
     setSridOverride(defGeom?.srid && defGeom.srid > 0 ? String(defGeom.srid) : '')
-    // 多几何字段时自动展开「设置」，便于用户立即确认选中的空间索引几何列
+    // 多几何字段时自动展开「设置」，便于用户立即确认选中的空间索引几何列 / Auto-expand "Settings" when there are multiple geometry columns so the user can immediately confirm the spatially indexed column.
     if (tb.geometryColumns.length > 1) {
       setSettingsOpen(true)
     }
@@ -536,7 +545,7 @@ export function AddDatabaseModal({
               />
             </label>
 
-            {/* 可选「设置」折叠区（几何字段确认 + 查询条件 SQL WHERE） */}
+            {/* 可选「设置」折叠区（几何字段确认 + 查询条件 SQL WHERE） / Optional collapsible "Settings" section (geometry column confirmation + SQL WHERE query condition). */}
             <div className={styles.addDbSettingsBox}>
               <button
                 type="button"
@@ -575,7 +584,7 @@ export function AddDatabaseModal({
                     </p>
                   ) : (
                     <>
-                      {/* 1. 几何字段确认 */}
+                      {/* 1. 几何字段确认 / 1. Geometry column confirmation. */}
                       <div className={styles.saveNameField}>
                         <span className={styles.saveNameLabel}>{t('addDb.geomFieldLabel')}</span>
                         {selectedObj.geometryColumns.length > 1 ? (
@@ -621,7 +630,7 @@ export function AddDatabaseModal({
                         ) : null}
                       </div>
 
-                      {/* 2. 查询条件（SQL WHERE 构造器，与图层属性「查询」页共用） */}
+                      {/* 2. 查询条件（SQL WHERE 构造器，与图层属性「查询」页共用） / 2. Query condition (SQL WHERE builder, shared with the "Query" tab in layer properties). */}
                       <SqlWhereBuilder
                         value={whereExpr}
                         onChange={setWhereExpr}

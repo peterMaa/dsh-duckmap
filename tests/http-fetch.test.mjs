@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isBlockedIp } from '../lib/http-fetch.js'
 
-test('isBlockedIp: 私网/回环/链路本地/保留/组播/元数据全拒', () => {
+test('isBlockedIp: 私网/回环/链路本地/保留/组播/元数据全拒 / isBlockedIp: rejects private, loopback, link-local, reserved, multicast and metadata addresses', () => {
   assert.equal(isBlockedIp('127.0.0.1'), true)
   assert.equal(isBlockedIp('127.8.8.8'), true)
   assert.equal(isBlockedIp('10.0.0.1'), true)
@@ -24,7 +24,7 @@ test('isBlockedIp: 私网/回环/链路本地/保留/组播/元数据全拒', ()
   assert.equal(isBlockedIp('fd12:abcd::1'), true)
 })
 
-test('isBlockedIp: 公网地址放行', () => {
+test('isBlockedIp: 公网地址放行 / isBlockedIp: allows public addresses', () => {
   assert.equal(isBlockedIp('8.8.8.8'), false)
   assert.equal(isBlockedIp('114.114.114.114'), false)
   assert.equal(isBlockedIp('203.0.113.9'), false)

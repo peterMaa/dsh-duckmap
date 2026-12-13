@@ -55,6 +55,10 @@ const EMPTY_CUSTOM: CustomFormState = {
  * 插件设置 → 「在线地图服务」子区（全局资源配置中心）：
  * 二级为「发布源」下拉选择：高德 / 天地图 / Esri / 3D Tiles / 自定义。
  * 合并原高德开放平台、天地图、3D Tiles 密钥与自定义在线地图服务（不再保留全局常驻叠加开关）。
+ *
+ * Plugin settings -> "Online map services" section (the global resource configuration hub):
+ * The second level is a "source" dropdown: Amap / Tianditu / Esri / 3D Tiles / Custom.
+ * Merges the former Amap open-platform, Tianditu and 3D Tiles keys plus custom online map services (no global always-on overlay toggle any more).
  */
 export function OnlineServicesConfigSection({
   t,
@@ -69,23 +73,23 @@ export function OnlineServicesConfigSection({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  // 服务端全量快照
+  // 服务端全量快照 / Full snapshot from the server
   const [builtins, setBuiltins] = useState<CatalogMapService[]>([])
   const [customs, setCustoms] = useState<CustomMapService[]>([])
 
-  // 高德状态
+  // 高德状态 / Amap state
   const [amapSaved, setAmapSaved] = useState<AmapView>({ keyMask: '', keySet: false })
   const [amapKey, setAmapKey] = useState('')
   const [amapSaving, setAmapSaving] = useState(false)
 
-  // 天地图状态
+  // 天地图状态 / Tianditu state
   const [tdtSaved, setTdtSaved] = useState<TiandituView>({ keyMask: '', keySet: false, vector: true, imagery: true })
   const [tdtKey, setTdtKey] = useState('')
   const [tdtVec, setTdtVec] = useState(true)
   const [tdtImg, setTdtImg] = useState(true)
   const [tdtSaving, setTdtSaving] = useState(false)
 
-  // 3D Tiles 状态
+  // 3D Tiles 状态 / 3D Tiles state
   const [t3Saved, setT3Saved] = useState<Tile3DView>({
     cesiumIonTokenMask: '',
     cesiumIonTokenSet: false,
@@ -96,11 +100,11 @@ export function OnlineServicesConfigSection({
   const [googleKey, setGoogleKey] = useState('')
   const [t3Saving, setT3Saving] = useState(false)
 
-  // 自定义服务表单状态
+  // 自定义服务表单状态 / Custom service form state
   const [customForm, setCustomForm] = useState<CustomFormState>(EMPTY_CUSTOM)
   const [customSaving, setCustomSaving] = useState(false)
 
-  // 服务连通性测试状态（按 serviceId 或 'draft' 记录）
+  // 服务连通性测试状态（按 serviceId 或 'draft' 记录） / Connectivity test state (keyed by serviceId or 'draft')
   const [testingKey, setTestingKey] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<Record<string, { ok: boolean; message: string }>>({})
 
@@ -165,7 +169,7 @@ export function OnlineServicesConfigSection({
     }
   }
 
-  // ---- 保存高德 ----
+  // ---- 保存高德 ---- / ---- Save Amap ----
   const amapDirty = amapKey !== amapSaved.keyMask
   const saveAmap = async (clear = false): Promise<void> => {
     setAmapSaving(true)
@@ -190,7 +194,7 @@ export function OnlineServicesConfigSection({
     }
   }
 
-  // ---- 保存天地图 ----
+  // ---- 保存天地图 ---- / ---- Save Tianditu ----
   const tdtDirty = tdtKey !== tdtSaved.keyMask || tdtVec !== tdtSaved.vector || tdtImg !== tdtSaved.imagery
   const saveTianditu = async (): Promise<void> => {
     setTdtSaving(true)
@@ -223,7 +227,7 @@ export function OnlineServicesConfigSection({
     }
   }
 
-  // ---- 保存 3D Tiles 密钥 ----
+  // ---- 保存 3D Tiles 密钥 ---- / ---- Save 3D Tiles keys ----
   const t3Dirty = cesiumToken !== t3Saved.cesiumIonTokenMask || googleKey !== t3Saved.googleMapsApiKeyMask
   const saveTile3D = async (): Promise<void> => {
     setT3Saving(true)
@@ -260,7 +264,7 @@ export function OnlineServicesConfigSection({
     }
   }
 
-  // ---- 保存 / 删除自定义地图服务 ----
+  // ---- 保存 / 删除自定义地图服务 ---- / ---- Save / delete custom map service ----
   const saveCustom = async (): Promise<void> => {
     setCustomSaving(true)
     setError('')

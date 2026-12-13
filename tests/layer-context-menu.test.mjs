@@ -33,7 +33,7 @@ function sampleLayer(id = 'l1', name = '城市点位') {
   })
 }
 
-test('全局图层剪贴板：深拷贝数据与样式，支持跨会话与多次粘贴且互不污染', () => {
+test('全局图层剪贴板：深拷贝数据与样式，支持跨会话与多次粘贴且互不污染 / global layer clipboard deep-copies data and style, supporting cross-session and repeated pastes without contaminating each other', () => {
   clearLayerClipboard()
   assert.equal(getLayerClipboardSummary().hasItem, false)
 
@@ -121,14 +121,14 @@ test('全局图层剪贴板：深拷贝数据与样式，支持跨会话与多�
   clearLayerClipboard()
 })
 
-test('inspectLayerMetadata：矢量层 opacity 缺省 1，并反映图层设置', () => {
+test('inspectLayerMetadata：矢量层 opacity 缺省 1，并反映图层设置 / vector layers default to opacity 1 and the value reflects the layer setting', () => {
   assert.equal(inspectLayerMetadata(sampleLayer('o1', '缺省层')).opacity, 1)
   const faded = sampleLayer('o2', '半透明层')
   faded.opacity = 0.3
   assert.equal(inspectLayerMetadata(faded).opacity, 0.3)
 })
 
-test('inspectLayerMetadata：返回字段类型推导、样例值、BBox 与坐标系', () => {
+test('inspectLayerMetadata：返回字段类型推导、样例值、BBox 与坐标系 / returns inferred field types, sample values, bbox, and CRS', () => {
   const layer = sampleLayer('m1', '元数据层')
   const meta = inspectLayerMetadata(layer)
   assert.equal(meta.name, '元数据层')
@@ -150,7 +150,7 @@ test('inspectLayerMetadata：返回字段类型推导、样例值、BBox 与坐�
   assert.equal(meta.showLegend, true)
 })
 
-test('inspectLayerMetadata：selectable / showLegend 反映图层设置', () => {
+test('inspectLayerMetadata：selectable / showLegend 反映图层设置 / selectable and showLegend reflect the layer settings', () => {
   const layer = sampleLayer('p1', '属性层')
   layer.selectable = false
   layer.showLegend = false
@@ -167,7 +167,7 @@ test('inspectLayerMetadata：selectable / showLegend 反映图层设置', () => 
   assert.equal(meta2.showLegend, true)
 })
 
-test('inspectLayerMetadata：zoomRange 反映图层设置', () => {
+test('inspectLayerMetadata：zoomRange 反映图层设置 / zoomRange reflects the layer settings', () => {
   // 缺省无 zoomRange
   const plain = sampleLayer('z1', '无范围层')
   assert.equal(inspectLayerMetadata(plain).zoomRange, undefined)
@@ -189,7 +189,7 @@ test('inspectLayerMetadata：zoomRange 反映图层设置', () => {
   assert.deepEqual(inspectLayerMetadata(maxOnly).zoomRange, { max: 18 })
 })
 
-test('inspectLayerMetadata：where 字段反映查询条件设置', () => {
+test('inspectLayerMetadata：where 字段反映查询条件设置 / the where field reflects the definition query', () => {
   // 缺省：全选条件 1=1，不计算过滤后数量
   const plain = sampleLayer('w1', '无查询层')
   assert.equal(inspectLayerMetadata(plain).where, '1=1')
@@ -201,7 +201,7 @@ test('inspectLayerMetadata：where 字段反映查询条件设置', () => {
   assert.equal(inspectLayerMetadata(queried).where, "pop > 1000 AND city LIKE '%北京%'")
 })
 
-test('inspectLayerMetadata：symbologySummary 按 thematic / chartSymbol / visualStyle / 单符号 归纳', () => {
+test('inspectLayerMetadata：symbologySummary 按 thematic / chartSymbol / visualStyle / 单符号 归纳 / symbologySummary summarizes thematic, chartSymbol, visualStyle, or a single symbol', () => {
   // 单符号（无任何样式配置）
   const plain = sampleLayer('s1', '单符号层')
   assert.equal(inspectLayerMetadata(plain).symbologySummary, '单符号')
@@ -251,7 +251,7 @@ test('inspectLayerMetadata：symbologySummary 按 thematic / chartSymbol / visua
   assert.equal(inspectLayerMetadata(graded).symbologySummary.startsWith('分级色彩'), true)
 })
 
-test('inspectLayerMetadata：origin 按 source / duckTable / raster / tile3d 归纳', () => {
+test('inspectLayerMetadata：origin 按 source / duckTable / raster / tile3d 归纳 / origin summarizes source, duckTable, raster, and tile3d', () => {
   // 本地文件导入
   assert.equal(inspectLayerMetadata(sampleLayer('o1', '导入层')).origin, '本地文件导入')
 
@@ -278,7 +278,7 @@ test('inspectLayerMetadata：origin 按 source / duckTable / raster / tile3d 归
   assert.equal(inspectLayerMetadata(t3).origin, '3D Tiles (Cesium Ion)')
 })
 
-test('.rgis 工程分组持久化：metadata.dsh.layerGroups 导出与导入往返无损', async () => {
+test('.rgis 工程分组持久化：metadata.dsh.layerGroups 导出与导入往返无损 / project layer groups under metadata.dsh.layerGroups survive export and import losslessly', async () => {
   const st = emptyWebgisState()
   const l1 = sampleLayer('l1', '道路网')
   const l2 = sampleLayer('l2', '兴趣点')

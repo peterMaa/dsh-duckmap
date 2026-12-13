@@ -1,6 +1,8 @@
 /**
  * /webgis/pick 路由（POST）：前端上报点击地图 / 响应 state.capture 的「捕获当前视图」。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
+ * /webgis/pick route (POST): frontend reports map clicks or responds to state.capture ("capture current view").
+ * Extracted from src/index.ts monolithic route handler with zero behavior changes.
  */
 import type { PickFeature, PickState } from './session-state.js'
 import { json, jsonError, MAX_PICK_BODY, readBody } from './http-utils.js'
@@ -20,7 +22,7 @@ export const handlePick: RouteHandler = (req, res, _url, _pathname, _sessionId, 
       if (captureSeq !== undefined && (capture?.seq !== captureSeq || capture.pick)) {
         return json(res, { ok: true })
       }
-      // 客户端主动报告捕获失败（截图不可用），不写 pick，供等待中的工具读取。
+      // 客户端主动报告捕获失败（截图不可用），不写 pick，供等待中的工具读取。 / Client explicitly reported capture failure (screenshot unavailable); record error without overwriting pick so the waiting tool can read it.
       if (data.ok === false) {
         if (captureSeq !== undefined) {
           state.captureError = typeof data.message === 'string' && data.message
@@ -29,7 +31,7 @@ export const handlePick: RouteHandler = (req, res, _url, _pathname, _sessionId, 
         }
         return json(res, { ok: true })
       }
-      // 右键清除图钉：清掉最近一次 pick（坐标/要素/截图），后续 webgis_get_pick 将重新捕获当前视图。
+      // 右键清除图钉：清掉最近一次 pick（坐标/要素/截图），后续 webgis_get_pick 将重新捕获当前视图。 / Right-click pin clear: reset latest pick (coords/features/screenshot) so subsequent webgis_get_pick captures fresh view.
       if (data.clear === true) {
         state.pick = null
         state.capture = null
@@ -42,9 +44,9 @@ export const handlePick: RouteHandler = (req, res, _url, _pathname, _sessionId, 
         return jsonError(res, 400, '坐标不合法')
       }
       const features = Array.isArray(data.features) ? data.features as PickFeature[] : []
-      // 渲染轻量层（/webgis/layer-render：只带 __layer/__i，无属性）上报的要素：
-      // 按行回填整行属性再落库——瘦身只优化「传输到浏览器」，AI 拿到的 pick 仍是完整字段。
-      // 找不到图层/行号越界则保留原样（只有 __layer/__i）。
+      // 渲染轻量层（/webgis/layer-render：只带 __layer/__i，无属性）上报的要素： / Features reported from lightweight render layers (/webgis/layer-render: carries only __layer/__i without attributes):
+      // 按行回填整行属性再落库——瘦身只优化「传输到浏览器」，AI 拿到的 pick 仍是完整字段。 / Hydrate full row attributes by index before storing—slimming only optimizes browser transfer while AI still receives full properties.
+      // 找不到图层/行号越界则保留原样（只有 __layer/__i）。 / Keep as-is (only __layer/__i) if layer is missing or row index is out of bounds.
       const richFeatures = features.map((f) => {
         const p = f.properties ?? {}
         const lid = p['__layer']

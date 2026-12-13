@@ -19,7 +19,7 @@ import {
 } from '../lib/gis-assistant.js'
 import { emptyWebgisState } from '../lib/session-state.js'
 
-test('GCJ-02 ↔ WGS-84 双向转换：国内偏移合理且往返误差 < 1e-6°，境外保持原样', () => {
+test('GCJ-02 ↔ WGS-84 双向转换：国内偏移合理且往返误差 < 1e-6°，境外保持原样 / GCJ-02 <-> WGS-84 two-way conversion: domestic offset is reasonable, round-trip error < 1e-6 degrees, foreign coordinates stay unchanged', () => {
   // 银川坐标测试
   const [wLng, wLat] = [106.2309, 38.4872]
   const [gLng, gLat] = wgs84ToGcj02(wLng, wLat)
@@ -43,14 +43,14 @@ test('GCJ-02 ↔ WGS-84 双向转换：国内偏移合理且往返误差 < 1e-6�
   assert.equal(restored.features[0].properties.name, '节点A')
 })
 
-test('高德开放平台 Key 脱敏视图：掩码正确且不泄露明文', () => {
+test('高德开放平台 Key 脱敏视图：掩码正确且不泄露明文 / AMap open-platform Key masked view: the mask is correct and never leaks the plaintext', () => {
   assert.equal(maskAmapKey(''), '')
   assert.equal(maskAmapKey('short123'), '****')
   assert.equal(maskAmapKey('a1b2c3d4e5f6g7h8'), 'a1b2****g7h8')
   assert.deepEqual(amapView({ key: 'a1b2c3d4e5f6g7h8' }), { keyMask: 'a1b2****g7h8', keySet: true })
 })
 
-test('内置中国省市区县离线匹配与高德政区 polyline 解析', () => {
+test('内置中国省市区县离线匹配与高德政区 polyline 解析 / built-in offline China province/city/district/county matching and AMap district polyline parsing', () => {
   const hit1 = matchChinaAdmin('宁夏回族自治区银川市金凤区宁安大街490号')
   assert.ok(hit1)
   assert.equal(hit1.name, '金凤区')
@@ -71,7 +71,7 @@ test('内置中国省市区县离线匹配与高德政区 polyline 解析', () =
   assert.equal(geom.coordinates[0].length, 5, '自动闭合首尾顶点')
 })
 
-test('Excel (.xlsx) 解析：自动跳过说明页与合并大标题行、识别中文经纬度列并过滤合计行', async () => {
+test('Excel (.xlsx) 解析：自动跳过说明页与合并大标题行、识别中文经纬度列并过滤合计行 / Excel (.xlsx) parsing: automatically skips instruction sheets and merged title rows, recognizes Chinese lon/lat columns and filters total rows', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-xlsx-'))
   const xlsxPath = join(dir, '宁夏重点项目经纬度表.xlsx')
   const buf = buildXlsxBuffer([
@@ -105,7 +105,7 @@ test('Excel (.xlsx) 解析：自动跳过说明页与合并大标题行、识别
   assert.equal(ds.geojson.features[0].properties.投资额_亿元, 18.5)
 })
 
-test('无经纬度业务 Excel：纯省市区统计表自动转面（Polygon），详细地址表自动转点（Point）', async () => {
+test('无经纬度业务 Excel：纯省市区统计表自动转面（Polygon），详细地址表自动转点（Point） / business Excel without coordinates: a pure province/city/district stats sheet becomes polygons, a detailed address sheet becomes points', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-nocrd-'))
 
   // 1) 政区统计表 → 自动转 Polygon 面图层
@@ -151,7 +151,7 @@ test('无经纬度业务 Excel：纯省市区统计表自动转面（Polygon）�
   assert.equal(addrDs.geojson.features[0].properties.__geo_matched, '沙坡头区')
 })
 
-test('GIS小助手 (GIS-Assistant) Skill 注册与配套预检/地理编码工具闭环验证', async () => {
+test('GIS小助手 (GIS-Assistant) Skill 注册与配套预检/地理编码工具闭环验证 / GIS Assistant (GIS-Assistant) Skill registration with end-to-end verification of its precheck and geocoding tools', async () => {
   const registeredSkills = []
   const mockCtx = {
     get(name) {

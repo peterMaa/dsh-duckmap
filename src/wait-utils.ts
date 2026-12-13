@@ -1,18 +1,20 @@
 /**
  * host 侧等待/轮询辅助：文本块构造、延时与两类「等客户端回传」的轮询等待器。
  * 拆分自 src/index.ts：模块级无状态工具，仅依赖 dsh-llm/dsh-attachment 类型与 session-state 类型。
+ * Host-side wait/polling helpers: text ContentBlock builder, delay, and polling waiters for client callbacks.
+ * Extracted from src/index.ts: stateless module-level utilities depending only on dsh-llm/dsh-attachment and session-state types.
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { BasemapExportResult, PickState, WebgisState } from './session-state.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-/** 每类元素在模型侧渲染为一条文本。 */
+/** 每类元素在模型侧渲染为一条文本。 / Wrap string content into a single model-facing text ContentBlock array. */
 export function text(content: string): ContentBlock[] {
   return [{ type: 'text', text: content }]
 }
 
-/** 等待截图回传的最长时间 / 轮询步长。 */
+/** 等待截图回传的最长时间 / 轮询步长。 / Maximum wait time and polling interval for screenshot callbacks. */
 export const CAPTURE_WAIT_MS = 10000
 export const POLL_STEP_MS = 250
 
@@ -22,21 +24,26 @@ function delay(ms: number): Promise<void> {
 
 /**
  * 「等客户端回传」类超时的**成因诊断**片段。
+ * Root-cause diagnostic suffix for "waiting for client callback" timeouts.
  *
  * 这类超时原先只有一句"超时"，把三种完全不同的成因混成一句 —— 而它们的处置毫无共同点：
  *   ① 客户端根本没挂载（从未拉过状态）→ 让用户去开 GIS 模式
  *   ② 客户端掉线/关了界面（很久没拉）→ 让用户看界面是否还在
  *   ③ 客户端在正常轮询却没完成这一步 → 问题在它自己，该去查浏览器控制台
  * 现在按心跳（`WebgisState.lastClientPollAt`）如实说出来，用户和模型都不用猜。
+ * Distinguishes three distinct timeout causes via `WebgisState.lastClientPollAt` heartbeat:
+ *   1) Client never mounted (never polled state) -> ask user to open WebGIS mode;
+ *   2) Client disconnected or closed (no recent poll) -> ask user to check if UI is still open;
+ *   3) Client actively polling but didn't finish -> check browser console for client-side errors.
  */
 function clientLiveness(state: WebgisState, anonPolledAt?: number | null): string {
   const t = state.lastClientPollAt
   if (t == null) {
-    // 本会话桶从未被轮询。要区分两种成因，它们的处置完全不同：
-    //   ① 客户端根本没连上 → 让用户去开 GIS 模式
-    //   ② 客户端已连上、但**没关联到本会话**（落到了 anon 桶）→ 让用户先打开/选中一个对话
-    // ②正是 0.1.7 删掉 `SessionListState.current` 时的形态：客户端拿不到会话 id，只能轮询
-    // `?session=`（空值），于是 host 把它归入 anon 桶，与本会话桶永不相通。实测踩过。
+    // 本会话桶从未被轮询。要区分两种成因，它们的处置完全不同： / This session bucket was never polled; distinguish two causes with different remedies:
+    //   ① 客户端根本没连上 → 让用户去开 GIS 模式 / 1) Client never connected -> ask user to open GIS mode
+    //   ② 客户端已连上、但**没关联到本会话**（落到了 anon 桶）→ 让用户先打开/选中一个对话 / 2) Client connected without session binding (landed in anon bucket) -> ask user to select/open a conversation
+    // ②正是 0.1.7 删掉 `SessionListState.current` 时的形态：客户端拿不到会话 id，只能轮询 / Case 2 occurred when `SessionListState.current` was removed in 0.1.7: client polled `?session=` (empty),
+    // `?session=`（空值），于是 host 把它归入 anon 桶，与本会话桶永不相通。实测踩过。 / routing into the anon bucket isolated from this session bucket.
     if (anonPolledAt != null && Date.now() - anonPolledAt < 5000) {
       return '（客户端已连接但未关联到本会话 → 会话信息尚未就绪；请先打开一个对话，再重试）'
     }
@@ -51,8 +58,11 @@ function clientLiveness(state: WebgisState, anonPolledAt?: number | null): strin
  * 请求客户端捕获当前地图视图（图框中心）并等待回传：
  * 置 state.capture 让客户端轮询看到 → 等客户端 POST 带 captureSeq 的 pick。
  * 返回成功（pick）或失败原因；任何出口都会清掉 state.capture（幂等）。
+ * Request the client to capture the current map view (viewport center) and wait for callback:
+ * sets state.capture for client polling -> waits for client POST /webgis/pick with matching captureSeq.
+ * Returns pick on success or error message; clears state.capture on every exit path (idempotent).
  */
-/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 */
+/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 / Exported for host-side unit tests to construct test states directly. */
 export async function awaitCurrentViewCapture(
   state: WebgisState,
   seq: number,
@@ -85,10 +95,10 @@ export async function awaitCurrentViewCapture(
   }
 }
 
-/** 出图结果等待上限（出图含用户弹窗确认/合成，放宽到 60s）。 */
+/** 出图结果等待上限（出图含用户弹窗确认/合成，放宽到 60s）。 / Max wait time for map export completion (60s to allow user modal confirmation and compositing). */
 export const EXPORT_WAIT_MS = 60000
 
-/** 底图要素提取的等待上限（纯内存操作，不该慢；留足客户端慢帧的余量）。 */
+/** 底图要素提取的等待上限（纯内存操作，不该慢；留足客户端慢帧的余量）。 / Max wait time for basemap feature extraction (in-memory operation, 15s leaves headroom for slow client frames). */
 export const BASEMAP_WAIT_MS = 15000
 
 /**
@@ -97,8 +107,12 @@ export const BASEMAP_WAIT_MS = 15000
  * 再 POST /webgis/basemap-extract 带回同 seq。
  *
  * 三个出口：拿到结果 / 客户端报告失败（basemapError，立即返回）/ 超时。
+ * Wait for client to finish extracting basemap vector features and post back (used with webgis_export_basemap):
+ * tool sets basemapRequest = { seq, params }, client sees it on state poll, extracts features in viewport,
+ * and POSTs /webgis/basemap-extract with matching seq.
+ * Three exits: result received / client reported failure (basemapError, immediate return) / timeout.
  */
-/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 */
+/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 / Exported for host-side unit tests to construct test states directly. */
 export async function awaitBasemapExtraction(
   state: WebgisState,
   seq: number,
@@ -137,8 +151,11 @@ export type ExportWaitResult =
  * 三个出口：拿到图 / 用户关掉弹窗（state.exportError，立即返回）/ 超时。
  * 中间那个出口是补的：原先只认「拿到图」，用户点了下载并关闭弹窗时 host 只能干等到超时，
  * 表现为工具卡住，模型还会再劝用户点一次按钮。
+ * Wait for client to complete map image export and post back (used with webgis_export_map):
+ * tool sets exportRequest = { seq, params } (pre-filling client export modal) and waits for POST /webgis/export-image with matching seq.
+ * Three exits: image received / user closed modal (state.exportError, immediate return) / timeout.
  */
-/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 */
+/** 供 host 侧单测直接构造测试状态使用（仅此用途；exported for tests）。 / Exported for host-side unit tests to construct test states directly. */
 export async function awaitExportCompletion(
   state: WebgisState,
   seq: number,

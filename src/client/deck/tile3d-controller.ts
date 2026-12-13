@@ -1,12 +1,18 @@
 /**
  * Deck.gl 原生 Tile3DLayer 独立懒加载控制器（打包进独立 assets/tile3d.js，按需加载）。
+ * Standalone lazy-loaded controller for Deck.gl native `Tile3DLayer` (bundled into `assets/tile3d.js`).
  *
  * 特性：
+ * Features:
  * - 独立 `MapboxOverlay({ interleaved: false, effects: [lightingEffect] })`，与 MapLibre 相机同步，
  *   避免 MapLibre v4 interleaved 深度缓冲裁剪，同时获得三维环境光 + 主方向光质感；
+ *   Separate non-interleaved `MapboxOverlay` with ambient + directional lighting synced to MapLibre's camera (avoids MapLibre v4 depth-buffer clipping);
  * - 自托管 Draco WASM 解码器（`/webgis/draco_wasm_wrapper.js` + `/webgis/draco_decoder.wasm`），离线/受限网零外网依赖；
+ *   Self-hosted Draco WASM decoder (`/webgis/draco_*`) for offline/restricted networks;
  * - 支持公开 HTTP(S) `tileset.json`、宿主机令牌化本地目录、Cesium Ion（`CesiumIonLoader`）与 Google Photorealistic 3D Tiles；
+ *   Supports public HTTP(S) `tileset.json`, tokenized host local dirs, Cesium Ion, and Google Photorealistic 3D Tiles;
  * - `onTilesetLoad` 自动回调中心经纬度与缩放，供 MapView 首次加载时平滑飞往并切入三维俯仰视角（pitch ~52°）。
+ *   `onTilesetLoad` reports center lng/lat & zoom so MapView can smoothly fly to a 3D pitched view (~52°).
  */
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { AmbientLight, DirectionalLight, LightingEffect } from '@deck.gl/core'
@@ -34,7 +40,7 @@ export interface Tile3DController {
   sync(layers: LayerSummary[]): void
   setOnTilesetLoad(cb: ((info: Tile3DLoadedInfo) => void) | null): void
   setOnTileError(cb: ((layerId: string, name: string, message: string) => void) | null): void
-  /** 获取已加载 tileset 的中心位置（供图层面板「缩放至」按钮定位）。 */
+  /** 获取已加载 tileset 的中心位置（供图层面板「缩放至」按钮定位）。 / Get loaded tileset center target (for the layer panel's "Zoom to" action). */
   getViewTarget(layerId: string): Tile3DLoadedInfo | null
   destroy(): void
 }
@@ -52,7 +58,7 @@ function makeLightingEffect(): LightingEffect {
   return new LightingEffect({ ambient, sun })
 }
 
-/** 构造自托管 Draco 解码器选项（避免运行时请求 gstatic CDN）。 */
+/** 构造自托管 Draco 解码器选项（避免运行时请求 gstatic CDN）。 / Build self-hosted Draco decoder options (avoids runtime fetches to gstatic CDN). */
 function dracoLocalOptions(): Record<string, unknown> {
   const origin = typeof location !== 'undefined' && location.origin ? location.origin : ''
   return {
@@ -64,7 +70,7 @@ function dracoLocalOptions(): Record<string, unknown> {
   }
 }
 
-/** 从 Tileset3D 对象的 cartographicCenter / zoom 算出合法飞行目标。 */
+/** 从 Tileset3D 对象的 cartographicCenter / zoom 算出合法飞行目标。 / Compute a valid fly-to target from `Tileset3D.cartographicCenter` and `zoom`. */
 function extractTilesetView(layerId: string, name: string, tileset: unknown): Tile3DLoadedInfo | null {
   const ts = tileset as {
     cartographicCenter?: [number, number, number]
@@ -161,7 +167,7 @@ export function createTile3DController(): Tile3DController {
           if (zOffset !== 0) {
             try {
               const ts = tileset as { modelMatrix?: number[] }
-              // 列主序 4x4 矩阵索引 14 = Z 轴平移（米）
+              // 列主序 4x4 矩阵索引 14 = Z 轴平移（米） / Index 14 of column-major 4x4 matrix = Z-axis translation in meters
               if (Array.isArray(ts.modelMatrix) && ts.modelMatrix.length === 16) {
                 ts.modelMatrix[14] = (ts.modelMatrix[14] ?? 0) + zOffset
               }

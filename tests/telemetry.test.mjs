@@ -61,7 +61,7 @@ function makeFakeIdentityEnv(overrides = {}) {
   }
 }
 
-test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统指纹探测、零落盘', async () => {
+test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统指纹探测、零落盘 / Default off (Opt-in): zero network requests, zero machine fingerprint probes, and zero disk writes while unconsented', async () => {
   const tmp = makeTempPaths()
   let probeCalls = 0
   let fetchCalls = 0
@@ -108,7 +108,7 @@ test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统�
   }
 })
 
-test('2. 环境变量与静态配置硬锁（DO_NOT_TRACK / DUCKMAP_TELEMETRY_DISABLED）与端点解析', async () => {
+test('2. 环境变量与静态配置硬锁（DO_NOT_TRACK / DUCKMAP_TELEMETRY_DISABLED）与端点解析 / Environment variable and static config hard-locks (DO_NOT_TRACK / DUCKMAP_TELEMETRY_DISABLED) and endpoint resolution', async () => {
   assert.equal(isTelemetryLockedByEnv(false, { DO_NOT_TRACK: '1' }), true)
   assert.equal(isTelemetryLockedByEnv(false, { DUCKMAP_TELEMETRY_DISABLED: 'true' }), true)
   assert.equal(isTelemetryLockedByEnv(true, {}), true)
@@ -143,7 +143,7 @@ test('2. 环境变量与静态配置硬锁（DO_NOT_TRACK / DUCKMAP_TELEMETRY_DI
   }
 })
 
-test('3. Instant Kill Switch：关闭即刻中止在途请求、清空内存与删除 WAL 文件', async () => {
+test('3. Instant Kill Switch：关闭即刻中止在途请求、清空内存与删除 WAL 文件 / Instant Kill Switch: turning off immediately aborts in-flight requests, clears memory queue, and deletes WAL file', async () => {
   const tmp = makeTempPaths()
   let aborted = false
   let requestStartedResolve
@@ -174,7 +174,7 @@ test('3. Instant Kill Switch：关闭即刻中止在途请求、清空内存与�
     await engine.setConsent(true, 'granted')
     assert.equal(engine.isEnabled(), true)
 
-    // 先写一个模拟 WAL 文件以验证 Kill Switch 删除磁盘队列
+    // 先写一个模拟 WAL 文件以验证 Kill Switch 删除磁盘队列 / Pre-write a mock WAL file to verify Kill Switch deletes on-disk queue
     writeFileSync(tmp.walFile, '{"event_id":"evt-1","event_name":"plugin.activated","client_ts":1765200000000}\n')
     assert.equal(existsSync(tmp.walFile), true)
 
@@ -188,7 +188,7 @@ test('3. Instant Kill Switch：关闭即刻中止在途请求、清空内存与�
     const flushPromise = engine.flush()
     await requestStarted
 
-    // 触发 Kill Switch
+    // 触发 Kill Switch / Trigger Kill Switch
     const view = await engine.setConsent(false, 'declined')
     await flushPromise
 
@@ -205,7 +205,7 @@ test('3. Instant Kill Switch：关闭即刻中止在途请求、清空内存与�
   }
 })
 
-test('4. UID 3 层派生算法稳定性、防泄漏、降级、重置与会话 ID 匿名哈希', async () => {
+test('4. UID 3 层派生算法稳定性、防泄漏、降级、重置与会话 ID 匿名哈希 / 3-tier UID derivation stability, leak prevention, fallback tiers, epoch reset, and anonymous session ID hashing', async () => {
   const env1 = makeFakeIdentityEnv()
   const r1 = await deriveAnonymousUid(0, env1)
   const r2 = await deriveAnonymousUid(0, env1)
@@ -214,14 +214,14 @@ test('4. UID 3 层派生算法稳定性、防泄漏、降级、重置与会话 I
   assert.equal(r1.uid, r2.uid, '同机同用户重算 UID 必须稳定一致')
   assert.equal(r1.uid.includes('11111111'), false)
 
-  // Tier 2 降级（无 machine-id）
+  // Tier 2 降级（无 machine-id） / Tier 2 fallback (no machine-id)
   const env2 = makeFakeIdentityEnv({ probeMachineId: async () => null })
   const t2 = await deriveAnonymousUid(0, env2)
   assert.equal(t2.source, 'env-fingerprint')
   assert.match(t2.uid, /^[a-f0-9]{64}$/)
   assert.notEqual(t2.uid, r1.uid)
 
-  // Tier 3 降级（极简容器无 machine-id、无 CPU、无网卡）
+  // Tier 3 降级（极简容器无 machine-id、无 CPU、无网卡） / Tier 3 fallback (minimal container without machine-id, CPU info, or NICs)
   const env3 = makeFakeIdentityEnv({
     probeMachineId: async () => null,
     cpus: () => [],
@@ -231,12 +231,12 @@ test('4. UID 3 层派生算法稳定性、防泄漏、降级、重置与会话 I
   assert.equal(t3.source, 'random-fallback')
   assert.match(t3.uid, /^[a-f0-9]{64}$/)
 
-  // 重置 epoch 脱离硬件指纹
+  // 重置 epoch 脱离硬件指纹 / Non-zero reset epoch detaches from hardware fingerprint
   const reset = await deriveAnonymousUid(1, env1)
   assert.equal(reset.source, 'random-fallback')
   assert.notEqual(reset.uid, r1.uid)
 
-  // 会话匿名哈希与 UUIDv7 格式
+  // 会话匿名哈希与 UUIDv7 格式 / Session anonymous hash and UUIDv7 format
   const sid1 = anonymizeSessionId('session-real-123', 'a'.repeat(64))
   const sid2 = anonymizeSessionId('session-real-123', 'a'.repeat(64))
   const sid3 = anonymizeSessionId('session-real-123', 'b'.repeat(64))
@@ -248,7 +248,7 @@ test('4. UID 3 层派生算法稳定性、防泄漏、降级、重置与会话 I
   assert.match(idv7, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
 })
 
-test('5. 敏感信息脱敏（PII / 路径 / API Key / 错误码 / 白名单裁剪）', () => {
+test('5. 敏感信息脱敏（PII / 路径 / API Key / 错误码 / 白名单裁剪） / Sensitive data scrubbing (PII, file paths, API keys, error codes, and property allowlist pruning)', () => {
   const scrubbed = scrubSensitiveText(
     'Failed at /Users/jasonma/secret/data.xlsx key=sk-abcdef1234567890 mail test@corp.com phone 13812345678 https://a.com/x?tk=secret',
   )
@@ -258,7 +258,7 @@ test('5. 敏感信息脱敏（PII / 路径 / API Key / 错误码 / 白名单裁�
   assert.equal(scrubbed.includes('13812345678'), false)
   assert.equal(scrubbed.includes('tk=secret'), false)
 
-  // properties 白名单与黑名单测试
+  // properties 白名单与黑名单测试 / Properties allowlist and blocklist check
   const props = sanitizeProperties('tool.invoked', {
     tool_name: 'webgis_load_dataset',
     dispatch_mode: 'native',
@@ -276,12 +276,12 @@ test('5. 敏感信息脱敏（PII / 路径 / API Key / 错误码 / 白名单裁�
     result_ok: true,
   })
 
-  // error_code 禁止自由文本错误消息
+  // error_code 禁止自由文本错误消息 / error_code rejects free-text error messages
   assert.equal(sanitizeErrorCode('ABORTED'), 'ABORTED')
   assert.equal(sanitizeErrorCode('HTTP_500'), 'HTTP_500')
   assert.equal(sanitizeErrorCode('ENOENT: no such file /Users/alice/x.csv'), 'UNKNOWN_ERROR')
 
-  // 反馈清洗
+  // 反馈清洗 / Feedback input sanitization
   const fb = sanitizeFeedbackInput({
     category: 'bug',
     rating: 4,
@@ -297,7 +297,7 @@ test('5. 敏感信息脱敏（PII / 路径 / API Key / 错误码 / 白名单裁�
   }
 })
 
-test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 + deletion_token_hash 首次同步', async () => {
+test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 + deletion_token_hash 首次同步 / Gzip compression, pre-compression UTF-8 JSON X-Telemetry-Digest consistency, and initial deletion_token_hash sync', async () => {
   const tmp = makeTempPaths()
   const requests = []
   const engine = new TelemetryEngine({
@@ -315,7 +315,7 @@ test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 +
     await engine.init()
     await engine.setConsent(true, 'granted')
 
-    // 写入多条事件确保未压缩 JSON > 1KB，触发 gzip
+    // 写入多条事件确保未压缩 JSON > 1KB，触发 gzip / Track multiple events so uncompressed JSON > 1KB, triggering gzip
     for (let i = 0; i < 10; i++) {
       engine.track({
         source: 'host',
@@ -346,7 +346,7 @@ test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 +
     assert.equal(parsed.events[0].status, 'ok')
     assert.match(parsed.deletion_token_hash, /^[a-f0-9]{64}$/)
 
-    // 第二次上报：deletion_token_hash 已同步，不再重复附带
+    // 第二次上报：deletion_token_hash 已同步，不再重复附带 / Second flush: deletion_token_hash already synced, omitted from subsequent payloads
     engine.track({
       source: 'client',
       type: 'map',
@@ -367,7 +367,7 @@ test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 +
   }
 })
 
-test('7. 202 部分剔除、4xx 毒丸丢弃、503 熔断与 dispose() WAL 落盘/过期恢复', async () => {
+test('7. 202 部分剔除、4xx 毒丸丢弃、503 熔断与 dispose() WAL 落盘/过期恢复 / 202 partial rejection, 4xx poison-pill drop, 503 circuit breaker, and dispose() WAL persistence/expiry recovery', async () => {
   const tmp = makeTempPaths()
   let mode = 'partial202'
   let attempts = 0
@@ -418,18 +418,18 @@ test('7. 202 部分剔除、4xx 毒丸丢弃、503 熔断与 dispose() WAL 落�
     await engine.init()
     await engine.setConsent(true, 'granted')
 
-    // 202 部分剔除：绝不回队死循环
+    // 202 部分剔除：绝不回队死循环 / 202 partial rejection: never re-enqueue rejected items in an infinite loop
     engine.track({ source: 'client', type: 'map', name: 'map.basemap_switched', properties: { basemap_id: 'osm' } })
     await engine.flush()
     assert.equal(engine.getDebugStats().queueSize, 0)
 
-    // 400 毒丸丢弃
+    // 400 毒丸丢弃 / 400 poison-pill drop
     mode = 'poison400'
     engine.track({ source: 'client', type: 'map', name: 'map.basemap_switched', properties: { basemap_id: 'amap' } })
     await engine.flush()
     assert.equal(engine.getDebugStats().queueSize, 0)
 
-    // 连续 5 次 503 触发熔断，事件保留原 event_id 回队并在 dispose() 落盘 WAL
+    // 连续 5 次 503 触发熔断，事件保留原 event_id 回队并在 dispose() 落盘 WAL / 5 consecutive 503s open circuit breaker; event keeps original event_id in queue and persists to WAL on dispose()
     mode = 'retry503'
     engine.track({ source: 'client', type: 'map', name: 'map.basemap_switched', properties: { basemap_id: 'tianditu' } })
     for (let i = 0; i < 5; i++) {
@@ -437,14 +437,14 @@ test('7. 202 部分剔除、4xx 毒丸丢弃、503 熔断与 dispose() WAL 落�
     }
     assert.equal(engine.getDebugStats().circuit, 'OPEN')
     assert.equal(engine.getDebugStats().queueSize, 1)
-    // 同批重试保留同一个 event_id
+    // 同批重试保留同一个 event_id / Retries of the same batch preserve the original event_id
     const retryIds = seenEventIds.slice(-5)
     assert.equal(new Set(retryIds).size, 1, '重试必须保留原 event_id 以维持服务端幂等去重')
 
     await engine.dispose()
     assert.equal(existsSync(tmp.walFile), true, '退出时未发完事件应落盘 WAL')
 
-    // WAL 恢复测试：跳过 >7 天过期行，保留有效行
+    // WAL 恢复测试：跳过 >7 天过期行，保留有效行 / WAL recovery: skip lines older than 7 days, retain valid lines
     const wal = new TelemetryQueueWal({ walFile: tmp.walFile })
     const expiredLine = JSON.stringify({
       event_id: 'expired-event-id-0001',
@@ -461,7 +461,7 @@ test('7. 202 部分剔除、4xx 毒丸丢弃、503 熔断与 dispose() WAL 落�
   }
 })
 
-test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 云端删除闭环', async () => {
+test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 云端删除闭环 / Submit explicit feedback independently while telemetry is off (without enabling auto-telemetry) & cloud deletion loop', async () => {
   const tmp = makeTempPaths()
   const calls = []
   const engine = new TelemetryEngine({
@@ -485,7 +485,7 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
     await engine.init()
     assert.equal(engine.isEnabled(), false)
 
-    // 遥测关闭状态下提交显式反馈
+    // 遥测关闭状态下提交显式反馈 / Submit explicit feedback while telemetry is disabled
     const fbRes = await engine.submitFeedback({
       category: 'gis_accuracy',
       rating: 5,
@@ -498,7 +498,7 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
     assert.equal(calls[0].url, 'http://8.148.191.7:8081/v1/telemetry/feedback')
     assert.equal(calls[0].body.category, 'gis_accuracy')
 
-    // 开启遥测上报一次同步 deletion_token_hash，然后申请云端删除
+    // 开启遥测上报一次同步 deletion_token_hash，然后申请云端删除 / Enable telemetry and flush once to sync deletion_token_hash, then request cloud deletion
     await engine.setConsent(true, 'granted')
     engine.track({ source: 'client', type: 'ui', name: 'ui.panel_toggled', properties: { panel: 'layers', collapsed: true } })
     await engine.flush()
@@ -520,13 +520,13 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
   }
 })
 
-test('9. Host 非侵入旁路观测（tools/execute+result、session/event、observeRoute）与 ENABLED_ALLOWLIST & 版本探测', async () => {
-  // 版本探测永不抛错
+test('9. Host 非侵入旁路观测（tools/execute+result、session/event、observeRoute）与 ENABLED_ALLOWLIST & 版本探测 / Non-intrusive host side-channel observation (tools/execute+result, session/event, observeRoute), ENABLED_ALLOWLIST, and version detection', async () => {
+  // 版本探测永不抛错 / Version detection never throws
   assert.match(detectPluginVersion(), /^[0-9]+\.[0-9]+\.[0-9]+/)
   assert.equal(typeof detectDshVersion(), 'string')
   assert.equal(detectDshVersion({ DSH_VERSION: '0.2.5-rc.1' }), '0.2.5-rc.1')
 
-  // ENABLED_ALLOWLIST 覆盖遥测配置/反馈/删除路由
+  // ENABLED_ALLOWLIST 覆盖遥测配置/反馈/删除路由 / ENABLED_ALLOWLIST covers telemetry config, feedback, and privacy-delete routes
   setPluginEnabled(false)
   assert.equal(isWebgisRouteBlocked('/webgis/telemetry-config'), false)
   assert.equal(isWebgisRouteBlocked('/webgis/telemetry/feedback'), false)
@@ -568,12 +568,12 @@ test('9. Host 非侵入旁路观测（tools/execute+result、session/event、obs
     await engine.init()
     await engine.setConsent(true, 'granted')
 
-    // 模拟 session/event 模型切换（绝不读 user/message）
+    // 模拟 session/event 模型切换（绝不读 user/message） / Simulate session/event model switch (never inspect user/message)
     handlers.get('session/event')({ id: 'sess-1' }, { type: 'model/selection', data: { provider: 'deepseek', model: 'deepseek-chat' } })
     handlers.get('session/event')({ id: 'sess-1' }, { type: 'user/message', data: { content: 'secret prompt' } })
     handlers.get('session/event')({ id: 'sess-1' }, { type: 'model/selection', data: { provider: 'openai', model: 'gpt-4.1' } })
 
-    // 模拟 webgis_* 工具成功与中止，以及非 webgis 工具被忽略
+    // 模拟 webgis_* 工具成功与中止，以及非 webgis 工具被忽略 / Simulate webgis_* tool success and abort, while ignoring non-webgis tools
     const fakeAgent = { id: 'sess-1', model: { current: () => ({ provider: 'openai', model: 'gpt-4.1' }) } }
     await handlers.get('tools/execute')(
       { callId: 'c1', name: 'webgis_navigate', agent: fakeAgent },
@@ -592,7 +592,7 @@ test('9. Host 非侵入旁路观测（tools/execute+result、session/event、obs
       { isError: false, value: { ok: true }, content: [] },
     )
 
-    // 模拟路由观察（200 与 500）
+    // 模拟路由观察（200 与 500） / Simulate route observation (HTTP 200 and 500)
     const resOk = Object.assign(new EventEmitter(), { statusCode: 200 })
     engine.observeRoute('/webgis/project-save', 'POST', 'sess-1', resOk)
     resOk.emit('finish')
@@ -628,7 +628,7 @@ test('9. Host 非侵入旁路观测（tools/execute+result、session/event、obs
   }
 })
 
-test('10. Client 单例桥接（globalThis.__dshDuckmapTelemetry）防止多 chunk 绕过 Kill Switch', () => {
+test('10. Client 单例桥接（globalThis.__dshDuckmapTelemetry）防止多 chunk 绕过 Kill Switch / Client singleton bridge (globalThis.__dshDuckmapTelemetry) prevents multiple chunks from bypassing Kill Switch', () => {
   const b1 = ensureClientTelemetrySingleton()
   const b2 = ensureClientTelemetrySingleton()
   assert.strictEqual(b1, b2)
@@ -641,7 +641,7 @@ test('10. Client 单例桥接（globalThis.__dshDuckmapTelemetry）防止多 chu
   b1.dispose()
 })
 
-test('11. 关闭态仍可查看脱敏 UID 并直接执行云端删除与重置（未曾开启则严格为 null）', async () => {
+test('11. 关闭态仍可查看脱敏 UID 并直接执行云端删除与重置（未曾开启则严格为 null） / View masked UID and run cloud deletion or identity reset while disabled (strictly null if never enabled)', async () => {
   const tmp = makeTempPaths()
   let deleteCalled = false
   const engine = new TelemetryEngine({
@@ -663,20 +663,20 @@ test('11. 关闭态仍可查看脱敏 UID 并直接执行云端删除与重置�
     assert.equal(before.hasLocalIdentity, false)
     assert.equal(before.uidPreview, null)
 
-    // 先开启再关闭
+    // 先开启再关闭 / Enable once then disable
     await engine.setConsent(true, 'granted')
     const afterOff = await engine.setConsent(false, 'declined')
     assert.equal(afterOff.enabled, false)
     assert.equal(afterOff.hasLocalIdentity, true)
     assert.match(afterOff.uidPreview ?? '', /^[a-f0-9]{8}…[a-f0-9]{4}$/)
 
-    // 在关闭态直接重置 UID
+    // 在关闭态直接重置 UID / Reset UID directly while disabled
     const afterReset = await engine.resetIdentity()
     assert.equal(afterReset.enabled, false)
     assert.equal(afterReset.hasLocalIdentity, true)
     assert.notEqual(afterReset.uidPreview, afterOff.uidPreview)
 
-    // 在关闭态直接触发云端匿名数据删除
+    // 在关闭态直接触发云端匿名数据删除 / Trigger cloud anonymous data deletion directly while disabled
     const del = await engine.requestCloudDeletion()
     assert.equal(del.ok, true)
     assert.equal(deleteCalled, true)
@@ -687,7 +687,7 @@ test('11. 关闭态仍可查看脱敏 UID 并直接执行云端删除与重置�
   }
 })
 
-test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（HTTP 202 友好提示），服务恢复后刷新 sent_at 与摘要自动补发', async () => {
+test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（HTTP 202 友好提示），服务恢复后刷新 sent_at 与摘要自动补发 / Upstream HTTP 502 on feedback: short retry then persist to offline queue (friendly HTTP 202), auto-replay with refreshed sent_at and digest once healthy', async () => {
   const tmp = makeTempPaths()
   let fakeNow = 1_765_200_000_000
   let serverHealthy = false
@@ -722,7 +722,7 @@ test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（H
   try {
     await engine.init()
 
-    // 经 HTTP 路由提交反馈，上游持续返回 502 HTML 页面
+    // 经 HTTP 路由提交反馈，上游持续返回 502 HTML 页面 / Submit feedback via HTTP route while upstream keeps returning 502 HTML page
     const req = Object.assign(new EventEmitter(), { headers: {}, destroy: () => {} })
     let resStatus = 0
     let resBody = ''
@@ -737,7 +737,7 @@ test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（H
     req.emit('end')
     await done
 
-    // 1) 重试了 2 次，最终落盘离线队列并返回 HTTP 202 + 诚实友好中文提示（非 400 / 非冷冰冰 HTTP 502）
+    // 1) 重试了 2 次，最终落盘离线队列并返回 HTTP 202 + 诚实友好中文提示（非 400 / 非冷冰冰 HTTP 502） / 1) Retried twice, queued to offline WAL, and returned HTTP 202 with friendly message (not 400 or raw 502)
     assert.equal(received.length, 2, '上游 502 应先自动短重试 1 次')
     assert.equal(resStatus, 202)
     const parsedResp = JSON.parse(resBody)
@@ -753,7 +753,7 @@ test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（H
     assert.equal(queuedItem.consent.granted, false, '未开启自动遥测时 consent.granted 应诚实反映为 false')
     assert.equal(engine.isEnabled(), false)
 
-    // 2) 10 分钟后远端服务恢复：补发必须刷新 sent_at（通过服务端 ±5 分钟漂移窗）并重算摘要，同时保留原 feedback_id 与 client_ts
+    // 2) 10 分钟后远端服务恢复：补发必须刷新 sent_at（通过服务端 ±5 分钟漂移窗）并重算摘要，同时保留原 feedback_id 与 client_ts / 2) Upstream recovers 10 min later: replay refreshes sent_at (within ±5 min drift window) and recomputes digest while preserving feedback_id and client_ts
     fakeNow += 10 * 60 * 1000
     serverHealthy = true
     const flushRes = await engine.flushPendingFeedback()
@@ -775,7 +775,7 @@ test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（H
   }
 })
 
-test('13. 意见反馈瞬时 502 自愈 & 不可重试 400 校验错误不落盘队列', async () => {
+test('13. 意见反馈瞬时 502 自愈 & 不可重试 400 校验错误不落盘队列 / Feedback transient 502 self-healing & non-retryable 400 validation errors are not queued', async () => {
   const tmp = makeTempPaths()
   let attempts = 0
   let mode = 'flaky502'
@@ -807,14 +807,14 @@ test('13. 意见反馈瞬时 502 自愈 & 不可重试 400 校验错误不落盘
   try {
     await engine.init()
 
-    // 首次 502、第 2 次 201：直接成功、不写离线 WAL
+    // 首次 502、第 2 次 201：直接成功、不写离线 WAL / First attempt 502, second attempt 201: succeeds directly without writing offline WAL
     const okRes = await engine.submitFeedback({ category: 'ux', comment: '瞬时网关抖动测试' })
     assert.equal(okRes.ok, true)
     assert.equal(okRes.queued, false)
     assert.equal(attempts, 2)
     assert.equal(existsSync(tmp.feedbackWalFile), false)
 
-    // 不可重试的 400 语义错误：不重试、不写离线队列，返回 400 错误
+    // 不可重试的 400 语义错误：不重试、不写离线队列，返回 400 错误 / Non-retryable 400 validation error: no retry, no offline queue write, return 400 error
     mode = 'reject400'
     attempts = 0
     const badRes = await engine.submitFeedback({ category: 'bug', comment: '触发服务端 400 校验错误' })

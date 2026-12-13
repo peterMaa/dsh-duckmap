@@ -1,8 +1,11 @@
 /**
  * RustGIS (.rgis / .rgisx / .rgispkg) 工程导入/导出工具与会话态挂载逻辑。
+ * RustGIS (.rgis / .rgisx / .rgispkg) project import/export tools and session state mounting logic.
  *
  * 供 HTTP 路由（routes-layers.ts）与 AI 工具（webgis_import_project / webgis_export_project）共用，
  * 保证 GUI 拖拽/右键打开、面板导入导出与 AI 对话指令行为完全一致。
+ * Shared by HTTP routes (routes-layers.ts) and AI tools (webgis_import_project / webgis_export_project)
+ * to ensure identical behavior across GUI drag-and-drop, panel import/export, and AI chat commands.
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -36,7 +39,7 @@ export interface RgisToolDeps {
   dropLayerResources: (layer: GisLayer) => void
   servicesFile: string
   getAmapKey: () => string
-  /** 是否把「引用原会话」文本预填到输入框（默认开）。 */
+  /** 是否把「引用原会话」文本预填到输入框（默认开）。 / Whether to pre-fill the origin session reference prompt into the chat input (enabled by default). */
   referenceOnImport?: () => boolean
   bumpActivateGis: (sessionId?: string) => void
 }
@@ -69,12 +72,13 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
     description:
       '【打开 RustGIS 工程文件】导入 .rgis / .rgisx 工程 JSON 或 .rgispkg 离线压缩包到当前 GIS 会话。'
       + '还原图层几何、属性、单色/分类/分级专题符号、图层显隐与叠放顺序、叠加瓦片服务及地图视野。'
-      + 'mode="replace"（清空当前图层并重新打开）或 mode="merge"（保留当前图层并追加）。',
+      + 'mode="replace"（清空当前图层并重新打开）或 mode="merge"（保留当前图层并追加）。'
+      + ' / English: Open a RustGIS project (.rgis / .rgisx JSON or .rgispkg offline archive) into the current GIS session, restoring layers, attributes, thematic symbology, visibility, z-order, overlay tile services, and map viewport (mode="replace" or "merge").',
     parameters: {
-      path: { type: 'string', required: true, description: '本地 .rgis / .rgisx / .rgispkg 路径或公网 http(s) URL' },
-      mode: { type: 'string', description: "加载方式：'replace'（清空并重新打开，默认）或 'merge'（追加到当前地图）" },
-      mapIndex: { type: 'integer', description: '多地图工程中指定加载第几张地图（从 0 开始，默认取 active_map）' },
-      mapName: { type: 'string', description: '多地图工程中按地图名称选择要加载的地图' },
+      path: { type: 'string', required: true, description: '本地 .rgis / .rgisx / .rgispkg 路径或公网 http(s) URL / English: Local .rgis/.rgisx/.rgispkg file path or public http(s) URL' },
+      mode: { type: 'string', description: "加载方式：'replace'（清空并重新打开，默认）或 'merge'（追加到当前地图） / English: Import mode: 'replace' (clear & open, default) or 'merge' (append to current map)" },
+      mapIndex: { type: 'integer', description: '多地图工程中指定加载第几张地图（从 0 开始，默认取 active_map） / English: Zero-based map index to load in multi-map projects (defaults to active_map)' },
+      mapName: { type: 'string', description: '多地图工程中按地图名称选择要加载的地图 / English: Select which map to load by name in multi-map projects' },
     },
     output: {
       schema: {
@@ -157,11 +161,12 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
     description:
       '【导出当前地图为 RustGIS 工程】将当前会话的所有图层、样式/专题配色、叠放顺序、视野和叠加服务保存为标准 RustGIS (.rgis / .rgispkg) 工程文件，'
       + '可直接用 RustGIS Desktop 或 web.rustgis.app 打开。'
-      + 'format="auto"（默认）输出单文件 .rgis，仅当存在超过 10 万行的未物化 DuckDB 大图层时自动打包为 .rgispkg。',
+      + 'format="auto"（默认）输出单文件 .rgis，仅当存在超过 10 万行的未物化 DuckDB 大图层时自动打包为 .rgispkg。'
+      + ' / English: Export all layers, styles/thematic symbology, z-order, viewport, and overlay services of the current session to a standard RustGIS (.rgis / .rgispkg / .zip) project file compatible with RustGIS Desktop and web.rustgis.app.',
     parameters: {
-      path: { type: 'string', description: '目标保存路径（可省略，默认保存到当前工作目录下 <name>.rgis 或 .rgispkg）' },
-      name: { type: 'string', description: '工程名称（缺省用 "DuckMap Project"）' },
-      format: { type: 'string', description: "导出格式：'auto'（默认，大图层自动 .rgispkg）| 'rgis' | 'rgispkg' | 'zip'（含 data/ 全图层数据与 .rgis 的便携压缩包）" },
+      path: { type: 'string', description: '目标保存路径（可省略，默认保存到当前工作目录下 <name>.rgis 或 .rgispkg） / English: Destination file path (optional; defaults to <name>.rgis or .rgispkg in workspace)' },
+      name: { type: 'string', description: '工程名称（缺省用 "DuckMap Project"） / English: Project name (defaults to "DuckMap Project")' },
+      format: { type: 'string', description: "导出格式：'auto'（默认，大图层自动 .rgispkg）| 'rgis' | 'rgispkg' | 'zip'（含 data/ 全图层数据与 .rgis 的便携压缩包） / English: Export format: 'auto' (default) | 'rgis' | 'rgispkg' | 'zip' (portable archive with data/ and .rgis)" },
     },
     output: {
       schema: {
@@ -189,7 +194,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
         const reqFmt: 'auto' | 'rgis' | 'rgispkg' | 'zip' =
           args.format === 'rgis' || args.format === 'rgispkg' || args.format === 'zip' ? args.format : 'auto'
         const name = (typeof args.name === 'string' && args.name.trim()) ? args.name.trim() : 'DuckMap Project'
-        // 写入来源会话元数据（保存时间由 serialize 生成；标题取不到则回退 session id）。
+        // 写入来源会话元数据（保存时间由 serialize 生成；标题取不到则回退 session id）。 / Record origin session metadata (save timestamp is generated by serialize; falls back to session id if title unavailable).
         const sessionId = exec.agent?.id
         const sessionName = await readSessionTitleSafe(ctx, sessionId)
         const workDir = reqFmt === 'zip' ? await resolveSessionWorkDir(ctx, sessionId) : undefined

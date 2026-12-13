@@ -17,7 +17,7 @@ import type { BaseMapDef } from '../basemaps.js'
 import type { DisplayMode, LayerGroup, LayerSummary, LayerVisualStyle } from './gis-types.js'
 import type { WebgisT } from './webgis-i18n.js'
 
-/** DrawToolbar（draw 懒 chunk）的 props（镜像自 DrawToolbar.tsx 实际签名）。 */
+/** DrawToolbar（draw 懒 chunk）的 props（镜像自 DrawToolbar.tsx 实际签名）。 / Props of DrawToolbar (draw lazy chunk), mirroring the actual signature in DrawToolbar.tsx. */
 interface DrawToolbarProps {
   mapRef: { current: MapLibreMap | null }
   sessionId?: string
@@ -27,7 +27,12 @@ interface DrawToolbarProps {
 }
 
 /** 立即翻转某图层在地图上的显隐（乐观生效，不等服务器回显/轮询；幂等，回显后一致）。
- *  只翻 maplibre 层（含其 source/hex source 与 dataset 的 data source）；deck 特效/raw 层仍走服务器轮询。 */
+ *  只翻 maplibre 层（含其 source/hex source 与 dataset 的 data source）；deck 特效/raw 层仍走服务器轮询。
+ *
+ * Instantly flip a layer's map visibility (optimistic, without waiting for server echo/polling; idempotent and
+ * consistent once echoed). Only flips MapLibre layers (including their source/hex source and the dataset's data
+ * source); deck effects/raw layers still rely on server polling.
+ */
 function applyMapVisibilityNow(map: MapLibreMap | null, id: string, vis: boolean): void {
   if (!map) return
   const want = vis ? 'visible' : 'none'
@@ -38,14 +43,18 @@ function applyMapVisibilityNow(map: MapLibreMap | null, id: string, vis: boolean
       try {
         map.setLayoutProperty(l.id, 'visibility', want)
       } catch {
-        // 个别层类型无 visibility 属性：忽略
+        // 个别层类型无 visibility 属性：忽略 / Some layer kinds have no visibility property: ignore
       }
     }
   }
 }
 
 /** 大数显示：zh ≥1 万用「x.x 万」、≥1 亿用「x 亿」，否则原样（与历史逐字一致）；
- *  en 用千分位全数字（GIS 计数需精确，不用 k/M）。 */
+ *  en 用千分位全数字（GIS 计数需精确，不用 k/M）。
+ *
+ * Large-number display: zh uses "x.x 万" from 10,000 and "x 亿" from 100,000,000, otherwise the raw number
+ * (byte-identical to history); en uses fully grouped digits (GIS counts must be exact, so no k/M).
+ */
 function fmtCount(n: number, t: WebgisT): string {
   if (t('meta.lang') === 'en') return n.toLocaleString('en-US')
   if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(1).replace(/\.0$/, '')} 亿`
@@ -53,7 +62,7 @@ function fmtCount(n: number, t: WebgisT): string {
   return String(n)
 }
 
-/** 图层状态栏的几何类型：归并为点、线、面三类（按点线面排序、去重）；无法归类的类型原样保留。 */
+/** 图层状态栏的几何类型：归并为点、线、面三类（按点线面排序、去重）；无法归类的类型原样保留。 / Geometry types in the layer status bar: collapsed into point/line/polygon (ordered and deduped); unrecognized types are kept as-is. */
 function simpleGeometryTypes(types: string[], t: WebgisT): string {
   const out: string[] = []
   const add = (re: RegExp, key: 'layer.geomPoint' | 'layer.geomLine' | 'layer.geomPolygon'): void => {
@@ -68,13 +77,13 @@ function simpleGeometryTypes(types: string[], t: WebgisT): string {
   return out.join('/')
 }
 
-/** 面板默认位置（位于左侧 36px 控件轨右侧 10px，顶边与 NavigationControl 严格 12px 齐平）。 */
+/** 面板默认位置（位于左侧 36px 控件轨右侧 10px，顶边与 NavigationControl 严格 12px 齐平）。 / Default panel position (10px right of the 36px control rail on the left, top edge exactly 12px aligned with NavigationControl). */
 const PANEL_POS_DEFAULT = { x: 58, y: 12 }
 
-/** 主程序图标表里的图标名称。 */
+/** 主程序图标表里的图标名称。 / Icon names in the host icon table. */
 type HostIconName = 'panel-left-outline' | 'fullscreen-outline'
 
-/** 右键菜单「显示标注」可调整的三项标注设置。 */
+/** 右键菜单「显示标注」可调整的三项标注设置。 / The three label settings adjustable from the "Show Labels" context menu. */
 type LabelStylePatch = Partial<Pick<LayerVisualStyle, 'showLabels' | 'labelField' | 'labelSize'>>
 
 const LABEL_PATCH_KEYS: Array<keyof LabelStylePatch> = ['showLabels', 'labelField', 'labelSize']
@@ -83,7 +92,7 @@ function labelPatchMatches(style: LayerVisualStyle, patch: LabelStylePatch): boo
   return LABEL_PATCH_KEYS.every((k) => patch[k] === undefined || style[k] === patch[k])
 }
 
-/** 图层当前的完整样式；没有样式时按图层默认色生成（与符号系统抽屉的初始值一致）。 */
+/** 图层当前的完整样式；没有样式时按图层默认色生成（与符号系统抽屉的初始值一致）。 / Full current style of the layer; when absent, generated from the layer's default color (matching the symbol drawer's initial value). */
 function resolveLayerStyle(layer: LayerSummary): LayerVisualStyle {
   const detected = pickDefaultLabelField(layer.labelFields)
   if (layer.visualStyle) {
@@ -103,6 +112,9 @@ function resolveLayerStyle(layer: LayerSummary): LayerVisualStyle {
 /**
  * 主程序原生图标：直接引用主程序图标表里的符号（16 像素），与主界面左上角按钮里的图标相同。
  * 图标表尚未载入时，先用形状相近的线条代替。
+ *
+ * Host-native icon: references a symbol in the host icon table directly (16px), the same as the icons in the
+ * host UI's top-left buttons. When the icon table is not loaded yet, fall back to similarly shaped line icons.
  */
 function HostIcon({ name }: { name: HostIconName }): JSX.Element {
   const symbolId = `dsw-icon-${name}-regular`
@@ -128,7 +140,7 @@ function HostIcon({ name }: { name: HostIconName }): JSX.Element {
   )
 }
 
-/** DuckMap 标志（黄色定位标里有一只鸭子），与品牌图标 duckmap-mark.svg 相同。 */
+/** DuckMap 标志（黄色定位标里有一只鸭子），与品牌图标 duckmap-mark.svg 相同。 / DuckMap mark (a duck inside a yellow location pin), identical to the brand icon duckmap-mark.svg. */
 function DuckMapMark(): JSX.Element {
   return (
     <svg
@@ -147,7 +159,7 @@ function DuckMapMark(): JSX.Element {
   )
 }
 
-/** 图层折叠悬浮图标：三层堆叠的图层符号。 */
+/** 图层折叠悬浮图标：三层堆叠的图层符号。 / Collapsed-panel floating icon: a three-layer stacked layers symbol. */
 function LayersIcon(): JSX.Element {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -164,11 +176,18 @@ function LayersIcon(): JSX.Element {
  * 头部【出图】打开出图弹窗（MapView 持有，也可由 AI 工具 webgis_export_map 触发）；
  * 【创建】按钮按需展开绘图工具条（面板下方），创建要素保存为新图层。
  * 面板可收起为一个可拖动的悬浮图标；操作走 host 路由，变更由 MapView 的 1s 轮询回显。
+ *
+ * Layer panel: lists all layers (dataset / result_* / db_* / import_*), with visibility toggles, context menus
+ * (view attributes / export geojson|csv|shp / delete), and file import (shp/zip/csv/geojson).
+ * The header "Export Map" button opens the export dialog (owned by MapView, also triggered by AI tool
+ * webgis_export_map); the "Create" button expands the drawing toolbar below the panel on demand, and created
+ * features are saved as a new layer. The panel can collapse into a draggable floating icon; operations go through
+ * host routes and changes echo back via MapView's 1s polling.
  */
 export function LayerPanel(props: {
   layers: LayerSummary[]
   layerGroups?: LayerGroup[]
-  /** 地图名称：打开的工程文件名或保存时输入的名称；未保存时为空。 */
+  /** 地图名称：打开的工程文件名或保存时输入的名称；未保存时为空。 / Map name: the opened project file name or the name entered on save; empty when unsaved. */
   mapName?: string | null
   layerClipboard?: { hasItem: boolean; name?: string; mode?: DisplayMode }
   selectionByLayer?: Record<string, { rowIndices?: number[]; totalCount: number }>
@@ -177,7 +196,7 @@ export function LayerPanel(props: {
   baseMap?: BaseMapDef
   isGcj02?: boolean
   selectedCount?: number
-  /** 地图容器实时宽高（px），用于动态防压盖自动收起/拉宽自动展开与拖拽边界钳制。 */
+  /** 地图容器实时宽高（px），用于动态防压盖自动收起/拉宽自动展开与拖拽边界钳制。 / Live map container width/height (px), used for overlap-prevention auto-collapse, widen-to-expand, and drag boundary clamping. */
   mapWidth?: number
   mapHeight?: number
   t: WebgisT
@@ -192,44 +211,44 @@ export function LayerPanel(props: {
   onZoomToTile3D?: (layerId: string) => void
   onRefreshState?: () => void
 }): JSX.Element {
-  /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开。 */
+  /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (layer count increases). */
   const [open, setOpen] = useState(() => props.layers.length > 0)
   const prevSessionIdRef = useRef(props.sessionId)
   const prevLayerCountRef = useRef(props.layers.length)
-  /** 是否因地图容器过窄而触发了自动收起（拉宽到足够容纳时自动恢复展开；用户手动切换立即清零）。 */
+  /** 是否因地图容器过窄而触发了自动收起（拉宽到足够容纳时自动恢复展开；用户手动切换立即清零）。 / Whether auto-collapse was triggered because the map container is too narrow (auto-restores once widened enough; any manual toggle clears it immediately). */
   const autoCollapsedByWidthRef = useRef(false)
-  /** 用户在窄地图下主动点开面板的显式意图标记（地图再次变窄或拉宽达标后清零）。 */
+  /** 用户在窄地图下主动点开面板的显式意图标记（地图再次变窄或拉宽达标后清零）。 / Explicit user-intent marker for opening the panel on a narrow map (cleared when the map narrows again or widens enough). */
   const manualOpenAtNarrowRef = useRef(false)
   const [busy, setBusy] = useState(false)
-  /** 清空所有图层二次确认弹框开关。 */
+  /** 清空所有图层二次确认弹框开关。 / Toggle for the clear-all-layers confirmation dialog. */
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
-  /** DSH 主程序的左侧任务栏是否收起（收起时标题行才显示「显示左侧栏」按钮）。 */
+  /** DSH 主程序的左侧任务栏是否收起（收起时标题行才显示「显示左侧栏」按钮）。 / Whether the DSH host's left sidebar is collapsed (the title row shows "Show sidebar" only when collapsed). */
   const sidebarCollapsed = useHostSidebarCollapsed()
-  /** 对话列是否已最小化（地图全屏）。 */
+  /** 对话列是否已最小化（地图全屏）。 / Whether the chat column is minimized (map fullscreen). */
   const chatMinimized = useChatMinimized()
-  /** 「保存」弹框开关与用户输入的项目名称。 */
+  /** 「保存」弹框开关与用户输入的项目名称。 / "Save" dialog toggle and the project name entered by the user. */
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const [saveProjectName, setSaveProjectName] = useState('')
-  /** 「打开」与「添加」下拉菜单及「在线服务 / 数据库源」弹框状态。 */
+  /** 「打开」与「添加」下拉菜单及「在线服务 / 数据库源」弹框状态。 / State of the "Open"/"Add" dropdown menus and the "Online services / Database sources" dialogs. */
   const [openMenuPos, setOpenMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [addMenuPos, setAddMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [onlineModalOpen, setOnlineModalOpen] = useState(false)
   const [dbModalOpen, setDbModalOpen] = useState(false)
   const projectFileRef = useRef<HTMLInputElement>(null)
-  /** 绘图工具条是否展开（【新建】开关）。 */
+  /** 绘图工具条是否展开（【新建】开关）。 / Whether the drawing toolbar is expanded (the "Create" toggle). */
   const [drawingOpen, setDrawingOpen] = useState(false)
-  /** 面板自定义尺寸（null = 自适应：宽度由 CSS 决定、高度随内容）。 */
+  /** 面板自定义尺寸（null = 自适应：宽度由 CSS 决定、高度随内容）。 / Custom panel size (null = adaptive: width from CSS, height from content). */
   const [size, setSize] = useState<{ w?: number; h?: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  /** 最小宽度：与 .layerPanel 默认宽（288px）对齐，保证 5 个等宽按钮在一行内舒适显示、不折行。 */
+  /** 最小宽度：与 .layerPanel 默认宽（288px）对齐，保证 5 个等宽按钮在一行内舒适显示、不折行。 / Minimum width: matches the .layerPanel default (288px) so five equal-width buttons fit comfortably on one line without wrapping. */
   const PANEL_MIN_W = 288
-  /** 面板右侧安全留白（px）。 */
+  /** 面板右侧安全留白（px）。 / Safe padding on the right side of the panel (px). */
   const PANEL_RIGHT_SAFE = 12
-  /** 底部安全区：避免拉到底把左下角底图切换器盖死。 */
+  /** 底部安全区：避免拉到底把左下角底图切换器盖死。 / Bottom safe area: prevents dragging all the way down and covering the bottom-left basemap switcher. */
   const PANEL_BOTTOM_SAFE = 56
-  /** 面板/悬浮图标的位置（拖拽更新；null = 默认位，面板与图标共用同一位置）。 */
+  /** 面板/悬浮图标的位置（拖拽更新；null = 默认位，面板与图标共用同一位置）。 / Position of the panel/floating icon (updated by dragging; null = default position, shared by panel and icon). */
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
-  /** 实时地图容器尺寸快照（供拖拽/缩放闭包读取，兜底 window 尺寸）。 */
+  /** 实时地图容器尺寸快照（供拖拽/缩放闭包读取，兜底 window 尺寸）。 / Live map container size snapshot (read by drag/resize closures, falling back to window dimensions). */
   const availSizeRef = useRef({ w: 1024, h: 768 })
   availSizeRef.current = {
     w: props.mapWidth && props.mapWidth > 0
@@ -249,6 +268,11 @@ export function LayerPanel(props: {
   // - 新开/切换会话：默认收起，清理绘制态/菜单/自适应标记；
   // - 同会话内图层数由少变多（0 → >0 拖入/打开/AI 上图/绘制保存）：若当前地图够宽则立即展开，
   //   若当前过窄则保持收起并置 autoCollapsedByWidthRef = true，拉宽后自动展开！
+  // Session-switch resets and auto-expand on successful data load are handled together (prevents reading stale
+  // layers from the previous session right after a switch):
+  // - New/switched session: collapse by default and clear drawing state/menus/adaptive flags;
+  // - Same session grows from few to many layers (0 -> >0 via drop/open/AI/created layer): expand immediately if
+  //   the map is wide enough, otherwise stay collapsed with autoCollapsedByWidthRef = true and expand once widened.
   useEffect(() => {
     if (prevSessionIdRef.current !== props.sessionId) {
       prevSessionIdRef.current = props.sessionId
@@ -277,7 +301,7 @@ export function LayerPanel(props: {
     }
   }, [props.sessionId, props.layers.length, props.mapWidth, minExpandMapW])
 
-  // 地图容器宽度动态变化防压盖：窄时自动收起（或先左移钳制），拉宽至足够容纳后自动恢复展开。
+  // 地图容器宽度动态变化防压盖：窄时自动收起（或先左移钳制），拉宽至足够容纳后自动恢复展开。 / Handle live map-container width changes against overlap: collapse when narrow (or clamp left first), and auto-expand once widened enough.
   const prevMapWidthRef = useRef(props.mapWidth ?? 0)
   useEffect(() => {
     const mw = props.mapWidth ?? 0
@@ -296,7 +320,7 @@ export function LayerPanel(props: {
         setOpen(true)
         return
       }
-      // 展开态若用户曾把面板拖太靠右，随地图变窄自动向左钳制回地图内，杜绝压盖右侧对话窗
+      // 展开态若用户曾把面板拖太靠右，随地图变窄自动向左钳制回地图内，杜绝压盖右侧对话窗 / Expanded state: if the user dragged the panel too far right, clamp it back left into the map as the map narrows so it never covers the chat column
       if (open && pos && pos.x + panelWidthNow + PANEL_RIGHT_SAFE > mw) {
         const clampedX = Math.max(PANEL_POS_DEFAULT.x, mw - panelWidthNow - PANEL_RIGHT_SAFE)
         if (clampedX !== pos.x) setPos({ x: clampedX, y: pos.y })
@@ -304,9 +328,9 @@ export function LayerPanel(props: {
       return
     }
 
-    // mw < minExpandMapW：即使锚定在默认左位置也无法容纳展开面板
+    // mw < minExpandMapW：即使锚定在默认左位置也无法容纳展开面板 / mw < minExpandMapW: the expanded panel does not fit even when anchored at the default left position
     if (open) {
-      // 若用户在当前窄宽度下手动点开，只有当地图继续被拖窄时才自动收起；常规变窄立即自动收起
+      // 若用户在当前窄宽度下手动点开，只有当地图继续被拖窄时才自动收起；常规变窄立即自动收起 / If the user manually opened the panel at the current narrow width, auto-collapse only when the map narrows further; otherwise narrow maps collapse immediately
       if (manualOpenAtNarrowRef.current && prevMw > 0 && mw >= prevMw) return
       manualOpenAtNarrowRef.current = false
       autoCollapsedByWidthRef.current = true
@@ -318,9 +342,9 @@ export function LayerPanel(props: {
       setOpen(false)
     }
   }, [props.mapWidth, open, pos, panelWidthNow, minExpandMapW])
-  /** draw 懒 chunk 加载完成的绘图工具条组件（点「创建」才拉 terra-draw）。 */
+  /** draw 懒 chunk 加载完成的绘图工具条组件（点「创建」才拉 terra-draw）。 / Drawing toolbar component once the draw lazy chunk has loaded (terra-draw is fetched only when "Create" is clicked). */
   const [DrawToolbarComp, setDrawToolbarComp] = useState<ComponentType<DrawToolbarProps> | null>(null)
-  /** 首次展开绘图工具条时按需加载 draw chunk（幂等：已加载/加载中不重复触发）。 */
+  /** 首次展开绘图工具条时按需加载 draw chunk（幂等：已加载/加载中不重复触发）。 / Lazily load the draw chunk on first expansion of the drawing toolbar (idempotent: no repeat trigger while loaded/loading). */
   useEffect(() => {
     if (!drawingOpen || DrawToolbarComp) return
     let cancelled = false
@@ -335,12 +359,12 @@ export function LayerPanel(props: {
       })
     return () => { cancelled = true }
   }, [drawingOpen, DrawToolbarComp])
-  /** 右键菜单：目标图层 + 光标坐标。 */
+  /** 右键菜单：目标图层 + 光标坐标。 / Context menu: target layer + cursor coordinates. */
   const [menu, setMenu] = useState<{ layer: LayerSummary; x: number; y: number } | null>(null)
   const [groupSubmenuOpen, setGroupSubmenuOpen] = useState(false)
-  /** 右键菜单「显示标注」子菜单是否展开。 */
+  /** 右键菜单「显示标注」子菜单是否展开。 / Whether the "Show Labels" submenu of the context menu is expanded. */
   const [labelsSubmenuOpen, setLabelsSubmenuOpen] = useState(false)
-  /** 标注设置的乐观回显：点击后立即按意图显示，服务器回显一致后清除。 */
+  /** 标注设置的乐观回显：点击后立即按意图显示，服务器回显一致后清除。 / Optimistic echo of label settings: show the intended state immediately after a click and clear once the server echo matches. */
   const [labelStyleOverride, setLabelStyleOverride] = useState<Record<string, LabelStylePatch>>({})
   const [groupMenu, setGroupMenu] = useState<{ group: LayerGroup; x: number; y: number } | null>(null)
   const [dropGroupId, setDropGroupId] = useState<string | null>(null)
@@ -351,17 +375,22 @@ export function LayerPanel(props: {
     targetId?: string
     value: string
   } | null>(null)
-  /** 「导出 ▾」头部下拉菜单定位（null = 关闭）。 */
+  /** 「导出 ▾」头部下拉菜单定位（null = 关闭）。 / Position of the header "Export ▾" dropdown (null = closed). */
   const [exportMenuPos, setExportMenuPos] = useState<{ x: number; y: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  /** 拖拽是否发生位移（区分「拖动」与「点击」）。 */
+  /** 拖拽是否发生位移（区分「拖动」与「点击」）。 / Whether a drag actually moved (distinguishes dragging from clicking). */
   const didDrag = useRef(false)
   /** 乐观显隐覆盖：用户点击 checkbox 后立即按意图显示（不等 1s 轮询回显），
-   *  服务器确认后（l.visible === override）清除。避免受控 checkbox 被旧值拉回、需点多次。 */
+   *  服务器确认后（l.visible === override）清除。避免受控 checkbox 被旧值拉回、需点多次。
+   *
+   * Optimistic visibility override: show the intended state immediately after the checkbox click (without waiting
+   * for the 1s polling echo) and clear it once the server confirms (l.visible === override). Prevents the controlled
+   * checkbox from snapping back to the old value and requiring multiple clicks.
+   */
   const [visOverride, setVisOverride] = useState<Record<string, boolean>>({})
-  /** 拖动排序的乐观顺序（服务器数组顺序，从下到上）；轮询回显一致后清除。 */
+  /** 拖动排序的乐观顺序（服务器数组顺序，从下到上）；轮询回显一致后清除。 / Optimistic order for drag sorting (server array order, bottom to top); cleared once polling echoes the same order. */
   const [orderOverride, setOrderOverride] = useState<string[] | null>(null)
-  /** 正在拖动的图层 id 与当前悬停的显示下标（拖拽提示用）。 */
+  /** 正在拖动的图层 id 与当前悬停的显示下标（拖拽提示用）。 / Layer id currently being dragged and the hovered display index (for the drag hint). */
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
 
@@ -380,7 +409,7 @@ export function LayerPanel(props: {
     }
   }
 
-  // 轮询回显后，与服务器一致的乐观值移除（否则覆盖永远残留）。
+  // 轮询回显后，与服务器一致的乐观值移除（否则覆盖永远残留）。 / After the polling echo, drop optimistic values that match the server (otherwise overrides would linger forever).
   useEffect(() => {
     setVisOverride((prev) => {
       const next: Record<string, boolean> = {}
@@ -392,7 +421,7 @@ export function LayerPanel(props: {
     })
   }, [props.layers])
 
-  // 标注设置的乐观值：服务器回显一致后移除；图层已不在列表里时也移除。
+  // 标注设置的乐观值：服务器回显一致后移除；图层已不在列表里时也移除。 / Optimistic label values: cleared once the server echo matches; also cleared when the layer is no longer in the list.
   useEffect(() => {
     setLabelStyleOverride((prev) => {
       const next: Record<string, LabelStylePatch> = {}
@@ -404,7 +433,7 @@ export function LayerPanel(props: {
     })
   }, [props.layers])
 
-  // 服务端顺序追上乐观顺序后清除覆盖（否则拖动后的本地顺序会永久压住真实顺序）。
+  // 服务端顺序追上乐观顺序后清除覆盖（否则拖动后的本地顺序会永久压住真实顺序）。 / Clear the override once the server order catches up with the optimistic order (otherwise the local order after a drag would permanently mask the real order).
   useEffect(() => {
     setOrderOverride((prev) => {
       if (!prev) return prev
@@ -417,6 +446,10 @@ export function LayerPanel(props: {
    * 面板显示顺序：**顶部 = 地图最上层**。
    * 服务端数组约定是从下到上（末尾 = 最上层），所以显示时反转。
    * orderOverride 只记录「数组里仍存在的 id」；新出现的图层追加到末尾（最上层）。
+   *
+   * Panel display order: **top = topmost map layer**. The server array is defined bottom-to-top (last = topmost),
+   * so it is reversed for display. orderOverride records only ids still present in the array; newly appearing
+   * layers are appended to the end (topmost).
    */
   const baseLayers = ((): LayerSummary[] => {
     if (!orderOverride) return props.layers
@@ -429,7 +462,7 @@ export function LayerPanel(props: {
   })()
   const shownLayers = [...baseLayers].reverse()
 
-  /** 把图层拖到某个显示位置：换算成服务端数组下标后 POST（乐观更新本地顺序）。 */
+  /** 把图层拖到某个显示位置：换算成服务端数组下标后 POST（乐观更新本地顺序）。 / Move a layer to a display position: convert to the server array index and POST (optimistically updating local order). */
   const moveToDisplayIndex = (id: string, displayIndex: number): void => {
     const ids = shownLayers.map((l) => l.id)
     const from = ids.indexOf(id)
@@ -439,13 +472,18 @@ export function LayerPanel(props: {
     const nextDisplay = [...ids]
     nextDisplay.splice(from, 1)
     nextDisplay.splice(to, 0, id)
-    const nextBase = [...nextDisplay].reverse() // 显示是从上到下，数组是从下到上
+    const nextBase = [...nextDisplay].reverse() // 显示是从上到下，数组是从下到上 / Display order is top-to-bottom while the array is bottom-to-top
     setOrderOverride(nextBase)
     void action({ id, action: 'move', toIndex: nextBase.indexOf(id) })
   }
 
   /** 显隐切换：先乐观翻转本地覆盖 + 地图上立即生效（视觉即时，不再等服务器回显/轮询），
-   *  再 POST set-visible（幂等、明确目标值；服务器确认后移除覆盖）。 */
+   *  再 POST set-visible（幂等、明确目标值；服务器确认后移除覆盖）。
+   *
+   * Visibility toggle: first flip the local override and apply it on the map immediately (instant visual feedback,
+   * no waiting for server echo/polling), then POST set-visible (idempotent, explicit target value; the override is
+   * removed once the server confirms).
+   */
   const toggleVisible = (l: LayerSummary): void => {
     const next = !(visOverride[l.id] ?? l.visible)
     setVisOverride((o) => ({ ...o, [l.id]: next }))
@@ -533,7 +571,7 @@ export function LayerPanel(props: {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: file.name, data, ...(mode ? { mode } : {}) }),
       })
-      // 来自其它会话的工程：把「引用原会话」预填到输入框（不自动发送）。
+      // 来自其它会话的工程：把「引用原会话」预填到输入框（不自动发送）。 / Project from another session: pre-fill "reference the original session" into the input (without auto-sending).
       const outcome = await res.json().catch(() => null) as { referencePrompt?: { text?: string } | null } | null
       const promptText = outcome?.referencePrompt?.text
       if (typeof promptText === 'string' && promptText) {
@@ -541,20 +579,20 @@ export function LayerPanel(props: {
         showFileEntryToast(ok ? 'ok' : 'fail', props.t(ok ? 'project.referencePrefilled' : 'project.referencePrefillFailed'), 5000)
       }
     } catch {
-      // 导入失败靠轮询回显；如无新图层说明出错
+      // 导入失败靠轮询回显；如无新图层说明出错 / Import failures echo back via polling; no new layer means an error occurred
     } finally {
       setBusy(false)
     }
   }
 
-  /** 打开保存工程弹框：默认预填当前地图名称，没有时取最上层图层名或 DuckMap项目。 */
+  /** 打开保存工程弹框：默认预填当前地图名称，没有时取最上层图层名或 DuckMap项目。 / Open the save-project dialog: pre-fill the current map name, falling back to the topmost layer name or "DuckMap项目". */
   const openSaveDialog = (): void => {
     const topName = props.mapName?.trim() || props.layers[props.layers.length - 1]?.name?.trim()
     setSaveProjectName(topName || 'DuckMap项目')
     setSaveDialogOpen(true)
   }
 
-  /** 读取当前地图视野参数（始终归一为标准 WGS-84 写入 .rgis camera，避免高德 GCJ-02 二次偏移）。 */
+  /** 读取当前地图视野参数（始终归一为标准 WGS-84 写入 .rgis camera，避免高德 GCJ-02 二次偏移）。 / Read current map view parameters (always normalized to standard WGS-84 when writing the .rgis camera, avoiding a second GCJ-02 offset for Amap). */
   const currentViewportParams = (): { lng?: number; lat?: number; zoom?: number } => {
     const map = props.mapRef.current
     if (!map) return {}
@@ -568,7 +606,7 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 构造当前底图元数据（供 .rgis 保存与另存为持久化）。 */
+  /** 构造当前底图元数据（供 .rgis 保存与另存为持久化）。 / Build the current basemap metadata (persisted by .rgis save and save-as). */
   const currentBasemapPayload = (): Record<string, unknown> | undefined => {
     const bm = props.baseMap
     if (!bm) return undefined
@@ -583,7 +621,7 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 保存方式 1：按输入的 {项目名称}，直接保存 {项目名称}_duckmap/ 到当前会话用户工作区目录。 */
+  /** 保存方式 1：按输入的 {项目名称}，直接保存 {项目名称}_duckmap/ 到当前会话用户工作区目录。 / Save method 1: save {project name}_duckmap/ directly into the current session's user workspace directory using the entered {project name}. */
   const saveToWorkspace = async (): Promise<void> => {
     const name = saveProjectName.trim() || 'DuckMap项目'
     setSaveDialogOpen(false)
@@ -619,7 +657,7 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 保存方式 2：按输入的 {项目名称}，另存 {项目名称}.rgis 到用户指定目录（优先原生 Save As 文件选择器，回退浏览器下载）。 */
+  /** 保存方式 2：按输入的 {项目名称}，另存 {项目名称}.rgis 到用户指定目录（优先原生 Save As 文件选择器，回退浏览器下载）。 / Save method 2: save {project name}.rgis to a user-specified directory (prefers the native Save As file picker, falls back to browser download). */
   const saveAsRgisFile = async (): Promise<void> => {
     const rawName = saveProjectName.trim() || 'DuckMap项目'
     const safeName = rawName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'DuckMap_Project'
@@ -665,9 +703,9 @@ export function LayerPanel(props: {
           showFileEntryToast('ok', `已另存为 ${suggestedName}`, 4500)
           return
         } catch (err) {
-          // 用户主动取消另存为对话框：静默结束，不再回退触发浏览器下载
+          // 用户主动取消另存为对话框：静默结束，不再回退触发浏览器下载 / User cancelled the Save As dialog: end silently without falling back to a browser download
           if (err instanceof Error && err.name === 'AbortError') return
-          // 宿主环境不允许 File System Access API 时静默回退到 Blob 下载
+          // 宿主环境不允许 File System Access API 时静默回退到 Blob 下载 / Silently fall back to a Blob download when the host environment does not allow the File System Access API
         }
       }
       const blobUrl = URL.createObjectURL(blob)
@@ -695,7 +733,7 @@ export function LayerPanel(props: {
     setClearConfirmOpen(false)
   }
 
-  /** 拖动位置钳制在地图容器内（以实时 mapWidth / mapHeight 为准，防止拖出右边界压盖对话列）。 */
+  /** 拖动位置钳制在地图容器内（以实时 mapWidth / mapHeight 为准，防止拖出右边界压盖对话列）。 / Clamp the dragged position inside the map container (using live mapWidth / mapHeight so the panel cannot be dragged past the right edge onto the chat column). */
   const clampPos = (x: number, y: number, w: number): { x: number; y: number } => {
     const { w: aw, h: ah } = availSizeRef.current
     return {
@@ -704,7 +742,7 @@ export function LayerPanel(props: {
     }
   }
 
-  // ---- 拖拽定位（面板标题与折叠图标共用）：指针按下记录起点，窗级移动更新位置 ----
+  // ---- 拖拽定位（面板标题与折叠图标共用）：指针按下记录起点，窗级移动更新位置 ---- / ---- Drag positioning (shared by panel title and collapsed icon): record the start point on pointer down, update position on window-level move ----
   const startDrag = (e: ReactPointerEvent<HTMLElement>): void => {
     if (e.button !== 0) return
     e.preventDefault()
@@ -732,6 +770,10 @@ export function LayerPanel(props: {
    * 调整面板大小：右边缘拉宽 / 下边缘拉高 / 右下角双向。
    * 指针事件全部 stopPropagation + pointer capture，防止滑出面板带动底层地图平移；
    * 宽度上限为地图可视宽的 70%，高度预留底部安全区。
+   *
+   * Resize the panel: right edge widens / bottom edge raises / bottom-right corner both.
+   * All pointer events stopPropagation + pointer capture so dragging outside the panel does not pan the underlying map;
+   * width is capped at 70% of the map viewport and height reserves the bottom safe area.
    */
   const startResize = (axis: 'x' | 'y' | 'both') => (e: ReactPointerEvent<HTMLSpanElement>): void => {
     if (e.button !== 0) return
@@ -764,7 +806,7 @@ export function LayerPanel(props: {
     window.addEventListener('pointerup', onUp)
   }
 
-  /** 双击边缘恢复自适应：右边缘只恢复宽度，下边缘只恢复高度。 */
+  /** 双击边缘恢复自适应：右边缘只恢复宽度，下边缘只恢复高度。 / Double-click an edge to restore adaptive sizing: the right edge restores width only, the bottom edge height only. */
   const resetSize = (axis: 'x' | 'y' | 'both'): void => {
     setSize((prev) => {
       if (!prev) return prev
@@ -774,7 +816,7 @@ export function LayerPanel(props: {
     })
   }
 
-  /** 点击动作但拖动刚结束（拖动后的 click 不算点击）。 */
+  /** 点击动作但拖动刚结束（拖动后的 click 不算点击）。 / Click action fired right after a drag ended (a click following a drag does not count as a click). */
   const clickIfNotDragged = (fn: () => void): void => {
     if (didDrag.current) {
       didDrag.current = false
@@ -783,7 +825,7 @@ export function LayerPanel(props: {
     fn()
   }
 
-  // ---- 图层行与分组文件夹右键菜单（自动钳制视口边界防溢出） ----
+  // ---- 图层行与分组文件夹右键菜单（自动钳制视口边界防溢出） ---- / ---- Layer row and group folder context menus (auto-clamped to the viewport to prevent overflow) ----
   const clampMenuPos = (cx: number, cy: number, estH = 360): { x: number; y: number } => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800
@@ -827,7 +869,7 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 从 Content-Disposition 解析下载文件名（优先 filename* UTF-8，回退 ASCII filename）。 */
+  /** 从 Content-Disposition 解析下载文件名（优先 filename* UTF-8，回退 ASCII filename）。 / Parse the download filename from Content-Disposition (prefer filename* UTF-8, fall back to ASCII filename). */
   const parseDispositionFilename = (header: string | null): string | null => {
     if (!header) return null
     const mStar = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)
@@ -845,6 +887,10 @@ export function LayerPanel(props: {
   /**
    * 触发附件下载：统一走 fetch → Blob → ObjectURL，显式指定 download 文件名并校验 HTTP 状态与类型，
    * 避免 Electron / 浏览器直链 `<a download="">` 出现默认名错成 `project-export.json` 或静默吞错空下载。
+   *
+   * Trigger an attachment download: always via fetch -> Blob -> ObjectURL, explicitly setting the download filename
+   * and validating HTTP status and content type, avoiding Electron/browser direct `<a download="">` links
+   * defaulting to `project-export.json` or silently swallowing errors into an empty download.
    */
   const downloadUrl = async (url: string, fallbackName: string, expectKind?: 'zip'): Promise<void> => {
     setBusy(true)
@@ -892,6 +938,8 @@ export function LayerPanel(props: {
   if (!open) {
     // 折叠态：固定停靠在左上角指北针控件（NavigationControl）下方，像「测量」一样常驻可点。
     // 不参与拖动：拖动位置会让按钮跑出视野/被地图控件遮挡，导致"收起后找不回来"。
+    // Collapsed state: docked below the top-left compass control (NavigationControl), always clickable like "Measure".
+    // Not draggable: dragging could move the button out of view or behind map controls, making it "lost after collapsing".
     return (
       <button
         type="button"
@@ -943,7 +991,7 @@ export function LayerPanel(props: {
               className={styles.layerPanelToggle}
               onClick={() => {
                 clickIfNotDragged(() => {
-                  // 收起面板必须同时退出【创建】绘制态，并清除自动收起标记以尊重用户手动意图。
+                  // 收起面板必须同时退出【创建】绘制态，并清除自动收起标记以尊重用户手动意图。 / Collapsing the panel must also exit the "Create" drawing state and clear the auto-collapse flag to respect the user's manual intent.
                   autoCollapsedByWidthRef.current = false
                   manualOpenAtNarrowRef.current = false
                   props.onDrawingActive(false)
@@ -957,7 +1005,7 @@ export function LayerPanel(props: {
               <DuckMapMark />
               <span className={styles.layerPanelTitleName}>{props.mapName || props.t('layer.unsavedMap')}</span>
             </button>
-            {/* 显示左侧栏：只在 DSH 左侧任务栏收起时出现，样式与图标沿用主程序自己的按钮 */}
+            {/* 显示左侧栏：只在 DSH 左侧任务栏收起时出现，样式与图标沿用主程序自己的按钮 / Show sidebar: appears only when the DSH left sidebar is collapsed; style and icon reuse the host's own button */}
             {sidebarCollapsed && (
               <button
                 type="button"
@@ -972,7 +1020,7 @@ export function LayerPanel(props: {
                 <HostIcon name="panel-left-outline" />
               </button>
             )}
-            {/* 地图全屏：收起 DSH 左侧任务栏并最小化对话列；再点一次恢复 */}
+            {/* 地图全屏：收起 DSH 左侧任务栏并最小化对话列；再点一次恢复 / Map fullscreen: collapse the DSH left sidebar and minimize the chat column; click again to restore */}
             <button
               type="button"
               className={styles.layerChromeBtn}
@@ -1083,7 +1131,7 @@ export function LayerPanel(props: {
             }}
             onDrop={(e) => {
               if (!dragId) return
-              // 拖到空白列表区：若原图层在分组内则移出分组
+              // 拖到空白列表区：若原图层在分组内则移出分组 / Dropped onto the empty list area: if the original layer was in a group, remove it from the group
               const draggingLayer = shownLayers.find((x) => x.id === dragId)
               if (draggingLayer?.groupId) {
                 e.preventDefault()
@@ -1180,7 +1228,7 @@ export function LayerPanel(props: {
                                 {props.t('layer.featureCount', { n: String(l.featureCount) })}
                                 {l.materialized === false && l.totalCount != null ? props.t('layer.sampledMeta', { total: fmtCount(l.totalCount, props.t) }) : ''}
                               </>}
-                          {/* 状态标记统一排在要素数量之后、图层类型之前；图层类型固定在最后 */}
+                          {/* 状态标记统一排在要素数量之后、图层类型之前；图层类型固定在最后 / Status badges are ordered after the feature count and before the layer type; the layer type stays last */}
                           {l.where && <span className={styles.layerModeBadge}>{props.t('layer.filtered')}</span>}
                           {l.zoomRange && (l.zoomRange.min != null || l.zoomRange.max != null) && (
                             <span className={styles.layerModeBadge}>
@@ -1502,7 +1550,7 @@ export function LayerPanel(props: {
         </div>
       )}
       {menu && (() => {
-        // 取图层列表里的最新数据（菜单打开期间修改标注设置后，菜单里的控件要跟着更新）
+        // 取图层列表里的最新数据（菜单打开期间修改标注设置后，菜单里的控件要跟着更新） / Read the latest data from the layer list (after label settings change while the menu is open, the menu controls must update too)
         const l = props.layers.find((x) => x.id === menu.layer.id) ?? menu.layer
         const isTile3d = l.mode === 'tile3d'
         const isRaster = l.mode === 'raster'
@@ -1510,7 +1558,7 @@ export function LayerPanel(props: {
         const canPaste = Boolean(props.layerClipboard?.hasItem)
         const groups = props.layerGroups ?? []
 
-        // 「显示标注」：与原符号系统里的地名标签设置相同
+        // 「显示标注」：与原符号系统里的地名标签设置相同 / "Show Labels": same place-name label settings as in the original symbology
         const labelFields = l.labelFields ?? []
         const labelsDisabled = (l.renderer === 'deck' && l.dataFormat === 'arrow') || labelFields.length === 0
         const labelsHint = l.renderer === 'deck' && l.dataFormat === 'arrow'
@@ -1913,7 +1961,7 @@ export function LayerPanel(props: {
               onChange={(e) => setNameModal((m) => (m ? { ...m, value: e.target.value } : m))}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setNameModal(null)
-                // 输入法组字时的回车是确认候选词，不提交
+                // 输入法组字时的回车是确认候选词，不提交 / During IME composition, Enter confirms a candidate and does not submit
                 if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                 if (e.key === 'Enter' && nameModal.value.trim()) void submitNameModal()
               }}
@@ -1984,7 +2032,7 @@ export function LayerPanel(props: {
                 onChange={(e) => setSaveProjectName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setSaveDialogOpen(false)
-                  // 输入法组字时的回车是确认候选词，不触发保存
+                  // 输入法组字时的回车是确认候选词，不触发保存 / During IME composition, Enter confirms a candidate and does not trigger save
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                   if (e.key === 'Enter' && saveProjectName.trim()) void saveToWorkspace()
                 }}
