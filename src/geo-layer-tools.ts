@@ -29,7 +29,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_list_layers',
-    description: '列出当前所有可用的 GIS 图层及其元信息（id/名称/要素数/bbox/几何类型/可见性/来源）。任何需要图层 id 的工具调用前先看这里。',
+    description: '列出当前所有可用的 GIS 图层及其元信息（id/名称/要素数/bbox/几何类型/可见性/来源/定义查询/可选性/图例/可见范围）。任何需要图层 id 的工具调用前先看这里。',
     parameters: {},
     output: {
       schema: {

@@ -68,6 +68,8 @@ export interface LayerSummary {
   id: string
   name: string
   featureCount: number
+  /** 查询条件过滤后的要素数（仅有查询条件且统计完成时下发；总数取 totalCount，无则取 featureCount）。 */
+  filteredCount?: number
   bbox: [number, number, number, number] | null
   visible: boolean
   color: string
@@ -76,6 +78,10 @@ export interface LayerSummary {
   geometryTypes: string[]
   /** 是否用 supercluster 聚合渲染（仅点要素）。 */
   cluster: boolean
+  /** 聚合显示重合值（米）：设置时按重合值把点合并成气泡（放大不拆散、点击看明细）。 */
+  clusterTolerance?: number
+  /** 重合统计（按当前重合值与定义查询过滤后的要素计算；符号系统提示用）。 */
+  clusterStats?: { total: number; coincident: number }
   /** 展示方式；切换不 bump rev（纯展示变更）。 */
   mode: DisplayMode
   /** deck.gl 出图数值参数（radius/height/width/speed/trail）。 */

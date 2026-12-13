@@ -193,7 +193,10 @@ test('webgis_load_dataset：小文件常规加载（全部上图、不留内存�
   const layer = state.layers[0]
   assert.equal(layer.source, 'dataset')
   assert.equal(layer.duckTable, undefined)
-  assert.equal(layer.cluster, false)
+  // poi.csv 的 200 行按 i%100 生成：每对 (i, i+100) 坐标完全重合 → 按重合点自动开启「聚合显示」（重合值 100 米）
+  assert.equal(layer.cluster, true)
+  assert.equal(layer.clusterTolerance, 100)
+  assert.deepEqual(layer.clusterStats, { total: 200, coincident: 200 })
   assert.equal(layer.renderer, 'maplibre')
   assert.equal(layer.materialized, true)
   assert.equal(layer.dataFormat, 'geojson')

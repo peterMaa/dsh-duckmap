@@ -189,10 +189,11 @@ test('inspectLayerMetadata：zoomRange 反映图层设置', () => {
   assert.deepEqual(inspectLayerMetadata(maxOnly).zoomRange, { max: 18 })
 })
 
-test('inspectLayerMetadata：where 字段反映定义查询设置', () => {
-  // 缺省无 where
+test('inspectLayerMetadata：where 字段反映查询条件设置', () => {
+  // 缺省：全选条件 1=1，不计算过滤后数量
   const plain = sampleLayer('w1', '无查询层')
-  assert.equal(inspectLayerMetadata(plain).where, undefined)
+  assert.equal(inspectLayerMetadata(plain).where, '1=1')
+  assert.equal(inspectLayerMetadata(plain).filteredCount, undefined)
 
   // 设置定义查询
   const queried = sampleLayer('w2', '查询层')

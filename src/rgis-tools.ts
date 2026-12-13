@@ -6,7 +6,7 @@
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, resolve as resolvePath } from 'node:path'
+import { basename, dirname, isAbsolute, resolve as resolvePath } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -127,6 +127,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
         const applied = await applyRgisProjectToState(parsed, st, exec.agent?.id, mode, {
           ...deps,
           ingestBig: ingestBigGeojson,
+          fileName: rawPath,
         })
         if (deps.referenceOnImport?.() !== false) {
           st.referencePrompt = buildSessionReferencePrompt(parsed.dsh, exec.agent?.id, deps.seqs.referenceSeq + 1)

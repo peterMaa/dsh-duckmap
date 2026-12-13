@@ -80,6 +80,16 @@ export interface ExportRequestParams {
   scale?: boolean
   note?: string
   extent?: 'view' | 'all'
+  /** 副标题（显示在标题下方）。 */
+  subtitle?: string
+  /** 纸张 id：window / letter / legal / tabloid / A5 … A0 / fhd / uhd；缺省 A4。 */
+  paper?: string
+  /** 方向：portrait / landscape；只有纸张可选。 */
+  orientation?: 'portrait' | 'landscape'
+  /** 分辨率（DPI）：96 / 150 / 300。 */
+  dpi?: number
+  /** 布局样式：classic / editorial / mapRight / mapLeft。 */
+  style?: string
 }
 
 export interface ExportImageResult {
@@ -213,6 +223,8 @@ export interface WebgisState {
   basemapError: string | null
   /** 当前会话激活的底图（供工程导出持久化，及重开 .rgis 时驱动客户端自动加载对应底图）。 */
   basemap: SessionBasemapSpec | null
+  /** 当前地图名称：打开 .rgis 工程或保存后为文件名（不含后缀）；未保存时为空。 */
+  mapName?: string | null
   /** 服务端大表选中集合令牌表（key = serverSelectionId），供大图层空间/属性选择与导出选中要素使用。 */
   selectionTokens: Map<string, ServerSelectionToken>
   /** 地图分屏 HTML iframe 面板列表（由对话拖入、右键打开或 Agent 工具写入）。 */

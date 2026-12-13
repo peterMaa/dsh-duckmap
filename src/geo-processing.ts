@@ -20,6 +20,8 @@ import {
   type ChartSymbolSpec, type LayerVisualStyle,
 } from './map-style-presets.js'
 import { MAX_REGULAR_GRID_CELLS } from './geo-limits.js'
+import { layerWherePredicate } from './where-expr.js'
+import { AUTO_DETECT_MAX_FEATURES, coincidentStatsOf, DEFAULT_CLUSTER_TOLERANCE_M, isPurePointCollection } from './coincident-cluster.js'
 import { bbox as turfBbox } from '@turf/bbox'
 import { bboxPolygon as turfBboxPolygon } from '@turf/bbox-polygon'
 import { buffer as turfBuffer } from '@turf/buffer'
@@ -113,6 +115,14 @@ export interface GisLayer extends GeoInput {
   geometryTypes: string[]
   /** 是否用 supercluster 聚合渲染（仅点要素；客户端据此开 GeoJSONSource cluster）。 */
   cluster: boolean
+  /**
+   * 重合值（米）：「聚合显示」模式下两点间距不超过该值视为重合并成一个气泡。
+   * 设置时聚合按重合值归并（放大不拆散、点击气泡看明细）；未设置而 cluster=true 则是
+   * 按行数阈值开启的 supercluster 视口聚合。可在符号系统里二次调整。
+   */
+  clusterTolerance?: number
+  /** 重合统计（按当前重合值与定义查询过滤后的要素计算；符号系统提示用）。 */
+  clusterStats?: { total: number; coincident: number }
   /** 展示方式；切换不 bump rev（纯展示变更）。 */
   mode: DisplayMode
   /** deck.gl 出图的数值参数（radius/height/speed/trail/width）；缺省客户端按 bbox 自动推算。 */
@@ -170,6 +180,27 @@ export interface GisLayer extends GeoInput {
   where?: string
   /** 矢量层整体不透明度（0.05~1，缺省 1）；与 visualStyle.fillOpacity 相乘后生效。 */
   opacity?: number
+  /**
+   * 可重新加载的数据来源（目前只有数据库源图层）。记录后可在图层属性里按新的查询条件重新查询数据源，
+   * 得到该条件下的完整数据（加载时超过行数上限被截断的部分也能取回）。
+   * 只记数据源编号，不记连接地址和账号密码：凭据在本机由 DSH 的数据库源配置解析。
+   */
+  reload?: LayerReloadSource
+  /** 按宿主机路径加载本地文件时的文件路径（仅用于在图层属性里指明加载路径）。 */
+  sourcePath?: string
+}
+
+/** 数据库源图层的重载来源：按 sourceId 在本机数据库源配置里找到连接方式。 */
+export interface LayerReloadSource {
+  kind: 'db'
+  /** 数据源编号（对应插件设置里的数据库源）。 */
+  sourceId: string
+  /** 表的全名（含模式）。 */
+  table: string
+  /** 指定的几何字段；未指定时由加载逻辑自动选择。 */
+  geometryColumn?: string
+  /** 坐标系覆盖（SRID）。 */
+  sridOverride?: number
 }
 
 /** 下发给客户端的轻量摘要（不含 geojson，避免 1s 轮询传全量数据）。 */
@@ -184,6 +215,8 @@ export interface LayerSummary {
   source: string
   geometryTypes: string[]
   cluster: boolean
+  clusterTolerance?: number
+  clusterStats?: { total: number; coincident: number }
   mode: DisplayMode
   modeParams?: ModeParams
   pointRadius?: number
@@ -205,6 +238,8 @@ export interface LayerSummary {
   showLegend?: boolean
   zoomRange?: { min?: number; max?: number }
   where?: string
+  /** 查询条件过滤后的要素数（仅有查询条件且统计完成时下发）。 */
+  filteredCount?: number
   opacity?: number
 }
 
@@ -306,9 +341,27 @@ export function makeResultLayer(opts: {
   const mode = opts.mode ?? 'points'
   const actualCount = opts.totalCount ?? geojson.features.length
   const materialized = opts.materialized ?? !opts.duckTable
+  // 聚合显示默认策略：调用方未显式指定 cluster（行数阈值路径都会显式传 true/false）且为全量物化的
+  // 纯点图层时检测重合点——存在重合（两点间距 ≤ 默认重合值 100 米）即默认开启「聚合显示」，
+  // 重合值之后可在图层右键「符号系统」里调整。无重合、非纯点、非全量（geojson 只是抽样）则不聚合。
+  let cluster = opts.cluster ?? false
+  let clusterTolerance: number | undefined
+  let clusterStats: { total: number; coincident: number } | undefined
+  if (opts.cluster === undefined
+    && materialized
+    && geojson.features.length > 0
+    && geojson.features.length <= AUTO_DETECT_MAX_FEATURES
+    && isPurePointCollection(geojson)) {
+    const detected = coincidentStatsOf(geojson, DEFAULT_CLUSTER_TOLERANCE_M)
+    if (detected && detected.coincident > 0) {
+      cluster = true
+      clusterTolerance = DEFAULT_CLUSTER_TOLERANCE_M
+      clusterStats = { total: detected.total, coincident: detected.coincident }
+    }
+  }
   // 渲染决策一律按 geojson 语义判断（duckTable 图层也有 geojson 兜底，arrow 只是 >10 万点图层的配套传输，
   // 不是硬规则——否则 5~10 万应走 maplibre 聚合的图层也会被 dataFormat=arrow 顶成 deck）。
-  const rendered = pickRenderer({ mode, actualCount, materialized, dataFormat: 'geojson', needSupercluster: opts.cluster })
+  const rendered = pickRenderer({ mode, actualCount, materialized, dataFormat: 'geojson', needSupercluster: cluster })
   // user-choice（5万~10万）存为 maplibre（询问由工具层 need_confirm 承担）；deck 原始数据路径支持点/线/面
   // （GeoArrow Scatterplot/Path/PolygonLayer）——几何类型在 deck 可渲染集合内的大图层放行，否则保持 maplibre。
   // deck 特效模式（arc/trips/wall/radial）恒 deck。
@@ -344,7 +397,9 @@ export function makeResultLayer(opts: {
     rev: opts.rev ?? 0,
     source: opts.source,
     geometryTypes: geometryTypesOf(geojson),
-    cluster: opts.cluster ?? false,
+    cluster,
+    ...(clusterTolerance !== undefined ? { clusterTolerance } : {}),
+    ...(clusterStats !== undefined ? { clusterStats } : {}),
     mode,
     materialized,
     renderer,
@@ -359,20 +414,82 @@ export function makeResultLayer(opts: {
   }
 }
 
+/**
+ * 查询条件过滤后的要素数缓存（按图层对象，键含图层版本、条件、本地要素数与总行数；任一变化即重新统计）。
+ * 未物化的 DuckDB 大图层本地只有抽样，需在全表上异步统计：统计完成前不下发，完成后由下一次轮询带出。
+ */
+const filteredCountCache = new WeakMap<GisLayer, { key: string; count?: number }>()
+
+/** 未物化 DuckDB 图层的全表计数实现，由路由模块注入（避免本模块依赖 DuckDB 运行时）。 */
+let duckFilteredCounter: ((layer: GisLayer) => Promise<number | null>) | null = null
+
+export function setDuckFilteredCounter(fn: (layer: GisLayer) => Promise<number | null>): void {
+  duckFilteredCounter = fn
+}
+
+function refreshFilteredCount(layer: GisLayer): number | undefined {
+  const predicate = layerWherePredicate(layer.where)
+  if (!predicate) {
+    filteredCountCache.delete(layer)
+    return undefined
+  }
+  const key = `${layer.rev}|${layer.where ?? ''}|${layer.geojson?.features.length ?? 0}|${layer.totalCount ?? ''}|${layer.materialized}`
+  const cached = filteredCountCache.get(layer)
+  if (cached?.key === key) return cached.count
+  const entry: { key: string; count?: number } = { key }
+  filteredCountCache.set(layer, entry)
+  const localCount = layer.geojson?.features.length ?? 0
+  const sampled = layer.materialized === false && !!layer.duckTable && (layer.totalCount ?? 0) > localCount
+  if (sampled) {
+    void duckFilteredCounter?.(layer).then((n) => {
+      if (filteredCountCache.get(layer) === entry && n != null) entry.count = n
+    }).catch(() => {})
+  } else {
+    let count = 0
+    for (const f of layer.geojson?.features ?? []) {
+      if (predicate((f?.properties ?? null) as Record<string, unknown>)) count++
+    }
+    entry.count = count
+  }
+  return entry.count
+}
+
 /** 摘掉 geojson 得到下发给客户端的摘要（duckTable/duckCoords/duckGeom 是 host 内部句柄，不下发）。 */
 export function summarize(layer: GisLayer): LayerSummary {
   const { geojson, duckTable: _duckTable, duckCoords: _duckCoords, duckGeom: _duckGeom, ...rest } = layer
+  const filteredCount = refreshFilteredCount(layer)
   if ((!rest.labelFields || !rest.numericFields) && geojson?.features?.length) {
     const sampleProps = geojson.features.slice(0, 120).map((f) => f?.properties as Record<string, unknown> | null | undefined)
     const labelFields = rest.labelFields ?? detectLabelFieldsFromProps(sampleProps, 60).fields
     const numericFields = rest.numericFields ?? detectNumericFieldsFromProps(sampleProps, 120)
     return {
       ...rest,
+      ...(filteredCount !== undefined ? { filteredCount } : {}),
       ...(labelFields.length > 0 ? { labelFields } : {}),
       ...(numericFields.length > 0 ? { numericFields } : {}),
     }
   }
-  return rest
+  return filteredCount !== undefined ? { ...rest, filteredCount } : rest
+}
+
+/**
+ * 图层名称去重：与已有图层同名时追加序号（「名称 1」「名称 2」…，从 1 开始递增）。
+ * 待添加的名称本身带序号（如「名称 2」）时沿用同一主体继续递增（已有则得到「名称 3」）。
+ */
+export function uniqueLayerName(existing: Iterable<string>, name: string): string {
+  const taken = new Set(existing)
+  if (!taken.has(name)) return name
+  const numbered = /^(.*) (\d+)$/.exec(name)
+  const base = numbered && numbered[1]!.trim() ? numbered[1]! : name
+  let n = numbered && numbered[1]!.trim() ? Number(numbered[2]) : 1
+  while (taken.has(`${base} ${n}`)) n++
+  return `${base} ${n}`
+}
+
+/** 把新图层追加到图层列表末尾；名称与已有图层重复时自动追加序号（见 uniqueLayerName）。 */
+export function appendLayer(layers: GisLayer[], layer: GisLayer): GisLayer[] {
+  layer.name = uniqueLayerName(layers.map((l) => l.name), layer.name)
+  return [...layers, layer]
 }
 
 export function resolveLayer(layers: GisLayer[], id: string | undefined): GisLayer | undefined {

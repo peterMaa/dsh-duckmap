@@ -12,11 +12,13 @@ import {
 import { toCsv, toGeoJSON, toShpZip } from './geo-export.js'
 import { stripBom } from './text-utils.js'
 import { loadCsvTextAsync, loadDataset, loadXlsxBuffer, parseShapefileBuffer, tryParseDeckTripsJson } from './dataset-load.js'
-import { makeResultLayer, normalizeFC } from './geo-processing.js'
+import { appendLayer, makeResultLayer, normalizeFC, setDuckFilteredCounter, type GisLayer } from './geo-processing.js'
 import { moveLayerTo } from './layer-order.js'
 import { normalizeHexColor, sanitizeChartSymbol, sanitizeVisualStyle } from './map-style-presets.js'
 import { buildThematic, type ClassifyMethod } from './thematic.js'
-import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
+import { parseWhereExpr, evaluateWhereExpr, collectWhereIdentifiers, compileWhereToDuckSql, DEFAULT_LAYER_WHERE, normalizeLayerWhere, parseLayerWhere, type WhereAstNode } from './where-expr.js'
+import { coincidentStatsOf, DEFAULT_CLUSTER_TOLERANCE_M, isPurePointCollection } from './coincident-cluster.js'
+import { getDuckDb } from './duckdb.js'
 import { ingestBigGeojson, type IngestBigResult } from './duckdb-tools.js'
 import {
   applyRgisProjectToState,
@@ -35,7 +37,7 @@ import {
 } from './layer-clipboard.js'
 import type { AutoGeometryMode } from './amap-geocode.js'
 import type { Feature, FeatureCollection } from 'geojson'
-import type { GeoJson } from './session-state.js'
+import type { GeoJson, WebgisState } from './session-state.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
 let layerGroupSeq = 0
@@ -77,11 +79,18 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
         showLegend?: unknown
         zoomRange?: unknown
         where?: unknown
+        cluster?: unknown
+        clusterTolerance?: unknown
       }
       const id = typeof data.id === 'string' ? data.id : ''
       const action = typeof data.action === 'string' ? data.action : ''
 
       // ---- 无需目标单图层 ID 的动作（全局粘贴 & 分组管理） ----
+      if (action === 'set-map-name') {
+        // 清空图层后由客户端调用：地图恢复为「未保存地图」
+        if (data.name === null || data.name === '') state.mapName = null
+        return void json(res, { ok: true, mapName: state.mapName ?? null })
+      }
       if (action === 'paste') {
         const afterId = typeof data.afterLayerId === 'string' && data.afterLayerId ? data.afterLayerId : (id || undefined)
         const pasted = pasteLayerFromClipboard(state, afterId)
@@ -197,52 +206,106 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
         return void json(res, { ok: true, layerId: id, groupId: gid })
       }
       if (action === 'update-props') {
-        // selectable / showLegend / zoomRange 适用于所有图层类型（矢量/栅格/3D Tiles）
+        // ---- 先校验全部入参，全部通过后再写入：一次保存同时改多项时，不会出现「前几项已生效、后一项报错」----
+        // 可见范围：undefined = 不改；null = 清除；对象 = 设置（取整并限制在 0..24）
+        let nextZoomRange: { min?: number; max?: number } | null | undefined
+        if (data.zoomRange === null) {
+          nextZoomRange = null
+        } else if (data.zoomRange && typeof data.zoomRange === 'object') {
+          const zrRaw = data.zoomRange as { min?: unknown; max?: unknown }
+          const minNum = typeof zrRaw.min === 'number' && Number.isFinite(zrRaw.min) ? Math.max(0, Math.min(24, Math.round(zrRaw.min))) : undefined
+          const maxNum = typeof zrRaw.max === 'number' && Number.isFinite(zrRaw.max) ? Math.max(0, Math.min(24, Math.round(zrRaw.max))) : undefined
+          if (minNum !== undefined || maxNum !== undefined) {
+            if (minNum !== undefined && maxNum !== undefined && minNum >= maxNum) {
+              return void jsonError(res, 400, '可见范围最小值必须小于最大值')
+            }
+            nextZoomRange = {
+              ...(minNum !== undefined ? { min: minNum } : {}),
+              ...(maxNum !== undefined ? { max: maxNum } : {}),
+            }
+          }
+        }
+        // 查询条件：undefined = 不改；null / 空串 / 全选条件（1=1，可带 WHERE 前缀）= 全选，即清除；字符串 = 设置（校验语法与字段名）
+        let nextWhere: string | null | undefined
+        if (data.where === null || typeof data.where === 'string') {
+          nextWhere = normalizeLayerWhere(data.where)
+          if (nextWhere) {
+            let ast
+            try {
+              ast = parseWhereExpr(nextWhere)
+            } catch (e) {
+              return void jsonError(res, 400, `定义查询语法错误: ${e instanceof Error ? e.message : String(e)}`)
+            }
+            const missing = await findMissingWhereFields(layer, ast)
+            if (missing.length > 0) {
+              return void jsonError(res, 400, `图层「${layer.name}」不存在字段：${missing.map((f) => `"${f}"`).join('、')}`)
+            }
+          }
+        }
+        // ---- 写入 ----
         let changed = false
         if (typeof data.selectable === 'boolean') {
           layer.selectable = data.selectable
           changed = true
+          // 图层被设为不可选：释放它在服务端登记的选中（客户端会同步清掉该图层的选中项）
+          if (data.selectable === false) clearLayerSelectionTokens(state, id)
         }
         if (typeof data.showLegend === 'boolean') {
           layer.showLegend = data.showLegend
           changed = true
         }
-        // zoomRange：null 清除，{ min?, max? } 设置（clamp 0..24）
-        if (data.zoomRange === null) {
+        if (nextZoomRange === null) {
           if (layer.zoomRange) { delete layer.zoomRange; changed = true }
-        } else if (data.zoomRange && typeof data.zoomRange === 'object') {
-          const zrRaw = data.zoomRange as { min?: unknown; max?: unknown }
-          const minVal = zrRaw.min
-          const maxVal = zrRaw.max
-          const minNum = typeof minVal === 'number' && Number.isFinite(minVal) ? Math.max(0, Math.min(24, Math.round(minVal))) : undefined
-          const maxNum = typeof maxVal === 'number' && Number.isFinite(maxVal) ? Math.max(0, Math.min(24, Math.round(maxVal))) : undefined
-          if (minNum !== undefined || maxNum !== undefined) {
-            const zr: { min?: number; max?: number } = {}
-            if (minNum !== undefined) zr.min = minNum
-            if (maxNum !== undefined) zr.max = maxNum
-            // 校验 min < max
-            if (zr.min !== undefined && zr.max !== undefined && zr.min >= zr.max) {
-              return void jsonError(res, 400, '可见范围最小值必须小于最大值')
-            }
-            layer.zoomRange = zr
-            changed = true
-          }
+        } else if (nextZoomRange) {
+          layer.zoomRange = nextZoomRange
+          changed = true
         }
-        // where：null 或空串清除，字符串设置（校验可解析性）
-        if (data.where === null || (typeof data.where === 'string' && data.where.trim() === '')) {
-          if (layer.where) { delete layer.where; changed = true }
-        } else if (typeof data.where === 'string') {
-          const trimmed = data.where.trim().slice(0, 4096)
-          if (trimmed) {
-            // 校验 WHERE 表达式可解析（不校验字段名，因为字段可能在 DuckDB 表中）
-            try {
-              parseWhereExpr(trimmed)
-              layer.where = trimmed
-              changed = true
-            } catch (e) {
-              return void jsonError(res, 400, `定义查询语法错误: ${e instanceof Error ? e.message : String(e)}`)
-            }
+        if (nextWhere === null) {
+          if (layer.where) {
+            delete layer.where
+            // 定义查询改变 = 图层内容改变：递增 rev，让客户端丢弃旧缓存并重新取数
+            layer.rev += 1
           }
+          // 清除一个本就没有的定义查询：内容没变，但仍是有效操作（返回成功，不报「不支持该属性更新」）
+          changed = true
+        } else if (nextWhere !== undefined) {
+          if (nextWhere !== layer.where) {
+            layer.where = nextWhere
+            // 定义查询改变 = 图层内容改变：递增 rev，让客户端丢弃旧缓存并重新取数
+            layer.rev += 1
+          }
+          changed = true
+        }
+        // 聚合显示：undefined = 不改；true/false = 开/关（仅纯点矢量图层；开启时按重合值归并成气泡）
+        let nextCluster: boolean | undefined
+        if (typeof data.cluster === 'boolean') {
+          if (data.cluster
+            && (layer.mode === 'raster' || layer.mode === 'tile3d' || !layer.geojson || !isPurePointCollection(layer.geojson))) {
+            return void jsonError(res, 400, '聚合显示仅支持纯点要素图层')
+          }
+          nextCluster = data.cluster
+        }
+        // 重合值（米）：1~10000 取整
+        let nextTolerance: number | undefined
+        if (typeof data.clusterTolerance === 'number' && Number.isFinite(data.clusterTolerance)) {
+          nextTolerance = Math.max(1, Math.min(10_000, Math.round(data.clusterTolerance)))
+        }
+        if (nextCluster !== undefined && nextCluster !== layer.cluster) {
+          layer.cluster = nextCluster
+          // 开启且尚未配置过重合值：给默认值（100 米）
+          if (nextCluster && layer.clusterTolerance === undefined) layer.clusterTolerance = DEFAULT_CLUSTER_TOLERANCE_M
+          changed = true
+        }
+        if (nextTolerance !== undefined && nextTolerance !== layer.clusterTolerance) {
+          layer.clusterTolerance = nextTolerance
+          changed = true
+        }
+        if (nextCluster !== undefined || nextTolerance !== undefined) {
+          recomputeLayerClusterStats(layer)
+        }
+        // 定义查询变化会改变参与判定的要素集合：聚合统计随之重算
+        if (nextWhere !== undefined && layer.clusterTolerance) {
+          recomputeLayerClusterStats(layer)
         }
         const extraProps = {
           ...(layer.selectable !== undefined ? { selectable: layer.selectable } : {}),
@@ -250,6 +313,9 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
           ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
           ...(layer.where ? { where: layer.where } : {}),
           ...(layer.opacity !== undefined ? { opacity: layer.opacity } : {}),
+          cluster: layer.cluster,
+          ...(layer.clusterTolerance !== undefined ? { clusterTolerance: layer.clusterTolerance } : {}),
+          ...(layer.clusterStats ? { clusterStats: layer.clusterStats } : {}),
         }
         // 矢量层整体不透明度：0.05~1（clamp）
         if (layer.mode !== 'raster' && layer.mode !== 'tile3d' && typeof data.opacity === 'number' && Number.isFinite(data.opacity)) {
@@ -281,6 +347,45 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, _sess
         // 矢量层：selectable / showLegend / zoomRange / where / opacity 可更新
         if (changed) return void json(res, { ok: true, layerId: id, ...extraProps })
         return void jsonError(res, 400, '当前图层不支持该属性更新')
+      }
+      if (action === 'reload') {
+        // 按新的查询条件从数据源重新加载图层：目前只有数据库源图层记录了来源（加载时超过行数上限被截断的数据也能按条件取回）。
+        const src = layer.reload
+        if (!src || src.kind !== 'db') return void jsonError(res, 400, '当前图层不是从数据库源添加的，不能重新加载数据')
+        if (data.where !== null && typeof data.where !== 'string') return void jsonError(res, 400, '缺少查询条件 where')
+        const nextWhere = normalizeLayerWhere(data.where)
+        try {
+          // 先在内存里按新条件查询；查询失败时下面的替换不会执行，原图层保持不变
+          const fresh = await api.datasources.queryToLayer(src.sourceId, src.table, {
+            ...(nextWhere ? { where: nextWhere } : {}),
+            ...(src.geometryColumn ? { geometryColumn: src.geometryColumn } : {}),
+            ...(src.sridOverride ? { sridOverride: src.sridOverride } : {}),
+            layerName: layer.name,
+          })
+          const staleTable = layer.duckTable
+          replaceLayerData(layer, fresh.layer)
+          if (nextWhere) layer.where = nextWhere
+          else delete layer.where
+          // 行号随数据变化：释放该图层已有的选中
+          clearLayerSelectionTokens(state, id)
+          // 释放旧的 DuckDB 内存表，并清掉该图层的 Arrow 缓存
+          api.dropLayerResources({ id, duckTable: staleTable } as GisLayer)
+          layer.rev += 1
+          const truncated = fresh.truncated === true
+          return void json(res, {
+            ok: true,
+            layerId: id,
+            where: layer.where ?? DEFAULT_LAYER_WHERE,
+            rowCount: fresh.rowCount,
+            featureCount: layer.featureCount,
+            truncated,
+            message: truncated
+              ? `已按新的查询条件重新加载，匹配 ${fresh.rowCount} 行，已达到单表加载上限`
+              : `已按新的查询条件重新加载，共 ${fresh.rowCount} 行`,
+          })
+        } catch (err) {
+          return void jsonError(res, 400, `重新加载图层失败：${err instanceof Error ? err.message : String(err)}`)
+        }
       }
       if (action === 'remove') {
         // 联动释放被移除图层引用的外部资源（DuckDB 内存表 DROP，否则右键删除会漏内存）。
@@ -443,6 +548,7 @@ export const handleImport: RouteHandler = (req, res, _url, _pathname, sessionId,
           servicesFile: api.servicesFile,
           bumpActivateGis: api.bumpActivateGis,
           ingestBig: ingestBigGeojson,
+          fileName: cleanName,
         })
         return void json(res, { ok: true, kind: 'project', ...applied, referencePrompt: state.referencePrompt })
       }
@@ -498,7 +604,7 @@ export const handleImport: RouteHandler = (req, res, _url, _pathname, sessionId,
             }
           : {}),
       })
-      state.layers = [...state.layers, layer]
+      state.layers = appendLayer(state.layers, layer)
       api.bumpActivateGis(sessionId)
       json(res, {
         ok: true,
@@ -569,6 +675,7 @@ export const handleLoadLocal: RouteHandler = (req, res, _url, _pathname, session
           servicesFile: api.servicesFile,
           bumpActivateGis: api.bumpActivateGis,
           ingestBig: ingestBigGeojson,
+          fileName: resolved,
         })
         return void json(res, { ok: true, kind: 'project', ...applied, referencePrompt: state.referencePrompt })
       }
@@ -629,7 +736,9 @@ export const handleLoadLocal: RouteHandler = (req, res, _url, _pathname, session
             }
           : {}),
       })
-      state.layers = [...state.layers, layer]
+      // 记录加载路径：图层属性里指明该图层来自哪个本地文件
+      layer.sourcePath = resolved
+      state.layers = appendLayer(state.layers, layer)
       api.bumpActivateGis(sessionId)
       json(res, {
         ok: true,
@@ -646,11 +755,125 @@ export const handleLoadLocal: RouteHandler = (req, res, _url, _pathname, session
   })()
 }
 
+/**
+ * 定义查询引用的、图层里不存在的字段名。
+ * DuckDB 表按表结构校验；其余图层按要素属性校验（找到全部字段即停止扫描；空图层不校验）。
+ * DuckDB 不可用时返回空数组（交给后续链路各自降级，不因校验本身阻断保存）。
+ */
+async function findMissingWhereFields(layer: GisLayer, ast: WhereAstNode): Promise<string[]> {
+  const idents = collectWhereIdentifiers(ast)
+  if (idents.length === 0) return []
+  if (layer.duckTable) {
+    try {
+      const desc = await getDuckDb().describe(layer.duckTable)
+      const cols = new Set(desc.map((c) => c.name))
+      return idents.filter((f) => !cols.has(f))
+    } catch {
+      return []
+    }
+  }
+  const feats = layer.geojson.features
+  if (feats.length === 0) return []
+  const known = new Set<string>()
+  for (const f of feats) {
+    const props = f?.properties as Record<string, unknown> | null | undefined
+    if (!props) continue
+    for (const k of Object.keys(props)) known.add(k)
+    if (idents.every((f) => known.has(f))) break
+  }
+  return idents.filter((f) => !known.has(f))
+}
+
+/** 释放某图层在服务端登记的全部选中（图层被设为不可选或重新加载时调用）。 */
+function clearLayerSelectionTokens(state: WebgisState, layerId: string): void {
+  for (const [key, token] of state.selectionTokens.entries()) {
+    if (token.layerId === layerId) state.selectionTokens.delete(key)
+  }
+}
+
+/**
+ * 重新加载后用新图层的数据替换原图层的数据。原图层对象不变：编号、名称、分组、顺序和全部显示设置都保留，
+ * 只替换几何、要素数、范围、聚合开关以及 DuckDB 相关字段。
+ */
+function replaceLayerData(layer: GisLayer, fresh: GisLayer): void {
+  layer.geojson = fresh.geojson
+  layer.featureCount = fresh.featureCount
+  layer.bbox = fresh.bbox
+  layer.geometryTypes = fresh.geometryTypes
+  // 聚合开关取决于行数，随新数据更新；重合值等显示参数保留
+  layer.cluster = fresh.cluster
+  if (fresh.clusterStats) layer.clusterStats = fresh.clusterStats
+  else delete layer.clusterStats
+  // DuckDB 相关字段整体以新图层为准（新数据可能不再需要内存表）
+  delete layer.duckTable
+  delete layer.duckCoords
+  delete layer.duckGeom
+  delete layer.totalCount
+  if (fresh.duckTable) layer.duckTable = fresh.duckTable
+  if (fresh.duckCoords) layer.duckCoords = fresh.duckCoords
+  if (fresh.duckGeom) layer.duckGeom = fresh.duckGeom
+  if (fresh.totalCount !== undefined) layer.totalCount = fresh.totalCount
+  layer.materialized = fresh.materialized
+  layer.renderer = fresh.renderer
+  layer.dataFormat = fresh.dataFormat
+  layer.reload = fresh.reload
+}
+
+/** 重算图层重合统计（按当前重合值 + 定义查询过滤后的要素；符号系统提示用）。非纯点或无重合值时清除。 */
+function recomputeLayerClusterStats(layer: GisLayer): void {
+  const fc = layer.geojson
+  if (!fc || !layer.clusterTolerance || !isPurePointCollection(fc)) {
+    if (layer.clusterStats) delete layer.clusterStats
+    return
+  }
+  const whereAst = parseLayerWhere(layer.where)
+  let feats = fc.features as Feature[]
+  if (whereAst) {
+    feats = feats.filter((f) => evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined))
+  }
+  const stats = coincidentStatsOf({ ...fc, features: feats }, layer.clusterTolerance)
+  if (stats) layer.clusterStats = { total: stats.total, coincident: stats.coincident }
+  else if (layer.clusterStats) delete layer.clusterStats
+}
+
+/**
+ * 未物化的 DuckDB 大图层按定义查询统计匹配要素数（本地 geojson 只是抽样，按抽样计数会明显偏小）。
+ * 无法统计（没有表、表达式无法编译、查询出错）时返回 null，调用方保留抽样计数。
+ */
+async function countFilteredInDuck(layer: GisLayer): Promise<number | null> {
+  if (!layer.duckTable) return null
+  if (layer.totalCount === undefined || layer.totalCount <= layer.geojson.features.length) return null
+  const ast = parseLayerWhere(layer.where)
+  if (ast == null) return null
+  try {
+    const engine = getDuckDb()
+    const desc = await engine.describe(layer.duckTable)
+    const sqlWhere = compileWhereToDuckSql(ast, new Set(desc.map((c) => c.name)))
+    const rows = await engine.run(`SELECT count(*) AS __n FROM ${layer.duckTable} WHERE ${sqlWhere}`)
+    const n = Number(rows[0]?.__n)
+    return Number.isFinite(n) ? n : null
+  } catch (err) {
+    console.warn('[webgis] 定义查询过滤后数量统计失败，退回抽样计数:', layer.id, err instanceof Error ? err.message : String(err))
+    return null
+  }
+}
+
+// 图层摘要里的过滤后数量：未物化的 DuckDB 图层按全表统计（见 geo-processing.summarize）
+setDuckFilteredCounter(countFilteredInDuck)
+
 export const handleLayerMeta: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
   if (!layer) return void notFound(res, 'unknown gis layer')
-  json(res, { ok: true, meta: inspectLayerMetadata(layer), clipboard: getLayerClipboardSummary() })
+  return void (async () => {
+    const meta = inspectLayerMetadata(layer)
+    // 大图层的过滤后数量：抽样计数不准，改为在 DuckDB 全表上统计
+    if (meta.filteredCount !== undefined) {
+      const n = await countFilteredInDuck(layer)
+      if (n !== null) meta.filteredCount = n
+    }
+    json(res, { ok: true, meta, clipboard: getLayerClipboardSummary() })
+  })()
 }
 
 /**
@@ -846,6 +1069,7 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
         basemap: reqBasemap ?? state.basemap,
         baseTileUrl,
       })
+      state.mapName = rawName
       if ((out.format === 'rgispkg' || out.format === 'zip') && out.pkgBytes) {
         const fn = exportName(out.projectName, out.format)
         download(res, out.pkgBytes, fn.ascii, fn.utf8enc, 'application/zip')
@@ -905,6 +1129,7 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
       api.ctx.logger?.info?.(
         `[webgis] project-save: session=${sessionId ?? 'anon'} workDir=${resolved.dir} workDirSource=${resolved.source} projectDir=${saved.projectDir} rgis=${saved.rgisPath} dataDir=${saved.dataDir} layers=${saved.layerCount}`,
       )
+      state.mapName = rawName
       json(res, { ok: true, workDir: resolved.dir, workDirSource: resolved.source, ...saved })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存到工作目录失败'

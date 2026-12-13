@@ -12,7 +12,7 @@ import type { DisplayMode, GisLayer, ModeParams } from './geo-processing.js'
 import type { GeoWorkerJob } from './geo-job-ops.js'
 import { shouldIsolate } from './geo-job-policy.js'
 import type { ThematicSpec } from './thematic.js'
-import { RESULT_COLORS, makeResultLayer, requireLayer } from './geo-processing.js'
+import { appendLayer, RESULT_COLORS, makeResultLayer, requireLayer } from './geo-processing.js'
 import { normalizeColor } from './postgis.js'
 import type { BasemapExportParams, BasemapExportResult } from './session-state.js'
 
@@ -248,7 +248,7 @@ function pushResultTo(
     ...(modeParams && Object.keys(modeParams).length > 0 ? { modeParams } : {}),
     ...extra,
   })
-  st.layers = [...getLayers(), layer]
+  st.layers = appendLayer(getLayers(), layer)
   return {
     ok: true,
     layerId: id,

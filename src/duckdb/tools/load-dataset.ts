@@ -90,7 +90,8 @@ export function registerLoadDatasetTool(ctx: Context, { engine, sess, getAmapKey
             const csv = await loadCsvSourceData(engine, path, args)
             ownedTable = csv.duckTable
             fc = csv.geojson
-            extra = { ...extra, ...csv, cluster: !!csv.duckCoords && !csv.small && csv.totalCount <= DECK_FROM }
+            // 行数阈值命中才显式传 true（supercluster）；小文件不传 → 按重合点检测决定「聚合显示」默认值
+            extra = { ...extra, ...csv, ...(csv.duckCoords && !csv.small && csv.totalCount <= DECK_FROM ? { cluster: true } : {}) }
             note = csv.note
             small = csv.small
           } catch (csvErr) {

@@ -2,9 +2,9 @@
  * 进程级全局图层剪贴板（支持同会话与跨会话粘贴，切换会话不清空）+ 图层元数据探测工具。
  */
 import type { FeatureCollection } from 'geojson'
-import { makeResultLayer, type DisplayMode, type GisLayer, type RasterLayerSpec } from './geo-processing.js'
+import { makeResultLayer, type DisplayMode, type GisLayer, type LayerReloadSource, type RasterLayerSpec } from './geo-processing.js'
 import type { WebgisState } from './session-state.js'
-import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
+import { DEFAULT_LAYER_WHERE, parseWhereExpr, evaluateWhereExpr, normalizeLayerWhere } from './where-expr.js'
 
 export interface LayerClipboardEntry {
   name: string
@@ -15,6 +15,8 @@ export interface LayerClipboardEntry {
   pointRadius?: number
   pointStrokeWidth?: number
   cluster: boolean
+  /** 聚合显示重合值（米）。 */
+  clusterTolerance?: number
   modeParams?: Record<string, number>
   visualStyle?: GisLayer['visualStyle']
   thematic?: GisLayer['thematic']
@@ -24,6 +26,10 @@ export interface LayerClipboardEntry {
   showLegend?: boolean
   zoomRange?: { min?: number; max?: number }
   where?: string
+  /** 可重新加载的数据来源（数据库源图层）；只含数据源编号与表名，不含凭据。 */
+  reload?: LayerReloadSource
+  /** 本地文件的加载路径（仅用于展示）。 */
+  sourcePath?: string
   opacity?: number
   geojson: FeatureCollection
   copiedAt: number
@@ -65,10 +71,16 @@ export interface LayerMetadataResponse {
   showLegend: boolean
   /** 可见范围（maplibre minzoom/maxzoom）；缺省无限制。 */
   zoomRange?: { min?: number; max?: number }
-  /** 定义查询（SQL WHERE 表达式）；缺省无。 */
-  where?: string
-  /** 定义查询过滤后的要素数（仅 where 非空时计算；缺省 = featureCount）。 */
+  /** 查询条件（SQL WHERE 表达式）；缺省值 1=1，表示全选。全选时不在图层上保存。 */
+  where: string
+  /** 查询条件过滤后的要素数（仅查询条件非全选时计算；缺省 = featureCount）。 */
   filteredCount?: number
+  /** 是否可从数据源重新加载（数据库源图层）。 */
+  reloadable: boolean
+  /** 数据来自的文件名或表名：数据库源图层为表名，本地文件图层为文件名；其余图层没有。 */
+  sourceName?: string
+  /** 本地文件的加载路径（按宿主机路径加载的图层才有）。 */
+  sourcePath?: string
   /** 矢量层整体不透明度（0.05~1，缺省 1）。 */
   opacity?: number
   fields: LayerFieldMeta[]
@@ -95,6 +107,7 @@ export function copyLayerToClipboard(layer: GisLayer): LayerClipboardSummary {
     ...(layer.pointRadius !== undefined ? { pointRadius: layer.pointRadius } : {}),
     ...(layer.pointStrokeWidth !== undefined ? { pointStrokeWidth: layer.pointStrokeWidth } : {}),
     cluster: layer.cluster,
+    ...(layer.clusterTolerance !== undefined ? { clusterTolerance: layer.clusterTolerance } : {}),
     ...(layer.modeParams ? { modeParams: deepClone(layer.modeParams) } : {}),
     ...(layer.visualStyle ? { visualStyle: deepClone(layer.visualStyle) } : {}),
     ...(layer.thematic ? { thematic: deepClone(layer.thematic) } : {}),
@@ -104,6 +117,8 @@ export function copyLayerToClipboard(layer: GisLayer): LayerClipboardSummary {
     ...(layer.showLegend === false ? { showLegend: false } : {}),
     ...(layer.zoomRange ? { zoomRange: deepClone(layer.zoomRange) } : {}),
     ...(layer.where ? { where: layer.where } : {}),
+    ...(layer.reload ? { reload: { ...layer.reload } } : {}),
+    ...(layer.sourcePath ? { sourcePath: layer.sourcePath } : {}),
     ...(layer.opacity != null ? { opacity: layer.opacity } : {}),
     geojson: deepClone(layer.geojson),
     copiedAt: Date.now(),
@@ -181,8 +196,15 @@ export function pasteLayerFromClipboard(
     if (clip.selectable === false) newLayer.selectable = false
     if (clip.showLegend === false) newLayer.showLegend = false
     if (clip.zoomRange) newLayer.zoomRange = deepClone(clip.zoomRange)
-    if (clip.where) newLayer.where = clip.where
+    // 剪贴板里的查询条件为空或等于全选条件（1=1）时不保存
+    const pastedWhere = normalizeLayerWhere(clip.where)
+    if (pastedWhere) newLayer.where = pastedWhere
+    if (clip.reload) newLayer.reload = { ...clip.reload }
+    if (typeof clip.sourcePath === 'string' && clip.sourcePath) newLayer.sourcePath = clip.sourcePath
     if (clip.opacity != null) newLayer.opacity = clip.opacity
+    // 聚合显示：显式还原开关（false 也要覆盖 makeResultLayer 的重合点自动检测）与重合值
+    if (typeof clip.cluster === 'boolean') newLayer.cluster = clip.cluster
+    if (clip.clusterTolerance != null) newLayer.clusterTolerance = clip.clusterTolerance
     if (inheritedGroupId) newLayer.groupId = inheritedGroupId
   }
 
@@ -319,6 +341,13 @@ function computeFilteredCount(layer: GisLayer): number {
   }
 }
 
+/** 图层数据来自的文件名或表名：数据库源图层取表名，本地文件图层取路径里的文件名（兼容 Windows 路径分隔符）。 */
+function sourceNameOf(layer: GisLayer): string | undefined {
+  if (layer.reload?.kind === 'db') return layer.reload.table
+  if (!layer.sourcePath) return undefined
+  return layer.sourcePath.split(/[\\/]/).pop() || undefined
+}
+
 /** 构造右键「属性...」弹窗所需的完整图层元数据与字段结构。 */
 export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
   const feats = (layer.geojson?.features ?? []).slice(0, 120)
@@ -367,7 +396,11 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     selectable: layer.selectable !== false,
     showLegend: layer.showLegend !== false,
     ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
-    ...(layer.where ? { where: layer.where } : {}),
+    where: layer.where ?? DEFAULT_LAYER_WHERE,
+    /** 是否可从数据源重新加载（数据库源图层）：应用查询条件时按新条件重新查询，其余图层只在已加载数据上过滤。 */
+    reloadable: layer.reload?.kind === 'db',
+    ...(sourceNameOf(layer) ? { sourceName: sourceNameOf(layer) } : {}),
+    ...(layer.sourcePath ? { sourcePath: layer.sourcePath } : {}),
     ...(layer.where && layer.where.trim() ? { filteredCount: computeFilteredCount(layer) } : {}),
     ...(layer.mode !== 'raster' && layer.mode !== 'tile3d' ? { opacity: layer.opacity ?? 1 } : {}),
     fields,

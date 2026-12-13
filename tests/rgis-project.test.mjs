@@ -236,6 +236,7 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   layer.showLegend = false
   layer.zoomRange = { min: 5, max: 15 }
   layer.where = "pop > 1000"
+  layer.reload = { kind: 'db', sourceId: 'pg_main', table: 'public.cities', geometryColumn: 'geom', sridOverride: 4326 }
   layer.opacity = 0.5
   st.layers = [layer]
 
@@ -251,6 +252,7 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   assert.equal(parsed.showLegend, false)
   assert.deepEqual(parsed.zoomRange, { min: 5, max: 15 })
   assert.equal(parsed.where, 'pop > 1000')
+  assert.deepEqual(parsed.reload, { kind: 'db', sourceId: 'pg_main', table: 'public.cities', geometryColumn: 'geom', sridOverride: 4326 })
   assert.equal(parsed.opacity, 0.5)
 
   // 应用到 state，验证 GisLayer 字段
@@ -264,12 +266,28 @@ test('selectable / showLegend / zoomRange 通过 .rgis 序列化→解析→应�
   assert.equal(applied.showLegend, false)
   assert.deepEqual(applied.zoomRange, { min: 5, max: 15 })
   assert.equal(applied.where, 'pop > 1000')
+  assert.deepEqual(applied.reload, { kind: 'db', sourceId: 'pg_main', table: 'public.cities', geometryColumn: 'geom', sridOverride: 4326 })
   assert.equal(applied.opacity, 0.5)
 
   // 验证 JSON 中包含 DuckMap 扩展字段
   assert.ok(exported.rgisJson.includes('dsh_show_legend'))
   assert.ok(exported.rgisJson.includes('dsh_zoom_range'))
   assert.ok(exported.rgisJson.includes('dsh_where'))
+  // 重载来源写入工程：只有数据源编号和表名等定位信息，不含连接地址与账号密码
+  assert.ok(exported.rgisJson.includes('dsh_reload'))
+  const findReload = (node) => {
+    if (!node || typeof node !== 'object') return undefined
+    if (node.dsh_reload && typeof node.dsh_reload === 'object') return node.dsh_reload
+    for (const value of Object.values(node)) {
+      const hit = findReload(Array.isArray(value) ? Object.fromEntries(value.map((v, i) => [i, v])) : value)
+      if (hit) return hit
+    }
+    return undefined
+  }
+  const writtenReload = findReload(JSON.parse(exported.rgisJson))
+  assert.ok(writtenReload, '工程文件里应有 dsh_reload')
+  assert.deepEqual(Object.keys(writtenReload).sort(), ['geometryColumn', 'kind', 'sourceId', 'sridOverride', 'table'])
+  assert.equal(writtenReload.sourceId, 'pg_main')
   assert.ok(exported.rgisJson.includes('pop > 1000'))
   assert.ok(exported.rgisJson.includes('dsh_opacity'))
 })
@@ -812,7 +830,16 @@ test('saveRgisProjectToWorkspace：生成 {项目名}_duckmap 单文件夹并支
     assert.equal(saved.dataFiles[0], 'data/宁夏县区.geojson')
     assert.equal(existsSync(join(saved.projectDir, 'data/宁夏县区.geojson')), true)
     assert.equal(existsSync(join(saved.projectDir, 'data/旧站点.geojson')), false)
+    assert.equal(saved.message, '已保存「宁夏调研」至 ' + join(workDir, '宁夏调研_duckmap') + '（宁夏调研.rgis 及 data/，共 1 个图层）')
 
+    // 名称含文件名不支持的字符：目录和文件名被清理，提示里仍写用户输入的名称并说明实际使用的名字
+    const savedOdd = await saveRgisProjectToWorkspace({ layers: [poly], navigate: null }, workDir, {
+      projectName: '宁夏 调研.v2',
+    })
+    assert.equal(savedOdd.projectDirName, '宁夏_调研_v2_duckmap')
+    assert.ok(savedOdd.message.startsWith('已保存「宁夏 调研.v2」至 '), `提示应写输入的名称：${savedOdd.message}`)
+    assert.match(savedOdd.message, /目录和文件名使用「宁夏_调研_v2」/)
+    await rmSync(savedOdd.projectDir, { recursive: true, force: true })
     const rgisText = readFileSync(saved.rgisPath, 'utf8')
     const doc = JSON.parse(rgisText)
     assert.equal(doc.maps[0].basemap, 'Paper')

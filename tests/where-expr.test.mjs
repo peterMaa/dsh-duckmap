@@ -1,16 +1,30 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   collectWhereIdentifiers,
   compileWhereToDuckSql,
   evaluateWhereExpr,
+  DEFAULT_LAYER_WHERE,
+  layerWherePredicate,
+  normalizeLayerWhere,
+  parseLayerWhere,
   parseWhereExpr,
   WhereExprError,
 } from '../lib/where-expr.js'
+import { handleLayerAction, handleLayerMeta } from '../lib/routes-layers.js'
+import { copyLayerToClipboard, inspectLayerMetadata, pasteLayerFromClipboard } from '../lib/layer-clipboard.js'
+import { handleImport, handleLoadLocal } from '../lib/routes-layers.js'
+import { DuckDBInstance } from '@duckdb/node-api'
+import { validateDataSourceInput } from '../lib/datasources.js'
+import { createDataSourcesManager } from '../lib/datasources-manager.js'
+import { handleGisResult } from '../lib/routes-state.js'
+import { getDuckDb } from '../lib/duckdb.js'
+import { ingestBigGeojson } from '../lib/duckdb-tools.js'
+import { rowLookupOf } from '../lib/client/map-render-spec.js'
 import {
   applySelectionSetOp,
   handleBasemapSync,
@@ -22,7 +36,7 @@ import {
   normalizeIndexList,
   sanitizeExportGeoJsonName,
 } from '../lib/routes-selection.js'
-import { makeResultLayer } from '../lib/geo-processing.js'
+import { makeResultLayer, summarize } from '../lib/geo-processing.js'
 import { json, jsonError, safeJsonStringify } from '../lib/http-utils.js'
 import { sanitizeValue } from '../lib/postgis.js'
 import { emptyWebgisState } from '../lib/session-state.js'
@@ -580,4 +594,552 @@ test('可选属性：框选跳过 selectable === false 的图层，按属性选�
   const rejected = await call(handleSelectAttr, { layerId: 'locked', where: "name = 'locked'", selectionType: 'new' }, '/webgis/select-attr')
   assert.equal(rejected.status, 400)
   assert.equal(rejected.body.ok, false)
+})
+
+// =========================================================================
+// 图层定义查询：解析辅助、gis-result 过滤、保存校验、选择过滤、大图层计数
+// =========================================================================
+
+function defQueryState() {
+  const fc = {
+    type: 'FeatureCollection',
+    features: [
+      { type: 'Feature', geometry: { type: 'Point', coordinates: [106.2, 38.4] }, properties: { name: '银川', pop: 280, region: '宁夏' } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: [105.2, 37.5] }, properties: { name: '中卫', pop: 110, region: '宁夏' } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: [116.4, 39.9] }, properties: { name: '北京', pop: 2180, region: '华北' } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: [117.2, 39.1] }, properties: { name: '天津', pop: 1390, region: '华北' } },
+    ],
+  }
+  const state = emptyWebgisState()
+  state.layers = [makeResultLayer({ id: 'cities', name: '城市点', geojson: fc, source: 'import' })]
+  return state
+}
+
+const defQueryApi = () => ({
+  ctx: { get: () => undefined, logger: { info: () => {}, warn: () => {} } },
+  seqs: { pickSeq: 0, importSeq: 0, exportSeq: 0, navigateSeq: 0, basemapSeq: 0, referenceSeq: 0 },
+  bumpActivateGis: () => {},
+})
+
+async function callRoute(handler, body, path, state) {
+  const res = mockRes()
+  await handler(mockReq(body), res, new URL(`http://localhost${path}`), path.split('?')[0], 'sess-defq', state, defQueryApi())
+  // handleLayerAction 不返回内部的异步任务：先等响应体，再读状态码
+  const responseBody = await res.json()
+  return { status: res.status, body: responseBody }
+}
+
+test('parseLayerWhere + layerWherePredicate：未设置 / 语法错误 / 有效表达式三种状态', () => {
+  assert.equal(parseLayerWhere(undefined), undefined)
+  assert.equal(parseLayerWhere(''), undefined)
+  assert.equal(parseLayerWhere('   '), undefined)
+  assert.equal(parseLayerWhere('region = '), null)
+  assert.equal(layerWherePredicate(undefined), null)
+  assert.equal(layerWherePredicate('region = '), null)
+
+  const pred = layerWherePredicate("pop > 200 AND region = '宁夏'")
+  assert.equal(typeof pred, 'function')
+  assert.equal(pred({ pop: 280, region: '宁夏' }), true)
+  assert.equal(pred({ pop: 110, region: '宁夏' }), false)
+  assert.equal(pred({ pop: 2180, region: '华北' }), false)
+  assert.equal(pred(null), false)
+})
+
+test('handleGisResult：有定义查询时只返回匹配要素并带原始行号 __i；无定义查询或表达式非法时返回全集', async () => {
+  const state = defQueryState()
+  const layer = state.layers[0]
+
+  // 无定义查询：原样返回，不附加 __i
+  const all = await callRoute(handleGisResult, undefined, '/webgis/gis-result?id=cities', state)
+  assert.equal(all.status, 200)
+  assert.equal(all.body.features.length, 4)
+  assert.equal(all.body.features[0].properties.__i, undefined)
+  // 原始要素未被污染
+  assert.equal(layer.geojson.features[0].properties.__i, undefined)
+
+  // 有定义查询：只留华北，__i 为原始行号（0 与 3 之间的两行），原有属性保留
+  layer.where = "region = '华北'"
+  const filtered = await callRoute(handleGisResult, undefined, '/webgis/gis-result?id=cities', state)
+  assert.equal(filtered.status, 200)
+  assert.deepEqual(filtered.body.features.map((f) => f.properties.__i), [2, 3])
+  assert.deepEqual(filtered.body.features.map((f) => f.properties.name), ['北京', '天津'])
+  assert.deepEqual(filtered.body.features[0].geometry.coordinates, [116.4, 39.9])
+  assert.equal(filtered.body.type, 'FeatureCollection')
+
+  // 表达式非法（工程文件等外部写入）：退回全集
+  layer.where = 'region ='
+  const fallback = await callRoute(handleGisResult, undefined, '/webgis/gis-result?id=cities', state)
+  assert.equal(fallback.body.features.length, 4)
+})
+
+test('update-props：定义查询先校验后写入，非法时不影响同一请求里的其他修改', async () => {
+  const state = defQueryState()
+  const layer = state.layers[0]
+  const update = (body) => callRoute(handleLayerAction, { id: 'cities', action: 'update-props', ...body }, '/webgis/layer', state)
+  const rev0 = layer.rev
+
+  // 字段不存在 → 400，同一请求里的 showLegend / zoomRange 都不生效
+  const missing = await update({ where: 'nofield = 1', showLegend: false, zoomRange: { min: 2, max: 10 } })
+  assert.equal(missing.status, 400)
+  assert.match(missing.body.message, /不存在字段.*"nofield"/)
+  assert.equal(layer.where, undefined)
+  assert.equal(layer.showLegend, undefined)
+  assert.equal(layer.zoomRange, undefined)
+
+  // 语法错误 → 400
+  const syntax = await update({ where: 'pop >' })
+  assert.equal(syntax.status, 400)
+  assert.equal(layer.where, undefined)
+
+  // 可见范围非法 → 400，同一请求里的定义查询不生效
+  const badRange = await update({ where: "pop > 200", zoomRange: { min: 10, max: 2 } })
+  assert.equal(badRange.status, 400)
+  assert.equal(layer.where, undefined)
+  assert.equal(layer.zoomRange, undefined)
+
+  // 合法保存：写入并递增 rev（客户端据此丢弃旧缓存）
+  const ok = await update({ where: "pop > 200", zoomRange: { min: 2.4, max: 10.6 } })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.where, 'pop > 200')
+  assert.equal(layer.where, 'pop > 200')
+  assert.deepEqual(layer.zoomRange, { min: 2, max: 11 })
+  assert.equal(layer.rev, rev0 + 1)
+
+  // 相同表达式重复保存：成功，但不重复递增 rev
+  const same = await update({ where: 'pop > 200' })
+  assert.equal(same.status, 200)
+  assert.equal(layer.rev, rev0 + 1)
+
+  // 表达式变化：rev 再 +1
+  await update({ where: "pop > 1000" })
+  assert.equal(layer.where, 'pop > 1000')
+  assert.equal(layer.rev, rev0 + 2)
+
+  // 清除定义查询：rev 再 +1，响应里不再带 where
+  const cleared = await update({ where: null })
+  assert.equal(cleared.status, 200)
+  assert.equal(layer.where, undefined)
+  assert.equal(cleared.body.where, undefined)
+  assert.equal(layer.rev, rev0 + 3)
+
+  // 已无定义查询时再清除（查询页留空直接保存）：返回成功，rev 不变
+  const clearedAgain = await update({ where: '' })
+  assert.equal(clearedAgain.status, 200)
+  assert.equal(layer.rev, rev0 + 3)
+
+  // 什么都没传：仍按不支持的更新处理
+  const noop = await callRoute(handleLayerAction, { id: 'cities', action: 'update-props' }, '/webgis/layer', state)
+  assert.equal(noop.status, 400)
+
+  // 空图层不校验字段名
+  const emptyLayer = makeResultLayer({ id: 'empty', name: '空层', geojson: { type: 'FeatureCollection', features: [] }, source: 'import' })
+  state.layers.push(emptyLayer)
+  const onEmpty = await callRoute(handleLayerAction, { id: 'empty', action: 'update-props', where: 'anything = 1' }, '/webgis/layer', state)
+  assert.equal(onEmpty.status, 200)
+  assert.equal(emptyLayer.where, 'anything = 1')
+})
+
+test('update-props：DuckDB 大图层按表结构校验字段（抽样里没有的列也能保存）', async () => {
+  const names = ['a', 'b', 'c', 'd', 'e']
+  const fc = {
+    type: 'FeatureCollection',
+    features: names.map((name, i) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [113 + i * 0.1, 23] },
+      properties: { name, pop: (i + 1) * 10 },
+    })),
+  }
+  const big = await ingestBigGeojson(fc, getDuckDb(), 1)
+  assert.ok(big?.duckTable, '应灌入 DuckDB 表')
+  try {
+    const state = emptyWebgisState()
+    // 未物化大图层的真实形态：全量数据在 duckTable（totalCount），本地 geojson 只是抽样
+    const layer = makeResultLayer({
+      id: 'big',
+      name: '大图层',
+      geojson: { type: 'FeatureCollection', features: big.geojson.features.slice(0, 2) },
+      source: 'import',
+      duckTable: big.duckTable,
+      duckGeom: big.duckGeom,
+      totalCount: big.totalCount,
+    })
+    state.layers = [layer]
+    // 加载大图层时由调用方回填真实总行数（makeResultLayer 默认按 geojson 行数计）
+    layer.totalCount = big.totalCount
+    assert.equal(layer.geojson.features.length, 2)
+    assert.equal(layer.totalCount, 5)
+
+    // 表里存在、抽样要素里可能没有的值：按表结构校验，可保存
+    const ok = await callRoute(handleLayerAction, { id: 'big', action: 'update-props', where: "pop > 25" }, '/webgis/layer', state)
+    assert.equal(ok.status, 200)
+    assert.equal(layer.where, 'pop > 25')
+
+    // 表里不存在的列 → 400
+    const missing = await callRoute(handleLayerAction, { id: 'big', action: 'update-props', where: 'nofield = 1' }, '/webgis/layer', state)
+    assert.equal(missing.status, 400)
+    assert.equal(layer.where, 'pop > 25')
+
+    // 过滤后数量在 DuckDB 全表上统计（4 条），而不是按抽样计数
+    const meta = await callRoute(handleLayerMeta, undefined, '/webgis/layer-meta?id=big', state)
+    assert.equal(meta.status, 200)
+    // 全表 5 行里 pop > 25 的有 3 行（30 / 40 / 50）；本地抽样只有 2 行，按抽样计数最多是 2
+    assert.equal(meta.body.meta.filteredCount, 3)
+  } finally {
+    await getDuckDb().dropTable(big.duckTable)
+  }
+})
+
+test('定义查询之外的要素不可选：select-attr 与 select-spatial 只在匹配定义查询的要素里命中', async () => {
+  const state = defQueryState()
+  const layer = state.layers[0]
+  layer.where = "region = '华北'"
+
+  // 按属性选择：选择条件本身匹配全部 4 个，定义查询把宁夏的 2 个排除
+  const attr = await callRoute(handleSelectAttr, { layerId: 'cities', where: 'pop > 0', selectionType: 'new' }, '/webgis/select-attr', state)
+  assert.equal(attr.status, 200)
+  assert.deepEqual(attr.body.rowIndices, [2, 3])
+  assert.equal(attr.body.totalCount, 2)
+
+  // 框选覆盖全图：同样只选中定义查询内的要素
+  const cover = { type: 'Polygon', coordinates: [[[100, 20], [130, 20], [130, 50], [100, 50], [100, 20]]] }
+  const spatial = await callRoute(handleSelectSpatial, { layerIds: ['cities'], geometry: cover, mode: 'new' }, '/webgis/select-spatial', state)
+  assert.equal(spatial.status, 200)
+  assert.deepEqual(spatial.body.results[0].rowIndices, [2, 3])
+
+  // 清除定义查询后恢复全量可选
+  layer.where = undefined
+  const all = await callRoute(handleSelectAttr, { layerId: 'cities', where: 'pop > 0', selectionType: 'new' }, '/webgis/select-attr', state)
+  assert.deepEqual(all.body.rowIndices, [0, 1, 2, 3])
+})
+
+test('update-props：图层设为不可选时释放服务端登记的该图层选中', async () => {
+  const state = defQueryState()
+  // 服务端只为 DuckDB 图层登记选中令牌：预置本图层的两条与另一图层的一条
+  const token = (id, layerId) => ({ id, layerId, rids: [1], totalCount: 1, createdAt: Date.now() })
+  state.selectionTokens.set('sel_a', token('sel_a', 'cities'))
+  state.selectionTokens.set('sel_b', token('sel_b', 'cities'))
+  state.selectionTokens.set('sel_other', token('sel_other', 'other'))
+  assert.equal(state.selectionTokens.size, 3)
+
+  const res = await callRoute(handleLayerAction, { id: 'cities', action: 'update-props', selectable: false }, '/webgis/layer', state)
+  assert.equal(res.status, 200)
+  assert.equal(state.layers[0].selectable, false)
+  assert.deepEqual([...state.selectionTokens.keys()], ['sel_other'], '只释放本图层的选中')
+})
+
+test('rowLookupOf：按原始行号取要素（下标缓存与定义查询过滤后的缓存）', () => {
+  const mk = (name) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { name } })
+  // 未过滤缓存：数组下标即行号
+  const plain = { type: 'FeatureCollection', features: [mk('a'), mk('b'), mk('c')] }
+  const byIndex = rowLookupOf(plain)
+  assert.equal(byIndex(1).properties.name, 'b')
+  assert.equal(byIndex(5), undefined)
+
+  // 过滤缓存：只含第 1、3 行，带 __i
+  const filtered = {
+    type: 'FeatureCollection',
+    features: [
+      { ...mk('b'), properties: { name: 'b', __i: 1 } },
+      { ...mk('d'), properties: { name: 'd', __i: 3 } },
+    ],
+  }
+  const byRow = rowLookupOf(filtered)
+  assert.equal(byRow(3).properties.name, 'd')
+  assert.equal(byRow(1).properties.name, 'b')
+  assert.equal(byRow(0), undefined, '被定义查询排除的行取不到')
+  assert.equal(byRow(2), undefined, '过滤后的数组下标不再当行号用')
+})
+
+test('查询条件缺省值：normalizeLayerWhere 把空值和全选条件（1=1）规范为「全选」，并去掉 WHERE 前缀', () => {
+  assert.equal(DEFAULT_LAYER_WHERE, '1=1')
+
+  // 全选：null、空串、1=1 的各种写法（可带 WHERE 前缀）→ null
+  for (const all of [null, '', '   ', '1=1', '1 = 1', ' 1=1 ', 'WHERE 1=1', 'where 1 = 1', 'Where  1=1']) {
+    assert.equal(normalizeLayerWhere(all), null, JSON.stringify(all))
+  }
+  // 实际条件：去掉 WHERE 关键字，保留条件本身
+  assert.equal(normalizeLayerWhere('pop > 100'), 'pop > 100')
+  assert.equal(normalizeLayerWhere(' WHERE pop > 100 '), 'pop > 100')
+  assert.equal(normalizeLayerWhere('where city = \'北京\''), "city = '北京'")
+  // 不是全选的字面量比较仍是实际条件
+  assert.equal(normalizeLayerWhere('1=2'), '1=2')
+  // 非字符串：表示本次不修改
+  assert.equal(normalizeLayerWhere(undefined), undefined)
+  assert.equal(normalizeLayerWhere(123), undefined)
+
+  // 解析与求值辅助函数同样把全选条件视为「不过滤」
+  assert.equal(parseLayerWhere('1=1'), undefined)
+  assert.equal(parseLayerWhere('WHERE 1=1'), undefined)
+  assert.equal(layerWherePredicate('1=1'), null)
+  assert.equal(layerWherePredicate("region = '华北'")({ region: '华北' }), true)
+})
+
+test('查询条件缺省值：图层元数据默认返回 1=1；保存 1=1 等同于清除；复制粘贴保留查询条件', async () => {
+  const state = defQueryState()
+  const layer = state.layers[0]
+  const update = (body) => callRoute(handleLayerAction, { id: 'cities', action: 'update-props', ...body }, '/webgis/layer', state)
+
+  // 未设置查询条件：元数据给出缺省值，不计算过滤后数量
+  const meta0 = await callRoute(handleLayerMeta, undefined, '/webgis/layer-meta?id=cities', state)
+  assert.equal(meta0.body.meta.where, '1=1')
+  assert.equal(meta0.body.meta.filteredCount, undefined)
+
+  // 带 WHERE 前缀的条件：去掉前缀后保存
+  const rev0 = layer.rev
+  const set = await update({ where: 'WHERE pop > 1000' })
+  assert.equal(set.status, 200)
+  assert.equal(layer.where, 'pop > 1000')
+  assert.equal(layer.rev, rev0 + 1)
+  const meta1 = await callRoute(handleLayerMeta, undefined, '/webgis/layer-meta?id=cities', state)
+  assert.equal(meta1.body.meta.where, 'pop > 1000')
+  assert.equal(meta1.body.meta.filteredCount, 2)
+
+  // 复制粘贴：查询条件随图层带过去
+  const state2 = emptyWebgisState()
+  copyLayerToClipboard(layer)
+  const pasted = pasteLayerFromClipboard(state2)
+  assert.equal(pasted.where, 'pop > 1000')
+
+  // 保存缺省值 1=1：等同于清除，回到全选，rev 再 +1
+  const toDefault = await update({ where: DEFAULT_LAYER_WHERE })
+  assert.equal(toDefault.status, 200)
+  assert.equal(layer.where, undefined)
+  assert.equal(layer.rev, rev0 + 2)
+  const meta2 = await callRoute(handleLayerMeta, undefined, '/webgis/layer-meta?id=cities', state)
+  assert.equal(meta2.body.meta.where, '1=1')
+  assert.equal(meta2.body.meta.filteredCount, undefined)
+
+  // 已是全选时再保存 1=1：成功，rev 不变
+  const again = await update({ where: '1 = 1' })
+  assert.equal(again.status, 200)
+  assert.equal(layer.rev, rev0 + 2)
+
+  // 剪贴板里的查询条件是全选条件：粘贴出的图层不带查询条件
+  copyLayerToClipboard({ ...layer, where: '1=1' })
+  const pastedAll = pasteLayerFromClipboard(emptyWebgisState())
+  assert.equal(pastedAll.where, undefined)
+})
+
+test('reload：数据库源图层按新查询条件重新加载数据并保留外观；条件错误时原图层不变', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-reload-'))
+  const duckFile = join(dir, 'cities.duckdb')
+  const db = await DuckDBInstance.create(duckFile)
+  const conn = await db.connect()
+  await conn.run('CREATE TABLE cities (id INTEGER, name VARCHAR, pop INTEGER, lon DOUBLE, lat DOUBLE)')
+  await conn.run("INSERT INTO cities VALUES (1, 'Beijing', 2100, 116.4, 39.9), (2, 'Shanghai', 2500, 121.47, 31.23), (3, 'Yinchuan', 300, 106.2, 38.4)")
+  conn.closeSync()
+  db.closeSync()
+  const mgr = createDataSourcesManager({
+    ctx: { credentials: { resolve: async () => null, set: async () => {} }, logger: { warn: () => {} } },
+    storeFile: join(dir, 'webgis-datasources.json'),
+    legacyPostgisFile: join(dir, 'webgis-postgis.json'),
+    getLegacyPostgis: () => ({}),
+  })
+  try {
+    const input = validateDataSourceInput({ id: 'duck_cities', type: 'duckdb', name: '城市 DuckDB', filePath: duckFile })
+    assert.equal(input.ok, true)
+    if (!input.ok) return
+    await mgr.saveSource(input.source, { setDefault: true })
+
+    // 添加时带条件：只加载匹配的 2 行，并在图层上记录重载来源
+    const added = await mgr.queryToLayer('duck_cities', 'cities', { where: 'pop > 2000' })
+    assert.equal(added.rowCount, 2)
+    assert.equal(added.layer.reload.kind, 'db')
+    assert.equal(added.layer.reload.sourceId, 'duck_cities')
+    assert.match(added.layer.reload.table, /cities$/)
+    // 来源信息只有数据源编号和表名，不含连接地址和账号密码
+    assert.deepEqual(Object.keys(added.layer.reload).sort(), ['kind', 'sourceId', 'table'])
+    // 「文件/表名」：数据库源图层显示表名
+    assert.equal(inspectLayerMetadata(added.layer).sourceName, added.layer.reload.table)
+
+    const state = emptyWebgisState()
+    const layer = added.layer
+    layer.name = '城市图层'
+    layer.groupId = 'grp_1'
+    layer.visible = false
+    layer.opacity = 0.5
+    layer.selectable = false
+    layer.zoomRange = { min: 3, max: 12 }
+    state.layers = [layer]
+    const dropped = []
+    const api = { ...defQueryApi(), datasources: mgr, dropLayerResources: (stale) => { dropped.push(stale.duckTable) } }
+    const reload = async (body) => {
+      const res = mockRes()
+      await handleLayerAction(mockReq(body), res, new URL('http://localhost/webgis/layer-action'), '/webgis/layer-action', 'sess-reload', state, api)
+      const responseBody = await res.json()
+      return { status: res.status, body: responseBody }
+    }
+    const rev0 = layer.rev
+
+    // 放宽为全选：重新查询后取回全部 3 行
+    const widened = await reload({ id: layer.id, action: 'reload', where: '1=1' })
+    assert.equal(widened.status, 200)
+    assert.equal(widened.body.ok, true)
+    assert.equal(widened.body.rowCount, 3)
+    assert.equal(widened.body.truncated, false)
+    assert.equal(widened.body.where, '1=1')
+    assert.equal(layer.featureCount, 3)
+    assert.equal(layer.where, undefined)
+    // 外观与位置信息全部保留
+    assert.equal(layer.name, '城市图层')
+    assert.equal(layer.groupId, 'grp_1')
+    assert.equal(layer.visible, false)
+    assert.equal(layer.opacity, 0.5)
+    assert.equal(layer.selectable, false)
+    assert.deepEqual(layer.zoomRange, { min: 3, max: 12 })
+    assert.equal(layer.reload.sourceId, 'duck_cities')
+    // 版本号递增，客户端据此丢弃缓存；旧资源释放一次
+    assert.equal(layer.rev, rev0 + 1)
+    assert.equal(dropped.length, 1)
+
+    // 收窄条件：只保留 1 行，并记为图层的查询条件
+    const narrowed = await reload({ id: layer.id, action: 'reload', where: "name = 'Yinchuan'" })
+    assert.equal(narrowed.status, 200)
+    assert.equal(narrowed.body.rowCount, 1)
+    assert.equal(layer.featureCount, 1)
+    assert.equal(layer.where, "name = 'Yinchuan'")
+    assert.equal(layer.rev, rev0 + 2)
+
+    // 字段不存在、语法错误：返回 400，图层保持上一次的数据
+    const badField = await reload({ id: layer.id, action: 'reload', where: 'nofield = 1' })
+    assert.equal(badField.status, 400)
+    assert.match(badField.body.message, /重新加载图层失败/)
+    const badSyntax = await reload({ id: layer.id, action: 'reload', where: 'pop >' })
+    assert.equal(badSyntax.status, 400)
+    assert.equal(layer.featureCount, 1)
+    assert.equal(layer.where, "name = 'Yinchuan'")
+    assert.equal(layer.rev, rev0 + 2)
+
+    // 缺少查询条件
+    const noWhere = await reload({ id: layer.id, action: 'reload' })
+    assert.equal(noWhere.status, 400)
+
+    // 不是从数据库源添加的图层：不能重新加载
+    const plain = makeResultLayer({ id: 'plain', name: '文件图层', geojson: { type: 'FeatureCollection', features: [] }, source: 'import' })
+    state.layers.push(plain)
+    const unsupported = await reload({ id: 'plain', action: 'reload', where: null })
+    assert.equal(unsupported.status, 400)
+    assert.match(unsupported.body.message, /不能重新加载/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('本地文件图层记录加载路径：图层属性元数据返回 sourcePath，复制粘贴保留', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-loadpath-'))
+  const file = join(dir, 'points.geojson')
+  writeFileSync(file, JSON.stringify({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [116.3, 39.9] }, properties: { name: 'A' } }],
+  }))
+  try {
+    const state = emptyWebgisState()
+    const res = mockRes()
+    const api = { ...defQueryApi(), effectiveAmap: () => ({ key: '' }), effectiveTile3D: () => ({}), dropLayerResources: () => {} }
+    await handleLoadLocal(mockReq({ path: file }), res, new URL('http://localhost/webgis/load-local'), '/webgis/load-local', 'sess-load', state, api)
+    const body = await res.json()
+    assert.equal(res.status, 200)
+    assert.equal(body.ok, true)
+
+    const layer = state.layers.find((l) => l.id === body.layerId)
+    assert.equal(layer.sourcePath, file)
+    assert.equal(inspectLayerMetadata(layer).sourcePath, file)
+    // 「文件/表名」：本地文件图层显示文件名
+    assert.equal(inspectLayerMetadata(layer).sourceName, 'points.geojson')
+
+    // 复制粘贴：加载路径跟着图层走
+    copyLayerToClipboard(layer)
+    assert.equal(pasteLayerFromClipboard(emptyWebgisState()).sourcePath, file)
+
+    // 不是按路径加载的图层：没有加载路径这一项
+    const memoryLayer = makeResultLayer({ id: 'mem', name: '内存图层', geojson: { type: 'FeatureCollection', features: [] }, source: 'draw' })
+    assert.equal(inspectLayerMetadata(memoryLayer).sourcePath, undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('图层摘要带查询条件过滤后的要素数：已加载完的图层在内存里数，未物化的 DuckDB 图层在全表上统计', async () => {
+  const names = Array.from({ length: 60 }, (_, i) => `n${i + 1}`)
+  const features = names.map((name, i) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [113 + i * 0.1, 23] },
+    properties: { name, pop: (i + 1) * 10 },
+  }))
+  const fc = { type: 'FeatureCollection', features }
+
+  // 已加载完的图层
+  const plain = makeResultLayer({ id: 'plain', name: '全量图层', geojson: fc, source: 'import' })
+  assert.equal(summarize(plain).filteredCount, undefined, '没有查询条件时不下发')
+  plain.where = 'pop > 300'
+  assert.equal(summarize(plain).filteredCount, 30)
+  plain.where = 'pop > 600'
+  assert.equal(summarize(plain).filteredCount, 0, '条件变化后重新统计')
+  plain.where = undefined
+  assert.equal(summarize(plain).filteredCount, undefined, '清除条件后不再下发')
+
+  // 未物化的 DuckDB 图层：本地只有抽样，按全表统计
+  const big = await ingestBigGeojson(fc, getDuckDb(), 1)
+  try {
+    const duckLayer = makeResultLayer({
+      id: 'big',
+      name: '大图层',
+      geojson: { type: 'FeatureCollection', features: big.geojson.features.slice(0, 2) },
+      source: 'import',
+      duckTable: big.duckTable,
+      totalCount: big.totalCount,
+      materialized: false,
+    })
+    assert.ok(duckLayer.geojson.features.length < 5, '本地 geojson 应为抽样')
+    duckLayer.where = 'pop > 300'
+    assert.equal(summarize(duckLayer).filteredCount, undefined, '全表统计完成前不下发')
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(summarize(duckLayer).filteredCount, 30, '全表统计得到 30，而不是抽样里的数量')
+  } finally {
+    await getDuckDb().dropTable(big.duckTable)
+  }
+})
+
+test('地图名称：打开工程后为文件名（不含后缀），清空图层后恢复为未保存', async () => {
+  const { serializeRgisProject } = await import('../lib/rgis-project.js')
+  const api = {
+    ...defQueryApi(),
+    effectiveAmap: () => ({ key: '' }),
+    effectiveTile3D: () => ({}),
+    dropLayerResources: () => {},
+  }
+  const call = async (handler, body, path, state) => {
+    const res = mockRes()
+    const url = new URL(`http://localhost${path}`)
+    await handler(mockReq(body), res, url, path, 'sess-mapname', state, api)
+    // 路由不返回内部的异步任务：先等响应体，再读状态码
+    const responseBody = await res.json()
+    return { status: res.status, body: responseBody }
+  }
+
+  // 用一个已有图层的会话生成工程文件
+  const source = emptyWebgisState()
+  source.layers = [makeResultLayer({
+    id: 'a',
+    name: '图层A',
+    geojson: { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [116.3, 39.9] }, properties: { name: 'A' } }] },
+    source: 'import',
+  })]
+  const exported = await serializeRgisProject(source, { projectName: '世界地图基础数据', format: 'rgis' })
+  const b64 = Buffer.from(exported.rgisJson, 'utf8').toString('base64')
+
+  const state = emptyWebgisState()
+  assert.equal(state.mapName, undefined, '新会话没有地图名称')
+
+  const imported = await call(handleImport, { name: '世界地图基础数据.rgis', data: b64, mode: 'replace' }, '/webgis/import', state)
+  assert.equal(imported.status, 200)
+  assert.ok(imported.body.ok)
+  assert.equal(state.mapName, '世界地图基础数据')
+  assert.ok(state.layers.length > 0, '工程的图层已加入')
+
+  // 清空图层：客户端通知服务端恢复为未保存地图
+  const cleared = await call(handleLayerAction, { action: 'set-map-name', name: null }, '/webgis/layer-action', state)
+  assert.equal(cleared.status, 200)
+  assert.equal(cleared.body.mapName, null)
+  assert.equal(state.mapName, null)
 })

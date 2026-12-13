@@ -239,6 +239,13 @@ test('多数据库源：校验 + DuckDB 文件只读连接测试 + 列表示例�
     const filtered = await mgr.queryToLayer('duck_cities', 'cities', { where: "name = 'Beijing'" })
     assert.equal(filtered.rowCount, 1)
     assert.equal(filtered.layer.geojson.features[0].properties.name, 'Beijing')
+    // 查询条件同时记为图层的元数据，之后可在图层属性里查看和修改
+    assert.equal(filtered.layer.where, "name = 'Beijing'")
+
+    // 全选条件（可带 WHERE 前缀）等同于不设条件：加载全部要素，图层上不保存查询条件
+    const allRows = await mgr.queryToLayer('duck_cities', 'cities', { where: 'WHERE 1=1' })
+    assert.equal(allRows.rowCount, 2)
+    assert.equal(allRows.layer.where, undefined)
 
     await assert.rejects(
       () => mgr.queryToLayer('duck_cities', 'cities', { where: '1=1; DROP TABLE cities' }),

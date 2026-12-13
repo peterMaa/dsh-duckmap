@@ -11,7 +11,7 @@ import { DuckDBInstance } from '@duckdb/node-api'
 import wkx from 'wkx'
 import { json, jsonError, readBody } from './http-utils.js'
 import { loadCsvText, tryParseDeckTripsJson } from './dataset-load.js'
-import { RESULT_COLORS, makeResultLayer, normalizeFC, summarize, type GisLayer, type RasterLayerSpec } from './geo-processing.js'
+import { appendLayer, RESULT_COLORS, makeResultLayer, normalizeFC, summarize, type GisLayer, type RasterLayerSpec } from './geo-processing.js'
 import { addTile3DLayerToState, isTileset3DJson } from './tile3d.js'
 import { parseEwkbGeometry, sanitizeValue } from './postgis.js'
 import type { RouteHandler } from './route-shared.js'
@@ -179,7 +179,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
             opacity,
           },
         }
-        state.layers = [...state.layers, layer]
+        state.layers = appendLayer(state.layers, layer)
         api.bumpActivateGis(sessionId)
         return void json(res, {
           ok: true,
@@ -229,7 +229,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
           color: RESULT_COLORS[onlineLayerSeq % RESULT_COLORS.length] ?? '#f97316',
           ...(suggestedTrips ? { mode: 'trips' as const } : {}),
         })
-        state.layers = [...state.layers, layer]
+        state.layers = appendLayer(state.layers, layer)
         api.bumpActivateGis(sessionId)
         return void json(res, {
           ok: true,
@@ -289,7 +289,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
           color: RESULT_COLORS[onlineLayerSeq % RESULT_COLORS.length] ?? '#f97316',
           ...(trips ? { mode: 'trips' as const } : {}),
         })
-        state.layers = [...state.layers, layer]
+        state.layers = appendLayer(state.layers, layer)
         api.bumpActivateGis(sessionId)
         return void json(res, {
           ok: true,
@@ -308,7 +308,7 @@ export const handleOnlineAdd: RouteHandler = (req, res, _url, _pathname, session
         source: 'online-url',
         color: RESULT_COLORS[onlineLayerSeq % RESULT_COLORS.length] ?? '#f97316',
       })
-      state.layers = [...state.layers, layer]
+      state.layers = appendLayer(state.layers, layer)
       api.bumpActivateGis(sessionId)
       json(res, {
         ok: true,

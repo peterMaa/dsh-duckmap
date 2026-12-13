@@ -8,6 +8,8 @@ import {
   geometryTypesOf,
   makeResultLayer,
   summarize,
+  appendLayer,
+  uniqueLayerName,
   requireLayer,
   requireFeatures,
   requirePolygonOnly,
@@ -442,4 +444,20 @@ test('P0-1 回归：duck 大图层 bbox 用 fullBbox（全量真实范围），�
     fullBbox: null,
   })
   assert.deepEqual(nullFull.bbox, [0, 0, 10, 10])
+})
+
+test('新增图层与已有图层同名时自动追加递增序号', () => {
+  const fc = featureCollection([point([1, 1])])
+  const mk = (id, name) => makeResultLayer({ id, name, geojson: fc, source: 'import' })
+
+  assert.equal(uniqueLayerName([], 'Lakes'), 'Lakes')
+  assert.equal(uniqueLayerName(['Rivers'], 'Lakes'), 'Lakes', '名称不同时保持原名')
+  assert.equal(uniqueLayerName(['Lakes'], 'Lakes'), 'Lakes 1')
+  assert.equal(uniqueLayerName(['Lakes', 'Lakes 1'], 'Lakes'), 'Lakes 2')
+  assert.equal(uniqueLayerName(['Lakes', 'Lakes 2'], 'Lakes'), 'Lakes 1', '取最小的未占用序号')
+  assert.equal(uniqueLayerName(['Lakes', 'Lakes 1', 'Lakes 2'], 'Lakes 2'), 'Lakes 3', '名称本身带序号时沿用同一主体递增')
+
+  let layers = []
+  for (const name of ['Lakes', 'Lakes', 'Rivers', 'Lakes']) layers = appendLayer(layers, mk(`l${layers.length}`, name))
+  assert.deepEqual(layers.map((l) => l.name), ['Lakes', 'Lakes 1', 'Rivers', 'Lakes 2'])
 })

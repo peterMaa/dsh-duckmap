@@ -42,7 +42,7 @@ import { RESULT_COLORS, makeResultLayer, type GisLayer } from './geo-processing.
 import { getDuckDb, normalizeValue, quoteIdent } from './duckdb.js'
 import { ingestBigGeojson, type IngestBigResult } from './duckdb/ingestion.js'
 import { DECK_FROM } from './render-policy.js'
-import { compileWhereToDuckSql, parseWhereExpr } from './where-expr.js'
+import { compileWhereToDuckSql, normalizeLayerWhere, parseWhereExpr } from './where-expr.js'
 
 /** 非点要素（线/面）超过该规模即切换 DuckDB Arrow + Deck GPU 渲染，避开 MapLibre geojson-vt 8 万多边形卡死/静默崩溃。 */
 const BIG_NON_POINT_THRESHOLD = 30_000
@@ -483,6 +483,8 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
     }
 
     // 2) 中大规模纯点图层（> askFrom，默认 5 万~10 万）：开启 MapLibre supercluster 聚合，避免 8 万裸点压垮主线程与 WebGL。
+    //    阈值聚合显式传 cluster=true（supercluster 视口聚合）；小点层不传 → makeResultLayer 按重合点检测
+    //    决定「聚合显示」默认值（存在重合点即默认聚合，重合值 100 米）。
     const cluster = isAllPoints && count > thresholds.askFrom
     const layer = makeResultLayer({
       id,
@@ -490,7 +492,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
       geojson: fc,
       source: sourceKind,
       color,
-      cluster,
+      ...(cluster ? { cluster: true } : {}),
       totalCount: count,
     })
     return { layer, rowCount: count, cluster, ...(truncated ? { truncated: true } : {}) }
@@ -512,12 +514,27 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
     if (!target) throw new Error(`未在数据源「${source.name}」中找到表：${tableFullName}`)
     if (!target.hasGeometry) throw new Error(`表「${target.fullName}」不包含几何或经纬度字段`)
 
-    // 若用户配置了 WHERE 查询条件，先做严格 AST 校验与安全 SQL 编译（防止 SQL 注入）
+    // 若用户配置了 WHERE 查询条件，先做严格 AST 校验与安全 SQL 编译（防止 SQL 注入）。
+    // 条件同时记为图层的「查询条件」元数据（全选条件 1=1 等同于不设条件），之后可在图层属性里查看和修改。
     let compiledWhere = ''
-    if (opts?.where && opts.where.trim()) {
-      const ast = parseWhereExpr(opts.where.trim())
+    const layerWhere = normalizeLayerWhere(opts?.where)
+    if (layerWhere) {
+      const ast = parseWhereExpr(layerWhere)
       const allowedCols = new Set(target.columns.map((c) => c.name))
       compiledWhere = compileWhereToDuckSql(ast, allowedCols)
+    }
+    /** 把查询条件和重载来源写回到生成的图层上。 */
+    const withLayerWhere = <T extends { layer: GisLayer }>(result: T): T => {
+      if (layerWhere) result.layer.where = layerWhere
+      // 重载来源：只记数据源编号与表名，不记连接地址和账号密码（凭据按编号在本机配置里解析）
+      result.layer.reload = {
+        kind: 'db',
+        sourceId: source.id,
+        table: target.fullName,
+        ...(opts?.geometryColumn?.trim() ? { geometryColumn: opts.geometryColumn.trim() } : {}),
+        ...(opts?.sridOverride ? { sridOverride: opts.sridOverride } : {}),
+      }
+      return result
     }
 
     // 选择目标几何列：显式指定优先，否则优先有空间索引的几何列，再退回首个几何列
@@ -589,14 +606,14 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
           fc = { type: 'FeatureCollection', features }
         }
         if (fc.features.length === 0) throw new Error(`表「${target.fullName}」未读取到有效空间要素`)
-        return await finalizeDbLayer(
+        return withLayerWhere(await finalizeDbLayer(
           fc,
           opts?.layerName?.trim() || `${target.name}`,
           'postgis',
           thresholds,
           opts?.colorIdx,
           truncated,
-        )
+        ))
       } finally {
         await pool.end().catch(() => {})
       }
@@ -662,14 +679,14 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
 
       if (features.length === 0) throw new Error(`表「${target.fullName}」未读取到有效空间要素`)
       const fc: FeatureCollection = { type: 'FeatureCollection', features }
-      return await finalizeDbLayer(
+      return withLayerWhere(await finalizeDbLayer(
         fc,
         opts?.layerName?.trim() || `${target.name}`,
         'duckdb',
         thresholds,
         opts?.colorIdx,
         truncated,
-      )
+      ))
     } finally {
       try { conn?.closeSync() } catch { /* ignore */ }
       try { db?.closeSync() } catch { /* ignore */ }

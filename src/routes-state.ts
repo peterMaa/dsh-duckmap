@@ -15,7 +15,31 @@ import { arrowCacheGet, arrowCacheSet } from './arrow-cache.js'
 import { buildFullServiceCatalog } from './map-services-catalog.js'
 import { resolveActiveSchemeBaseMaps } from './basemap-schemes.js'
 import { getLayerClipboardSummary } from './layer-clipboard.js'
+import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql, parseLayerWhere } from './where-expr.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
+import type { Feature } from 'geojson'
+import type { GeoJson } from './session-state.js'
+
+/**
+ * 定义查询过滤：按图层 `where` 表达式过滤 GeoJSON 要素数组。
+ * 返回 [匹配的要素数组, 匹配数]；无 where 或解析失败时返回原数组。
+ * 解析失败时 silently 返回全集（不阻断渲染），但错误会输出到 console.warn。
+ */
+function filterFeaturesByWhere(
+  features: Feature[],
+  where: string | undefined,
+): { filtered: Feature[]; total: number; whereError?: string } {
+  if (!where || !where.trim()) return { filtered: features, total: features.length }
+  try {
+    const ast = parseWhereExpr(where)
+    const out = features.filter((f) => evaluateWhereExpr(ast, f.properties as Record<string, unknown> | null | undefined))
+    return { filtered: out, total: out.length }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    console.warn('[webgis] 定义查询解析失败，返回全集:', where, msg)
+    return { filtered: features, total: features.length, whereError: msg }
+  }
+}
 
 export const handleState: RouteHandler = (_req, res, _url, _pathname, _sessionId, state, api) => {
   // 客户端心跳：每次拉状态都记时间戳，供 awaitCurrentViewCapture 等超时消息分辨
@@ -70,6 +94,8 @@ export const handleState: RouteHandler = (_req, res, _url, _pathname, _sessionId
     basemapRequest: state.basemapRequest,
     // 当前会话底图态（导入 .rgis 工程时下发 source='project' + 递增 seq 驱动客户端切换底图）。
     basemap: state.basemap,
+    // 地图名称（图层面板标题）：打开工程或保存后为文件名，未保存时为空
+    mapName: state.mapName ?? null,
     exportImage: state.exportImage
       ? { id: state.exportImage.id, width: state.exportImage.width, height: state.exportImage.height, title: state.exportImage.title }
       : null,
@@ -111,7 +137,23 @@ export const handleGisResult: RouteHandler = (_req, res, url, _pathname, _sessio
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
   if (!layer) return void notFound(res, 'unknown gis layer')
-  json(res, layer.geojson)
+  // 定义查询：deck 特效 / 平面热力 / 蜂窝热力 / deck 原始点回退都从本接口取数，只返回匹配要素。
+  // 每个要素带 __i（在 layer.geojson.features 里的原始行号）：客户端按行号高亮、定位选中项时据此回查，
+  // 过滤后的数组下标不再等于行号。未设置定义查询时原样返回整层。
+  const whereAst = parseLayerWhere(layer.where)
+  if (whereAst === undefined) return void json(res, layer.geojson)
+  if (whereAst === null) {
+    console.warn('[webgis] 定义查询解析失败，返回全集:', layer.where)
+    return void json(res, layer.geojson)
+  }
+  const source = layer.geojson.features as Feature[]
+  const features: Feature[] = []
+  for (let i = 0; i < source.length; i++) {
+    const f = source[i]!
+    if (!evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined)) continue
+    features.push({ ...f, properties: { ...(f.properties ?? {}), [LAYER_RENDER_ROW_KEY]: i } })
+  }
+  json(res, { ...layer.geojson, features } as unknown as GeoJson)
 }
 
 /** 属性表单页可取的最大行数（防一次响应过大）。 */
@@ -124,7 +166,30 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
   if (!layer) return void notFound(res, 'unknown gis layer')
-  const feats = (layer.geojson?.features ?? []) as Array<{ properties?: Record<string, unknown> }>
+  // 定义查询过滤：仅匹配要素参与属性表
+  const { filtered: feats, total, whereError } = filterFeaturesByWhere(
+    (layer.geojson?.features ?? []) as Feature[], layer.where,
+  )
+  // rows=0,1,2：按行号集合取整行（聚合气泡点击弹窗用；行号 = layer.geojson.features 下标，
+  // 成员来自渲染轻量数据、已过定义查询过滤，这里不再重复过滤）。上限一页 500 行。
+  const rowsParam = url.searchParams.get('rows')
+  if (rowsParam) {
+    const allFeats = (layer.geojson?.features ?? []) as Feature[]
+    const idxs: number[] = []
+    for (const part of rowsParam.split(',')) {
+      const n = Number(part)
+      if (Number.isInteger(n) && n >= 0 && n < allFeats.length) idxs.push(n)
+    }
+    const picked = idxs.slice(0, ATTR_PAGE_MAX)
+    const rows: Array<Record<string, unknown>> = []
+    const keys = new Set<string>()
+    for (const i of picked) {
+      const p = allFeats[i]!.properties ?? {}
+      rows.push(p)
+      for (const k of Object.keys(p)) keys.add(k)
+    }
+    return void json(res, { total: idxs.length, keys: [...keys], rows })
+  }
   const offsetRaw = Number(url.searchParams.get('offset'))
   const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0
   const limitRaw = Number(url.searchParams.get('limit'))
@@ -137,7 +202,7 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
     for (const k of Object.keys(p)) keys.add(k)
   }
   const rows = feats.slice(offset, offset + limit).map((f) => f.properties ?? {})
-  json(res, { total: feats.length, offset, limit, keys: [...keys], rows })
+  json(res, { total, offset, limit, keys: [...keys], rows, ...(whereError ? { whereError } : {}) })
 }
 
 /** 渲染轻量 GeoJSON 里每个要素带的稳定行号属性名（指向 layer.geojson.features 数组下标）。 */
@@ -169,10 +234,23 @@ export const handleLayerRender: RouteHandler = (_req, res, url, _pathname, _sess
   }
   const fieldList = [...projFields]
 
-  const feats = (layer.geojson?.features ?? []) as Array<{ geometry: unknown; properties?: Record<string, unknown> | null }>
+  // 定义查询过滤：仅匹配要素参与渲染；保留原始行号（__i）以供属性回查。
+  const allFeats = (layer.geojson?.features ?? []) as Feature[]
+  let whereAst: ReturnType<typeof parseWhereExpr> | null = null
+  if (layer.where && layer.where.trim()) {
+    try { whereAst = parseWhereExpr(layer.where) } catch { whereAst = null }
+  }
+  // 构建 [要素, 原始下标] 列表；有定义查询时仅保留匹配要素。
+  const indexedFeats: Array<{ feat: Feature; idx: number }> = []
+  for (let i = 0; i < allFeats.length; i++) {
+    const f = allFeats[i]!
+    if (!whereAst || evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined)) {
+      indexedFeats.push({ feat: f, idx: i })
+    }
+  }
   const out = {
     type: 'FeatureCollection',
-    features: feats.map((f, i) => {
+    features: indexedFeats.map(({ feat: f, idx: i }) => {
       const props: Record<string, unknown> = { [LAYER_RENDER_ROW_KEY]: i, [LAYER_RENDER_ID_KEY]: id }
       if (fieldList.length > 0 && f.properties) {
         for (const col of fieldList) {
@@ -232,8 +310,10 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
       const bbox = bboxInfo ? bboxInfo.bbox : null
       // 分档 IPC 缓存（0=全量）：会话+图层+档位维度——同档秒回、抽样稳定，且不同会话的同名图层不串数据。
       // ⚠️ 带 bbox 的请求视野键难缓存，一律不读也不写缓存；缓存只在无 bbox 分档路径使用。
+      // ⚠️ 有定义查询（layer.where）时也不缓存：WHERE 变化后缓存键不变会导致 stale 数据。
+      const hasWhere = !!(layer.where && layer.where.trim())
       const sKey = sessionId ?? 'anon'
-      let bytes = bbox ? undefined : arrowCacheGet(sKey, id, max)
+      let bytes = (bbox || hasWhere) ? undefined : arrowCacheGet(sKey, id, max)
       if (!bytes) {
         // ⚠️ 只拉几何坐标，不拉任何属性列：deck 原始点/线渲染 pickable=false，属性全无用。
         // 早期用 SELECT * 把全部字符串属性（如 22 列 CSV 的 16 个字符串列）拉成 JS 对象，
@@ -241,8 +321,22 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
         // 带 bbox：FROM 子查询先 WHERE 视野再抽样（filtered<cap 时 DuckDB 自然返回全部）；
         // 无 bbox：保持旧路径（全表 / 全表 USING SAMPLE）。
         const duckTable = layer.duckTable // 已判非空；闭包内属性访问不保留 narrowing，先抽成 const
+        // 定义查询（layer.where）编译为 DuckDB SQL WHERE 子句；与 bbox 视口过滤组合 AND。
+        let defWhereSql: string | null = null
+        if (layer.where && layer.where.trim()) {
+          try {
+            const ast = parseWhereExpr(layer.where)
+            const desc = await engine.describe(duckTable)
+            const allowed = new Set(desc.map((c) => c.name))
+            defWhereSql = compileWhereToDuckSql(ast, allowed)
+          } catch (e) {
+            console.warn('[webgis] Arrow 定义查询编译失败，返回全集:', layer.where, e instanceof Error ? e.message : String(e))
+          }
+        }
         const arrowFrom = (where: string | null): string => {
-          const base = where ? `(SELECT * FROM ${duckTable} WHERE ${where}) __v` : duckTable
+          // 合并定义查询 WHERE 与 bbox 视口 WHERE
+          const combined = [defWhereSql, where].filter(Boolean).join(' AND ')
+          const base = combined ? `(SELECT * FROM ${duckTable} WHERE ${combined}) __v` : duckTable
           return max > 0 ? `${base} USING SAMPLE ${max} ROWS` : base
         }
         if (layer.duckCoords) {
@@ -294,7 +388,7 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
         } else {
           return void jsonError(res, 400, '该图层无 Arrow 数据，请走 /webgis/gis-result')
         }
-        if (!bbox) arrowCacheSet(sKey, id, max, bytes)
+        if (!bbox && !hasWhere) arrowCacheSet(sKey, id, max, bytes)
       }
       res.writeHead(200, {
         'content-type': 'application/vnd.apache.arrow.stream',

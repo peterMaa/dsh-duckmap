@@ -1014,3 +1014,43 @@ export function collectWhereIdentifiers(ast: WhereAstNode): string[] {
   walk(ast)
   return out
 }
+
+/** 图层「查询条件」的缺省值：全选（不带 WHERE 关键字，只保存条件本身）。 */
+export const DEFAULT_LAYER_WHERE = '1=1'
+
+/** 全选条件：`1=1`（允许空白与大小写变化，可带 WHERE 前缀）。 */
+const ALL_ROWS_WHERE_RE = /^(?:where\s+)?1\s*=\s*1$/i
+
+/**
+ * 规范化图层「查询条件」的写入值。
+ * - 入参为空（null / 空串）或等于全选条件 `1=1`：返回 null，表示「全选」，图层上不保存查询条件；
+ * - 其余字符串：去掉开头的 WHERE 关键字并返回条件本身（字段校验、语法校验由调用方负责）；
+ * - 入参不是字符串：返回 undefined，表示本次不修改。
+ */
+export function normalizeLayerWhere(raw: unknown): string | null | undefined {
+  if (raw === null) return null
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim().slice(0, 4096)
+  if (!trimmed || ALL_ROWS_WHERE_RE.test(trimmed)) return null
+  return trimmed.replace(/^where\s+/i, '')
+}
+
+/**
+ * 解析图层的定义查询表达式：未设置或等于全选条件（1=1）返回 undefined；语法错误返回 null，调用方按「退回全集」处理；
+ * 其余返回 AST。保存时已校验过语法，这里的失败只会来自工程文件等外部写入的表达式。
+ */
+export function parseLayerWhere(where: string | undefined): WhereAstNode | null | undefined {
+  if (!where || !where.trim() || ALL_ROWS_WHERE_RE.test(where.trim())) return undefined
+  try {
+    return parseWhereExpr(where)
+  } catch {
+    return null
+  }
+}
+
+/** 图层定义查询的求值器：需要过滤时返回判断函数，无需过滤（未设置或语法错误）返回 null。 */
+export function layerWherePredicate(where: string | undefined): ((props: Record<string, unknown> | null | undefined) => boolean) | null {
+  const ast = parseLayerWhere(where)
+  if (!ast) return null
+  return (props) => evaluateWhereExpr(ast, props)
+}

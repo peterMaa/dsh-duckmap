@@ -756,6 +756,100 @@
   padding: 6px;
 }
 
+/* 标题行：收起箭头 + DuckMap 标志 + 地图名称，最右侧是显示左侧栏的按钮 */
+.layerPanelTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.layerPanelTitleRow .layerPanelToggle {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.layerPanelTitleName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.duckMapMark {
+  flex: none;
+  display: block;
+}
+
+.layerPanelPill .duckMapMark {
+  margin-right: -3px;
+}
+
+/* 标题行右侧的窗口按钮：尺寸、圆角、颜色和悬停背景都与 DSH 主程序左上角的按钮一致 */
+.layerChromeBtn {
+  appearance: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  cursor: pointer;
+}
+
+.layerChromeBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.12));
+}
+
+/* 图层子卡片：标题行和图层列表放在菜单下方的卡片里 */
+.layerSubCard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 8px;
+  border: 1px solid var(--dm-border);
+  border-radius: 9px;
+  background: var(--dm-surface-subtle);
+  overflow: hidden;
+}
+
+.layerSubCardHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--dm-divider);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.layerCountBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.layerSubCard .layerList {
+  min-height: 0;
+}
+
+/* 按钮行：「清空图层」已移入「打开」菜单，这里只剩四个按钮 */
+.layerPanelHeadActions {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .layerEmpty {
   color: var(--dm-text-muted);
   font-size: 12px;
@@ -1374,6 +1468,24 @@
 .styleNumInput:focus {
   border-color: var(--dm-accent);
   box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+/* ---- 聚合显示（重合值）输入：数字输入 + 单位 ---- */
+
+.styleToleranceWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.styleToleranceWrap .styleNumInput {
+  width: 64px;
+  text-align: right;
+}
+
+.styleToleranceUnit {
+  font-size: 12px;
+  color: var(--dm-text-secondary);
 }
 
 .styleMiniBtn {
@@ -2684,7 +2796,7 @@
   flex: 1 1 auto;
   min-height: 0;
 }
-.exportField { display: flex; flex-direction: column; gap: 4px; }
+.exportField { display: flex; flex: none; flex-direction: column; gap: 4px; }
 .exportLabel { color: var(--dm-text-secondary); font-size: 12px; }
 .exportInput {
   background: var(--dm-input-bg);
@@ -2696,7 +2808,7 @@
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .exportInput:focus { border-color: var(--dm-accent); box-shadow: 0 0 0 3px var(--dm-accent-ring); }
-.exportLayerList { max-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.exportLayerList { max-height: max(76px, 18vh); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
 .exportLayerItem { display: flex; align-items: center; gap: 6px; }
 .exportSwatch { width: 14px; height: 10px; border-radius: 2px; flex: none; border: 1px solid var(--dm-swatch-border); }
 .exportCheck { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
@@ -2712,6 +2824,7 @@
 
 /* 设置分组（图层 / 版式与输出）：折叠头 + 右侧参数摘要 */
 .exportSection {
+  flex: none;
   border: 1px solid var(--dm-border-glass-soft);
   border-radius: 8px;
   overflow: hidden;
@@ -2746,8 +2859,124 @@
   text-align: right;
 }
 .exportSectionBody { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+/* 「版式与输出」子卡片：内容较长时在卡片内上下滚动 */
+.exportSectionBodyScroll { max-height: max(180px, 44vh); overflow-y: auto; overscroll-behavior: contain; }
 .exportRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .exportRowLabel { color: var(--dm-text-secondary); font-size: 12px; min-width: 34px; }
+
+/* 出图：纸张下拉、方向/分辨率按钮组、输出像素提示 */
+.exportSelect {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.exportSelect:focus { border-color: var(--dm-accent); }
+.exportSeg { display: inline-flex; align-items: center; gap: 4px; }
+.exportSegBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--dm-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.exportSegBtn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.exportSegBtn:disabled { opacity: 0.4; cursor: default; }
+.exportSegBtn:hover:not(:disabled).exportSegBtnActive { background: var(--dm-accent-soft); }
+.exportSegBtnActive,
+.exportSegBtn:hover:not(:disabled).exportSegBtnActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-weight: 600;
+}
+.exportPageIcon { width: 10px; height: 13px; border: 1.5px solid currentColor; border-radius: 2px; flex: none; }
+.exportPageIconWide { width: 13px; height: 10px; }
+.exportDpiUnit { font-size: 11.5px; color: var(--dm-text-muted); }
+.exportHint { margin-left: auto; font-size: 11px; color: var(--dm-text-muted); white-space: nowrap; }
+
+/* 出图：布局样式卡片（缩略图 + 名称 + 说明） */
+.exportRowTop { display: flex; align-items: flex-start; gap: 12px; }
+.exportRowTop .exportRowLabel { padding-top: 8px; }
+/* 样式卡片：窗口较矮时在卡片组内上下滚动 */
+.exportStyleGrid { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: max(150px, 30vh); overflow-y: auto; overscroll-behavior: contain; }
+.exportStyleCard {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: start;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--dm-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.exportStyleCard:hover { background: rgba(255, 255, 255, 0.06); }
+.exportStyleCard:hover.exportStyleCardActive { background: var(--dm-accent-soft); }
+.exportStyleCardActive { border-color: var(--dm-accent); background: var(--dm-accent-soft); }
+.exportStyleName { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; line-height: 16px; }
+.exportStyleDot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--dm-text-muted); flex: none; }
+.exportStyleCardActive .exportStyleDot {
+  border-color: var(--dm-accent);
+  background: radial-gradient(circle, var(--dm-accent) 0 45%, transparent 50%);
+}
+.exportStyleDesc { grid-column: 2; font-size: 11px; line-height: 1.45; color: var(--dm-text-secondary); }
+
+/* 缩略图：白底小页面，各样式自己摆放标题、副标题、地图、面板和色带 */
+.exportThumbClassic, .exportThumbEditorial, .exportThumbMapRight, .exportThumbMapLeft {
+  grid-row: 1 / span 2;
+  position: relative;
+  width: 40px;
+  height: 54px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+  background: #fff;
+  overflow: hidden;
+}
+.exportThumbClassic i, .exportThumbEditorial i, .exportThumbMapRight i, .exportThumbMapLeft i { position: absolute; display: block; }
+.exportThumbMapRight .exportThumbMap, .exportThumbMapLeft .exportThumbMap, .exportThumbClassic .exportThumbMap, .exportThumbEditorial .exportThumbMap { background: #bfe1ea; }
+.exportThumbClassic .exportThumbTitle { left: 4px; right: 4px; top: 4px; height: 4px; background: #334155; }
+.exportThumbClassic .exportThumbMap { left: 4px; right: 4px; top: 11px; bottom: 13px; }
+.exportThumbClassic .exportThumbPanel { left: 4px; right: 4px; bottom: 4px; height: 7px; border: 1px solid #94a3b8; border-radius: 1px; }
+.exportThumbClassic .exportThumbSub, .exportThumbClassic .exportThumbRamp { display: none; }
+.exportThumbEditorial .exportThumbTitle { left: 4px; right: 4px; top: 3px; height: 7px; background: #1e293b; border-radius: 1px; }
+.exportThumbEditorial .exportThumbMap { left: 4px; top: 13px; bottom: 4px; width: 20px; }
+.exportThumbEditorial .exportThumbPanel { left: 27px; top: 13px; width: 9px; height: 9px; background: #dbeafe; border: 0.5px solid #93c5fd; border-radius: 1px; }
+.exportThumbEditorial .exportThumbRamp { left: 27px; top: 25px; width: 9px; height: 14px; background: #fff; border: 0.5px solid #94a3b8; border-radius: 0; }
+.exportThumbEditorial .exportThumbSub { display: none; }
+.exportThumbMapRight .exportThumbTitle, .exportThumbMapLeft .exportThumbTitle { left: 4px; top: 4px; width: 15px; height: 3px; background: #1e293b; border-radius: 0.5px; }
+.exportThumbMapRight .exportThumbSub, .exportThumbMapLeft .exportThumbSub { left: 4px; top: 9px; width: 12px; height: 2px; background: #cbd5e1; border-radius: 0.5px; }
+.exportThumbMapRight .exportThumbMap { left: 17px; right: 3px; top: 4px; bottom: 11px; }
+.exportThumbMapRight .exportThumbPanel { left: 4px; top: 15px; width: 11px; height: 13px; }
+.exportThumbMapRight .exportThumbRamp { left: 4px; bottom: 7px; width: 14px; height: 3px; }
+.exportThumbMapLeft .exportThumbMap { left: 3px; right: 17px; top: 14px; bottom: 11px; }
+.exportThumbMapLeft .exportThumbPanel { left: 25px; top: 14px; width: 11px; height: 13px; }
+.exportThumbMapLeft .exportThumbRamp { right: 4px; bottom: 7px; width: 14px; height: 3px; }
+.exportThumbMapRight .exportThumbRamp, .exportThumbMapLeft .exportThumbRamp {
+  background: linear-gradient(90deg, #fff1e6 0%, #fdd0b0 20%, #fba77a 40%, #f5824a 60%, #e6551f 80%, #b91c1c 100%);
+  border-radius: 0.5px;
+}
+.exportThumbMapRight .exportThumbPanel, .exportThumbMapLeft .exportThumbPanel { background: #fff; border: 0.5px solid #cbd5e1; border-radius: 1.5px; }
 .exportPreview { max-height: 42vh; object-fit: contain; }
 .exportBtn, .exportBtnPrimary {
   flex: 1;
@@ -4285,6 +4514,19 @@
   z-index: 60;
 }
 
+/* 图层右键菜单「显示标注」的设置子菜单：比普通子菜单宽，放得下字段下拉和大小切换 */
+.layerSubmenuLabels {
+  width: 252px;
+  min-width: 0;
+  max-width: none;
+  padding: 8px 9px;
+}
+
+.layerSubmenuLabels .styleRow + .styleRow,
+.layerSubmenuLabels .styleHint + .styleRow {
+  margin-top: 8px;
+}
+
 .layerExportCheck {
   display: flex;
   align-items: center;
@@ -4298,9 +4540,61 @@
 .layerPropsModal {
   width: 460px;
   max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* 常规页里的子卡片（显示 / 数据 / 字段）：嵌在常规卡片内部 */
+.layerPropsSubCard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border-subtle);
+}
+
+.layerPropsSubTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-text-secondary);
+}
+
+/* 「不透明度：数值」与调节条同一行：名称定宽不换行，调节条占满剩余宽度 */
+.layerPropsSliderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.layerPropsSliderLabel {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+
+.layerPropsSliderRow input[type='range'] {
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0;
+}
+
+/* 两个输入框同一行、等宽 */
+.layerPropsPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.layerPropsPair .saveNameField {
+  margin-bottom: 0;
 }
 
 .layerPropsGrid {
@@ -4378,6 +4672,120 @@
   display: flex;
   flex-direction: column;
   gap: 11px;
+}
+
+/* 「表」下拉：自定义菜单与输入框等宽，超长表名 / 几何类型以省略号收尾 */
+.addDbSelectWrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.addDbSelectBtn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.addDbSelectBtn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.addDbSelectName,
+.addDbSelectMeta,
+.addDbSelectOptionName,
+.addDbSelectOptionMeta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.addDbSelectName {
+  flex: 1 1 auto;
+}
+
+.addDbSelectMeta {
+  flex: 0 1 auto;
+  max-width: 55%;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectArrow {
+  flex: 0 0 auto;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectMenu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  padding: 5px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  animation: dmPanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.addDbSelectMenuDown {
+  top: calc(100% + 4px);
+}
+
+.addDbSelectMenuUp {
+  bottom: calc(100% + 4px);
+}
+
+.addDbSelectOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.addDbSelectOption:hover:not(:disabled),
+.addDbSelectOptionActive {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.addDbSelectOptionBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.addDbSelectOptionMeta {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectOptionCheck {
+  flex: 0 0 auto;
+  color: var(--dm-accent);
 }
 
 .addDbSettingsBox {
@@ -4491,6 +4899,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.addDbWhereActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .addDbWhereTextarea {

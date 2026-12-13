@@ -31,6 +31,7 @@ import { csvLoadError, loadCsvSourceData, loadVectorSourceData } from '../ingest
 import { toCsv, toGeoJSON } from '../../geo-export.js'
 import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } from '../../postgis.js'
 import { DECK_FROM } from '../../render-policy.js'
+import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql } from '../../where-expr.js'
 
 export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void {
   const { engine, sess } = deps
@@ -154,7 +155,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         }
         const clustered = decision.mode === 'cluster'
         const push = await pushResult(`筛选 - ${layer.name}`, fc, {
-          cluster: clustered && count <= DECK_FROM, // >10 万走 deck 原始点
+          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值
+          ...(clustered && count <= DECK_FROM ? { cluster: true } : {}), // >10 万走 deck 原始点
           duckTable: resTable,
           ...(coords ? { duckCoords: coords } : {}),
           ...(geom ? { duckGeom: { column: geom.column, format: geom.format, sourceCrs: geom.sourceCrs } } : {}),
@@ -209,7 +211,20 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
       const field = typeof args.field === 'string' && args.field ? args.field : null
       try {
         if (layer.materialized !== false) {
-          const features = layer.geojson.features
+          // 定义查询过滤：仅统计匹配 where 表达式的要素
+          let features = layer.geojson.features
+          let scopeLabel = 'full_table'
+          if (layer.where && layer.where.trim()) {
+            try {
+              const whereAst = parseWhereExpr(layer.where)
+              features = features.filter((f) =>
+                evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined),
+              )
+              scopeLabel = 'full_table (定义查询已过滤)'
+            } catch {
+              // WHERE 解析失败：统计全集
+            }
+          }
           const value: Record<string, unknown> = { count: features.length }
           if (field) {
             if (!features.some(f => Object.hasOwn(f.properties ?? {}, field))) {
@@ -236,19 +251,44 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             }
             value.top = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 10)
           }
-          return { ok: true, scope: 'full_table', stat: field ?? 'count', value: value as JsonValue,
-            message: `图层 ${layer.id} 共 ${features.length} 行（完整图层统计）` }
+          return { ok: true, scope: scopeLabel, stat: field ?? 'count', value: value as JsonValue,
+            message: `图层 ${layer.id} 共 ${features.length} 行（${scopeLabel === 'full_table' ? '完整图层统计' : '定义查询过滤后统计'}）` }
         }
         const info = await engine.tableInfo(table!)
         if (field && !(await engine.describe(table!)).some(c => c.name === field)) return { ok: false, message: `字段 ${field} 不存在` }
-        const value: Record<string, unknown> = { count: info.count }
+        // 定义查询过滤：编译 WHERE 为 DuckDB SQL
+        let defWhereSql: string | null = null
+        let duckScope = 'full_table'
+        if (layer.where && layer.where.trim()) {
+          try {
+            const ast = parseWhereExpr(layer.where)
+            const desc = await engine.describe(table!)
+            const allowed = new Set(desc.map((c) => c.name))
+            defWhereSql = compileWhereToDuckSql(ast, allowed)
+            duckScope = 'full_table (定义查询已过滤)'
+          } catch {
+            // WHERE 编译失败：统计全集
+          }
+        }
+        const whereClause = defWhereSql ? ` WHERE ${defWhereSql}` : ''
+        // 有定义查询时用 COUNT(*) WHERE 代替 tableInfo 的全量行数
+        let totalCount = info.count
+        if (defWhereSql) {
+          try {
+            const cntRow = await runDuckRetry(engine, `SELECT count(*) AS c FROM ${table}${whereClause}`)
+            totalCount = Number(cntRow[0]?.c ?? 0)
+          } catch {
+            // COUNT 失败：回退全量行数
+          }
+        }
+        const value: Record<string, unknown> = { count: totalCount }
         if (field) {
           const fid = escIdent(field)
           // count(DISTINCT) + min/max 与 avg 分开：VARCHAR 列 avg 会报错，不能拖累整体。
           try {
             const agg = await runDuckRetry(
               engine,
-              `SELECT count(DISTINCT ${fid}) AS dc, min(${fid}) AS mn, max(${fid}) AS mx FROM ${table}`,
+              `SELECT count(DISTINCT ${fid}) AS dc, min(${fid}) AS mn, max(${fid}) AS mx FROM ${table}${whereClause}`,
             )
             const r = agg[0] ?? {}
             value.distinct = Number(r.dc ?? 0)
@@ -258,7 +298,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             // 非数值/不可比较字段：distinct/min/max 失败则略过
           }
           try {
-            const avgRow = await runDuckRetry(engine, `SELECT avg(${fid}) AS av FROM ${table}`)
+            const avgRow = await runDuckRetry(engine, `SELECT avg(${fid}) AS av FROM ${table}${whereClause}`)
             const av = avgRow[0]?.av
             value.avg = (av == null || (typeof av === 'number' && !Number.isFinite(av))) ? null : normalizeValue(av)
           } catch {
@@ -267,7 +307,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           try {
             const top = await runDuckRetry(
               engine,
-              `SELECT ${fid} AS v, count(*) AS c FROM ${table} GROUP BY 1 ORDER BY c DESC LIMIT 10`,
+              `SELECT ${fid} AS v, count(*) AS c FROM ${table}${whereClause} GROUP BY 1 ORDER BY c DESC LIMIT 10`,
             )
             value.top = top.map((r) => ({ value: normalizeValue(r.v), count: Number(r.c) }))
           } catch {
@@ -276,10 +316,10 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         }
         return {
           ok: true,
-          scope: 'full_table',
-          stat: field ? `字段 ${field} 统计（图层 ${layer.id}，共 ${info.count} 行）` : `图层 ${layer.id} 总行数`,
+          scope: duckScope,
+          stat: field ? `字段 ${field} 统计（图层 ${layer.id}，共 ${totalCount} 行）` : `图层 ${layer.id} 总行数`,
           value: value as unknown as JsonValue,
-          message: `图层 ${layer.id} 共 ${info.count} 行${field ? `；字段 ${field} 统计完成` : ''}`,
+          message: `图层 ${layer.id} 共 ${totalCount} 行${field ? `；字段 ${field} 统计完成` : ''}${defWhereSql ? '（定义查询已过滤）' : ''}`,
         }
       } catch (err) {
         return { ok: false, message: `统计失败: ${friendlyDuckError(err)}` }
@@ -320,7 +360,22 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       const fmt = args.format === 'geojson' ? 'geojson' : 'csv'
-      const content = fmt === 'geojson' ? toGeoJSON(layer.geojson) : toCsv(layer.geojson)
+      // 定义查询过滤：仅导出匹配 where 表达式的要素
+      let exportFc: FeatureCollection = layer.geojson
+      let exportCount = layer.featureCount
+      if (layer.where && layer.where.trim()) {
+        try {
+          const whereAst = parseWhereExpr(layer.where)
+          const filtered = (layer.geojson.features ?? []).filter((f) =>
+            evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined),
+          )
+          exportFc = { type: 'FeatureCollection', features: filtered }
+          exportCount = filtered.length
+        } catch {
+          // WHERE 解析失败：导出全集（与渲染路径一致的降级策略）
+        }
+      }
+      const content = fmt === 'geojson' ? toGeoJSON(exportFc) : toCsv(exportFc)
       let outPath: string
       if (typeof args.path === 'string' && args.path.trim()) {
         outPath = args.path.trim()
@@ -338,8 +393,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           ok: true,
           path: outPath,
           format: fmt,
-          featureCount: layer.featureCount,
-          message: `已导出 ${layer.featureCount} 行 → ${outPath}${note}`,
+          featureCount: exportCount,
+          message: `已导出 ${exportCount} 行 → ${outPath}${note}`,
         }
       } catch (err) {
         return { ok: false, message: `导出失败: ${err instanceof Error ? err.message : String(err)}` }

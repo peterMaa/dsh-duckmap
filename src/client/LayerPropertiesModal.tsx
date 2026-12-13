@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
 import { sessionUrl } from './sessionUrl.js'
 import { showFileEntryToast } from './file-entry.js'
+import { SqlWhereBuilder } from './SqlWhereBuilder.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
+
+/** 图层「查询条件」的缺省值：全选（与服务端 DEFAULT_LAYER_WHERE 一致）。 */
+const DEFAULT_QUERY = '1=1'
 
 interface FieldMeta {
   name: string
@@ -29,7 +33,14 @@ interface LayerMetaPayload {
   selectable: boolean
   showLegend: boolean
   zoomRange?: { min?: number; max?: number }
-  where?: string
+  /** 查询条件（SQL WHERE 表达式）；未设置时为全选条件 1=1。 */
+  where: string
+  /** 是否可从数据源重新加载（数据库源图层）：应用查询条件时按新条件重新查询数据源。 */
+  reloadable: boolean
+  /** 数据来自的文件名或表名（数据库源图层为表名，本地文件图层为文件名）。 */
+  sourceName?: string
+  /** 本地文件的加载路径（按宿主机路径加载的图层才有）。 */
+  sourcePath?: string
   filteredCount?: number
   /** 矢量层整体不透明度（0.05~1，缺省 1）。 */
   opacity?: number
@@ -46,7 +57,7 @@ export interface LayerPropertiesModalProps {
   onUpdated: () => void
 }
 
-type PropsTab = 'general' | 'source' | 'display' | 'query'
+type PropsTab = 'general' | 'data' | 'query'
 
 /**
  * 右键「属性...」3 页签 macOS 弹窗（对齐 RustGIS 最佳实践）：
@@ -70,50 +81,58 @@ export function LayerPropertiesModal({
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
 
-  // 常规页可编辑：名称 + 可见 + 可选 + 显示图例
-  const [editName, setEditName] = useState('')
+  // 常规页可编辑：可见 + 可选 + 显示图例（图层名称在图层面板的重命名里修改）
   const [editVisible, setEditVisible] = useState(true)
   const [editSelectable, setEditSelectable] = useState(true)
   const [editShowLegend, setEditShowLegend] = useState(true)
-  /** 标记名称是否被用户修改过（未改不触发保存）。 */
-  const [nameDirty, setNameDirty] = useState(false)
 
-  // 显示页可编辑参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）
+  // 显示区可编辑参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）
   const [opacity, setOpacity] = useState(0.9)
   const [zOffset, setZOffset] = useState('0')
   const [pointSize, setPointSize] = useState('2')
   const [zoomMin, setZoomMin] = useState('')
   const [zoomMax, setZoomMax] = useState('')
-  const [whereExpr, setWhereExpr] = useState('')
+  /** 查询页输入框里的查询条件。 */
+  const [whereExpr, setWhereExpr] = useState(DEFAULT_QUERY)
+  /** 已保存的查询条件：输入内容与它不同时，「应用」才可点击，「保存」会提示先应用。 */
+  const [savedWhere, setSavedWhere] = useState(DEFAULT_QUERY)
+  const [applying, setApplying] = useState(false)
+
+  /** 重新读取图层元数据（打开弹窗、应用查询条件之后调用）；返回读到的元数据。 */
+  const fetchMeta = useCallback(async (layerId: string): Promise<LayerMetaPayload | undefined> => {
+    const r = await fetch(sessionUrl(sessionId, `/webgis/layer-meta?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const body = (await r.json()) as { ok?: boolean; meta?: LayerMetaPayload }
+    if (body.meta) setMeta(body.meta)
+    return body.meta
+  }, [sessionId])
 
   useEffect(() => {
     if (!layer) return
     let cancelled = false
     setTab('general')
-    setNameDirty(false)
     setLoading(true)
     setErr('')
-    fetch(sessionUrl(sessionId, `/webgis/layer-meta?id=${encodeURIComponent(layer.id)}`), { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((body: { ok?: boolean; meta?: LayerMetaPayload }) => {
-        if (cancelled || !body.meta) return
-        setMeta(body.meta)
-        setEditName(body.meta.name)
+    setApplying(false)
+    fetchMeta(layer.id)
+      .then((meta) => {
+        if (cancelled || !meta) return
         setEditVisible(layer.visible)
-        setEditSelectable(body.meta.selectable !== false)
-        setEditShowLegend(body.meta.showLegend !== false)
-        if (body.meta.raster) {
-          setOpacity(body.meta.raster.opacity ?? 0.9)
-        } else if (body.meta.tile3d) {
-          setOpacity(body.meta.tile3d.opacity ?? 1)
-          setZOffset(String(body.meta.tile3d.zOffset ?? 0))
-          setPointSize(String(body.meta.tile3d.pointSize ?? 2))
+        setEditSelectable(meta.selectable !== false)
+        setEditShowLegend(meta.showLegend !== false)
+        if (meta.raster) {
+          setOpacity(meta.raster.opacity ?? 0.9)
+        } else if (meta.tile3d) {
+          setOpacity(meta.tile3d.opacity ?? 1)
+          setZOffset(String(meta.tile3d.zOffset ?? 0))
+          setPointSize(String(meta.tile3d.pointSize ?? 2))
         } else {
-          setOpacity(body.meta.opacity ?? 1)
+          setOpacity(meta.opacity ?? 1)
         }
-        setZoomMin(body.meta.zoomRange?.min != null ? String(body.meta.zoomRange.min) : '')
-        setZoomMax(body.meta.zoomRange?.max != null ? String(body.meta.zoomRange.max) : '')
-        setWhereExpr(body.meta.where ?? '')
+        setZoomMin(meta.zoomRange?.min != null ? String(meta.zoomRange.min) : '')
+        setZoomMax(meta.zoomRange?.max != null ? String(meta.zoomRange.max) : '')
+        setWhereExpr(meta.where || DEFAULT_QUERY)
+        setSavedWhere(meta.where || DEFAULT_QUERY)
       })
       .catch((e: unknown) => {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
@@ -122,7 +141,7 @@ export function LayerPropertiesModal({
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [layer, sessionId])
+  }, [layer, fetchMeta])
 
   if (!layer) return null
 
@@ -130,8 +149,10 @@ export function LayerPropertiesModal({
   const isTile3d = layer.mode === 'tile3d'
   const isVector = !isRaster && !isTile3d
 
-  /** 矢量层显示「常规 + 源 + 显示 + 查询」；栅格/3D Tiles 显示「常规 + 显示」。 */
-  const tabs: PropsTab[] = isVector ? ['general', 'source', 'display', 'query'] : ['general', 'display']
+  /**
+   * 页签：「常规」里是显示（置顶）和常规项；「数据」里是数据来源信息和字段表（只读）；矢量层另有「查询」页。
+   */
+  const tabs: PropsTab[] = ['general', 'data', ...(isVector ? ['query' as const] : [])]
 
   const selectedCount = selectionByLayer?.[layer.id]?.totalCount ?? 0
 
@@ -145,27 +166,15 @@ export function LayerPropertiesModal({
           ? 'layerProps.opacityHintCluster'
           : 'layerProps.opacityHintPlain'
 
-  /** 保存常规页编辑（名称 + 可见 + 可选 + 显示图例），复用已有 layer-action。 */
-  const saveGeneral = async (): Promise<void> => {
-    if (!meta) return
+  /** 保存常规页（可见、可选、显示图例），有改动才提交；出错时停止，不继续保存显示参数。 */
+  const saveGeneral = async (): Promise<boolean> => {
+    if (!meta) return true
     setSaving(true)
     setErr('')
     try {
-      const trimmed = editName.trim()
-      const nameChanged = nameDirty && trimmed && trimmed !== meta.name
       const visibleChanged = editVisible !== layer.visible
       const selectableChanged = editSelectable !== meta.selectable
       const showLegendChanged = editShowLegend !== meta.showLegend
-
-      if (nameChanged) {
-        const res = await fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id: layer.id, action: 'rename', name: trimmed }),
-        })
-        const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string }
-        if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
-      }
 
       if (visibleChanged) {
         const res = await fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
@@ -191,13 +200,11 @@ export function LayerPropertiesModal({
         if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
       }
 
-      if (nameChanged || visibleChanged || selectableChanged || showLegendChanged) {
-        showFileEntryToast('ok', t('settings.saved'), 2500)
-        onUpdated()
-      }
-      setNameDirty(false)
+      if (visibleChanged || selectableChanged || showLegendChanged) onUpdated()
+      return true
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
+      return false
     } finally {
       setSaving(false)
     }
@@ -254,37 +261,58 @@ export function LayerPropertiesModal({
     }
   }
 
-  /** 保存查询页定义查询表达式（where）。 */
-  const saveQuery = async (): Promise<void> => {
-    setSaving(true)
+  /** 常规页的「保存」：常规项和显示参数在同一页，依次保存；常规项保存出错时不保存显示参数。 */
+  const saveGeneralPage = async (): Promise<void> => {
+    if (!(await saveGeneral())) return
+    await saveDisplay()
+  }
+
+  /** 输入的查询条件与已保存的是否不同。 */
+  const whereDirty = whereExpr.trim() !== savedWhere.trim()
+
+  /**
+   * 应用查询条件：条件正确才会保存，弹窗保持打开，地图随即按新条件更新。
+   * 数据库源图层按新条件重新查询数据源（能取回加载时被截断的要素）；其余图层只在已加载的数据上过滤。
+   */
+  const applyQuery = async (): Promise<void> => {
+    if (!whereDirty || applying) return
+    setApplying(true)
     setErr('')
     try {
-      const trimmed = whereExpr.trim()
       const res = await fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          id: layer.id,
-          action: 'update-props',
-          where: trimmed || null,
-        }),
+        body: JSON.stringify(meta?.reloadable
+          ? { id: layer.id, action: 'reload', where: whereExpr.trim() || null }
+          : { id: layer.id, action: 'update-props', where: whereExpr.trim() || null }),
       })
-      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string }
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; where?: string }
       if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
-      showFileEntryToast('ok', t('settings.saved'), 2500)
+      setSavedWhere(body.where || DEFAULT_QUERY)
+      setWhereExpr(body.where || DEFAULT_QUERY)
+      // 重新读取元数据，让「源」页的要素数和过滤后数量跟着更新（读失败不影响已应用的结果）
+      const latest = await fetchMeta(layer.id).catch(() => undefined)
+      if (latest) {
+        setSavedWhere(latest.where || DEFAULT_QUERY)
+        setWhereExpr(latest.where || DEFAULT_QUERY)
+      }
+      showFileEntryToast('ok', body.message ?? t('layerProps.whereApplied'), 3000)
       onUpdated()
-      onClose()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
-      setSaving(false)
+      setApplying(false)
     }
   }
 
-  const hasGeneralChanges = (nameDirty && editName.trim() && editName.trim() !== (meta?.name ?? ''))
-    || (editVisible !== layer.visible)
-    || (meta != null && editSelectable !== meta.selectable)
-    || (meta != null && editShowLegend !== meta.showLegend)
+  /** 关闭查询页：查询条件只能通过「应用」保存；改了条件还没应用时，提示先应用。 */
+  const saveQuery = (): void => {
+    if (whereDirty) {
+      setErr(t('layerProps.whereApplyFirst'))
+      return
+    }
+    onClose()
+  }
 
   return (
     <div
@@ -305,42 +333,118 @@ export function LayerPropertiesModal({
           </button>
         </div>
 
-        <div className={styles.tile3dSeg} style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }} role="tablist">
-          {tabs.map((tb) => (
-            <button
-              key={tb}
-              type="button"
-              role="tab"
-              aria-selected={tab === tb}
-              className={`${styles.tile3dSegBtn}${tab === tb ? ` ${styles.tile3dSegBtnActive}` : ''}`}
-              onClick={() => setTab(tb)}
-            >
-              {tb === 'general'
-                ? t('layerProps.tabGeneral')
-                : tb === 'source'
-                  ? `${t('layerProps.tabSource')} (${meta?.fields.length ?? 0})`
-                  : tb === 'display'
-                    ? t('layerProps.tabDisplay')
+        {tabs.length > 1 && (
+          <div className={styles.tile3dSeg} style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }} role="tablist">
+            {tabs.map((tb) => (
+              <button
+                key={tb}
+                type="button"
+                role="tab"
+                aria-selected={tab === tb}
+                className={`${styles.tile3dSegBtn}${tab === tb ? ` ${styles.tile3dSegBtnActive}` : ''}`}
+                onClick={() => setTab(tb)}
+              >
+                {tb === 'general'
+                  ? t('layerProps.tabGeneral')
+                  : tb === 'data'
+                    ? t('layerProps.sectionData')
                     : t('layerProps.tabQuery')}
-            </button>
-          ))}
-        </div>
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading && <div className={styles.tile3dHint}>{t('attr.loading')}</div>}
 
-        {/* ---- 常规页 ---- */}
+        {/* ---- 常规页：显示（置顶）→ 常规项 ---- */}
         {!loading && meta && tab === 'general' && (
           <div className={styles.layerPropsGrid}>
-            <div className={styles.layerPropsRow}>
-              <span>{t('layerProps.name')}</span>
-              <input
-                type="text"
-                className={styles.saveNameInput}
-                value={editName}
-                maxLength={120}
-                onChange={(e) => { setEditName(e.target.value); setNameDirty(true) }}
-              />
+            <div className={styles.layerPropsSubCard}>
+              <div className={styles.layerPropsSubTitle}>{t('layerProps.tabDisplay')}</div>
+              {/* 矢量层整体不透明度：名称与调节条同一行；说明文字解释它与样式里的填充透明度叠加 */}
+              {isVector && (
+                <>
+                  <label className={styles.layerPropsSliderRow}>
+                    <span className={styles.layerPropsSliderLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={opacity}
+                      onChange={(e) => setOpacity(Number(e.target.value))}
+                    />
+                  </label>
+                  <div className={styles.tile3dHint}>{t(opacityHintKey)}</div>
+                </>
+              )}
+              {isRaster && (
+                <label className={styles.layerPropsSliderRow}>
+                  <span className={styles.layerPropsSliderLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    value={opacity}
+                    onChange={(e) => setOpacity(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {isTile3d && (
+                <>
+                  <label className={styles.layerPropsSliderRow}>
+                    <span className={styles.layerPropsSliderLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
+                    <input type="range" min={0.05} max={1} step={0.05} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} />
+                  </label>
+                  <div className={styles.layerPropsPair}>
+                    <label className={styles.saveNameField}>
+                      <span className={styles.saveNameLabel}>{t('tile3d.zOffsetLabel')}</span>
+                      <input type="number" className={styles.saveNameInput} value={zOffset} onChange={(e) => setZOffset(e.target.value)} />
+                    </label>
+                    <label className={styles.saveNameField}>
+                      <span className={styles.saveNameLabel}>{t('tile3d.pointSizeLabel')}</span>
+                      <input type="number" min={0.5} max={24} step={0.5} className={styles.saveNameInput} value={pointSize} onChange={(e) => setPointSize(e.target.value)} />
+                    </label>
+                  </div>
+                </>
+              )}
+              {/* 可见范围（min/max zoom）—— 矢量层与栅格层；最小与最大同一行、等宽。3D Tiles 不支持，不显示 */}
+              {!isTile3d && (
+                <>
+                  <div className={styles.layerPropsPair}>
+                    <label className={styles.saveNameField}>
+                      <span className={styles.saveNameLabel}>{t('layerProps.zoomMin')}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={24}
+                        step={1}
+                        className={styles.saveNameInput}
+                        value={zoomMin}
+                        placeholder="0"
+                        onChange={(e) => setZoomMin(e.target.value)}
+                      />
+                    </label>
+                    <label className={styles.saveNameField}>
+                      <span className={styles.saveNameLabel}>{t('layerProps.zoomMax')}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={24}
+                        step={1}
+                        className={styles.saveNameInput}
+                        value={zoomMax}
+                        placeholder="24"
+                        onChange={(e) => setZoomMax(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className={styles.tile3dHint}>{t('layerProps.zoomRangeHint')}</div>
+                </>
+              )}
             </div>
+
             <div className={styles.layerPropsRow}>
               <span>{t('layerProps.visible')}</span>
               <label className={styles.saveNameField} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -379,9 +483,30 @@ export function LayerPropertiesModal({
           </div>
         )}
 
-        {/* ---- 源页（矢量层） ---- */}
-        {!loading && meta && tab === 'source' && (
+        {/* ---- 数据页：数据 + 字段（只读） ---- */}
+        {!loading && meta && tab === 'data' && (
           <div className={styles.layerPropsGrid}>
+            {/* 数据 */}
+            <div className={styles.layerPropsSubCard}>
+              <div className={styles.layerPropsSubTitle}>{t('layerProps.sectionData')}</div>
+              <div className={styles.layerPropsRow}>
+                <span>{t('layerProps.sourceName')}</span>
+                <code className={styles.layerPropsBreak}>{meta.sourceName ?? '—'}</code>
+              </div>
+            {(meta.raster?.url || meta.tile3d) && (
+              <div className={styles.layerPropsRow}>
+                <span>{t('layerProps.source')}</span>
+                <code className={styles.layerPropsBreak}>{meta.raster?.url ?? meta.tile3d?.sourcePath ?? meta.tile3d?.url}</code>
+              </div>
+            )}
+            {(meta.sourcePath || meta.tile3d?.sourcePath) && (
+              <div className={styles.layerPropsRow}>
+                <span>{t('layerProps.sourcePath')}</span>
+                <code className={styles.layerPropsBreak} title={meta.sourcePath ?? meta.tile3d?.sourcePath}>
+                  {meta.sourcePath ?? meta.tile3d?.sourcePath}
+                </code>
+              </div>
+            )}
             <div className={styles.layerPropsRow}><span>{t('layerProps.source')}</span><code>{meta.source}</code></div>
             <div className={styles.layerPropsRow}><span>{t('layerProps.origin')}</span><span>{meta.origin}</span></div>
             <div className={styles.layerPropsRow}>
@@ -416,7 +541,11 @@ export function LayerPropertiesModal({
               </div>
             )}
 
-            {/* 字段表（合并自原独立页签） */}
+            </div>
+
+            {/* 字段 */}
+            <div className={styles.layerPropsSubCard}>
+              <div className={styles.layerPropsSubTitle}>{t('layerProps.sectionFields')} ({meta.fields.length})</div>
             <div className={styles.layerPropsTableWrap}>
               {meta.fields.length === 0 ? (
                 <div className={styles.tile3dHint}>{t('attr.empty')}</div>
@@ -441,128 +570,28 @@ export function LayerPropertiesModal({
                 </table>
               )}
             </div>
+            </div>
           </div>
         )}
 
-        {/* ---- 显示页（栅格 / 3D Tiles / 矢量可见范围） ---- */}
-        {!loading && meta && tab === 'display' && (
-          <div className={styles.layerPropsGrid}>
-            {(meta.raster?.url || meta.tile3d) && (
-              <div className={styles.layerPropsRow}>
-                <span>{t('layerProps.source')}</span>
-                <code className={styles.layerPropsBreak}>{meta.raster?.url ?? meta.tile3d?.sourcePath ?? meta.tile3d?.url}</code>
-              </div>
-            )}
-            {/* 矢量层整体不透明度：按图层类型给出文案，说明它与样式里的填充透明度叠加 */}
-            {isVector && (
-              <>
-                <label className={styles.saveNameField} style={{ marginTop: 6 }}>
-                  <span className={styles.saveNameLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
-                  <input
-                    type="range"
-                    min={0.05}
-                    max={1}
-                    step={0.05}
-                    value={opacity}
-                    onChange={(e) => setOpacity(Number(e.target.value))}
-                  />
-                </label>
-                <div className={styles.tile3dHint}>{t(opacityHintKey)}</div>
-              </>
-            )}
-            {isRaster && (
-              <label className={styles.saveNameField} style={{ marginTop: 6 }}>
-                <span className={styles.saveNameLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  value={opacity}
-                  onChange={(e) => setOpacity(Number(e.target.value))}
-                />
-              </label>
-            )}
-            {isTile3d && (
-              <div className={styles.tile3dRow2} style={{ marginTop: 6 }}>
-                <label className={styles.saveNameField}>
-                  <span className={styles.saveNameLabel}>{t('tile3d.zOffsetLabel')}</span>
-                  <input type="number" className={styles.saveNameInput} value={zOffset} onChange={(e) => setZOffset(e.target.value)} />
-                </label>
-                <label className={styles.saveNameField}>
-                  <span className={styles.saveNameLabel}>{t('tile3d.pointSizeLabel')}</span>
-                  <input type="number" min={0.5} max={24} step={0.5} className={styles.saveNameInput} value={pointSize} onChange={(e) => setPointSize(e.target.value)} />
-                </label>
-                <label className={styles.saveNameField}>
-                  <span className={styles.saveNameLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
-                  <input type="range" min={0.05} max={1} step={0.05} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} />
-                </label>
-              </div>
-            )}
-            {/* 可见范围（min/max zoom）—— 矢量层与栅格层；3D Tiles 不支持，不显示 */}
-            {!isTile3d && (
-              <>
-                <div className={styles.tile3dRow2} style={{ marginTop: isVector ? 8 : 12 }}>
-                  <label className={styles.saveNameField}>
-                    <span className={styles.saveNameLabel}>{t('layerProps.zoomMin')}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={24}
-                      step={1}
-                      className={styles.saveNameInput}
-                      value={zoomMin}
-                      placeholder="0"
-                      onChange={(e) => setZoomMin(e.target.value)}
-                    />
-                  </label>
-                  <label className={styles.saveNameField}>
-                    <span className={styles.saveNameLabel}>{t('layerProps.zoomMax')}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={24}
-                      step={1}
-                      className={styles.saveNameInput}
-                      value={zoomMax}
-                      placeholder="24"
-                      onChange={(e) => setZoomMax(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <div className={styles.tile3dHint}>{t('layerProps.zoomRangeHint')}</div>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* ---- 查询页（定义查询表达式） ---- */}
+        {/* ---- 查询页（查询条件，与「添加数据库源」的可选设置共用构造器） ---- */}
         {!loading && meta && tab === 'query' && (
           <div className={styles.layerPropsGrid}>
-            <label className={styles.saveNameField} style={{ marginTop: 0 }}>
-              <span className={styles.saveNameLabel}>{t('layerProps.whereLabel')}</span>
-              <textarea
-                className={styles.saveNameInput}
-                style={{ minHeight: 80, resize: 'vertical', fontFamily: 'monospace', fontSize: 13 }}
-                value={whereExpr}
-                placeholder={t('layerProps.wherePlaceholder')}
-                maxLength={4096}
-                onChange={(e) => setWhereExpr(e.target.value)}
-              />
-            </label>
-            <div className={styles.tile3dHint} style={{ marginTop: 4 }}>
-              {t('layerProps.whereHint')}
-            </div>
-            {whereExpr.trim() && (
-              <button
-                type="button"
-                className={styles.projectModalBtn}
-                onClick={() => setWhereExpr('')}
-                style={{ marginTop: 4 }}
-              >
-                {t('layerProps.whereClear')}
-              </button>
-            )}
+            <SqlWhereBuilder
+              value={whereExpr}
+              onChange={setWhereExpr}
+              fields={meta.fields}
+              t={t}
+              placeholder={t('layerProps.wherePlaceholder')}
+              hint={t('layerProps.whereHint')}
+              maxLength={4096}
+              maxFieldChips={60}
+              clearTo={DEFAULT_QUERY}
+              onSubmit={() => void applyQuery()}
+              onApply={() => void applyQuery()}
+              applyDisabled={!whereDirty}
+              applyBusy={applying}
+            />
           </div>
         )}
 
@@ -576,18 +605,8 @@ export function LayerPropertiesModal({
             <button
               type="button"
               className={`${styles.projectModalBtn} ${styles.projectModalBtnPrimary}`}
-              disabled={saving || !hasGeneralChanges}
-              onClick={() => void saveGeneral()}
-            >
-              {saving ? t('settings.saving') : t('settings.save')}
-            </button>
-          )}
-          {tab === 'display' && (
-            <button
-              type="button"
-              className={`${styles.projectModalBtn} ${styles.projectModalBtnPrimary}`}
               disabled={saving}
-              onClick={() => void saveDisplay()}
+              onClick={() => void saveGeneralPage()}
             >
               {saving ? t('settings.saving') : t('settings.save')}
             </button>
@@ -596,8 +615,8 @@ export function LayerPropertiesModal({
             <button
               type="button"
               className={`${styles.projectModalBtn} ${styles.projectModalBtnPrimary}`}
-              disabled={saving}
-              onClick={() => void saveQuery()}
+              disabled={saving || applying}
+              onClick={saveQuery}
             >
               {saving ? t('settings.saving') : t('settings.save')}
             </button>

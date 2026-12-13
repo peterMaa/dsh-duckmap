@@ -10,10 +10,11 @@ import { AddDatabaseModal } from './AddDatabaseModal.js'
 import { LayerExportModal } from './LayerExportModal.js'
 import { LayerPropertiesModal } from './LayerPropertiesModal.js'
 import { prefillComposerDraft } from './composer-prefill.js'
-import { isRgisZipBytes } from '../map-style-presets.js'
+import { hideHostSidebar, setChatMinimized, showHostSidebar, useChatMinimized, useHostSidebarCollapsed } from './gis-layout-store.js'
+import { defaultVisualStyle, isRgisZipBytes, pickDefaultLabelField } from '../map-style-presets.js'
 import { gcj02ToWgs84 } from '../crs-gcj02.js'
 import type { BaseMapDef } from '../basemaps.js'
-import type { DisplayMode, LayerGroup, LayerSummary } from './gis-types.js'
+import type { DisplayMode, LayerGroup, LayerSummary, LayerVisualStyle } from './gis-types.js'
 import type { WebgisT } from './webgis-i18n.js'
 
 /** DrawToolbar（draw 懒 chunk）的 props（镜像自 DrawToolbar.tsx 实际签名）。 */
@@ -52,8 +53,99 @@ function fmtCount(n: number, t: WebgisT): string {
   return String(n)
 }
 
+/** 图层状态栏的几何类型：归并为点、线、面三类（按点线面排序、去重）；无法归类的类型原样保留。 */
+function simpleGeometryTypes(types: string[], t: WebgisT): string {
+  const out: string[] = []
+  const add = (re: RegExp, key: 'layer.geomPoint' | 'layer.geomLine' | 'layer.geomPolygon'): void => {
+    if (types.some((ty) => re.test(ty))) out.push(t(key))
+  }
+  add(/^Multi?Point$/, 'layer.geomPoint')
+  add(/^Multi?LineString$/, 'layer.geomLine')
+  add(/^Multi?Polygon$/, 'layer.geomPolygon')
+  for (const ty of types) {
+    if (!/^Multi?(Point|LineString|Polygon)$/.test(ty) && !out.includes(ty)) out.push(ty)
+  }
+  return out.join('/')
+}
+
 /** 面板默认位置（位于左侧 36px 控件轨右侧 10px，顶边与 NavigationControl 严格 12px 齐平）。 */
 const PANEL_POS_DEFAULT = { x: 58, y: 12 }
+
+/** 主程序图标表里的图标名称。 */
+type HostIconName = 'panel-left-outline' | 'fullscreen-outline'
+
+/** 右键菜单「显示标注」可调整的三项标注设置。 */
+type LabelStylePatch = Partial<Pick<LayerVisualStyle, 'showLabels' | 'labelField' | 'labelSize'>>
+
+const LABEL_PATCH_KEYS: Array<keyof LabelStylePatch> = ['showLabels', 'labelField', 'labelSize']
+
+function labelPatchMatches(style: LayerVisualStyle, patch: LabelStylePatch): boolean {
+  return LABEL_PATCH_KEYS.every((k) => patch[k] === undefined || style[k] === patch[k])
+}
+
+/** 图层当前的完整样式；没有样式时按图层默认色生成（与符号系统抽屉的初始值一致）。 */
+function resolveLayerStyle(layer: LayerSummary): LayerVisualStyle {
+  const detected = pickDefaultLabelField(layer.labelFields)
+  if (layer.visualStyle) {
+    return {
+      ...layer.visualStyle,
+      ...(layer.visualStyle.labelField ? {} : detected ? { labelField: detected } : {}),
+    }
+  }
+  return defaultVisualStyle({
+    strokeColor: layer.color,
+    fillColor: layer.fillColor ?? layer.color,
+    strokeWidth: layer.pointStrokeWidth,
+    labelField: detected,
+  })
+}
+
+/**
+ * 主程序原生图标：直接引用主程序图标表里的符号（16 像素），与主界面左上角按钮里的图标相同。
+ * 图标表尚未载入时，先用形状相近的线条代替。
+ */
+function HostIcon({ name }: { name: HostIconName }): JSX.Element {
+  const symbolId = `dsw-icon-${name}-regular`
+  if (typeof document !== 'undefined' && document.getElementById(symbolId)) {
+    return (
+      <svg width="16" height="16" aria-hidden="true">
+        <use href={`#${symbolId}`} />
+      </svg>
+    )
+  }
+  return name === 'panel-left-outline' ? (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="13" height="13" rx="1" />
+      <path d="M5.5 1.5V14.5" />
+    </svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+      <path d="M6.5 1.5H3.5A2 2 0 0 0 1.5 3.5V6.5" />
+      <path d="M1.5 9.5V12.5A2 2 0 0 0 3.5 14.5H6.5" />
+      <path d="M9.5 14.5H12.5A2 2 0 0 0 14.5 12.5V9.5" />
+      <path d="M14.5 6.5V3.5A2 2 0 0 0 12.5 1.5H9.5" />
+    </svg>
+  )
+}
+
+/** DuckMap 标志（黄色定位标里有一只鸭子），与品牌图标 duckmap-mark.svg 相同。 */
+function DuckMapMark(): JSX.Element {
+  return (
+    <svg
+      className={styles.duckMapMark}
+      width="14"
+      height="18"
+      viewBox="0 0 240 300"
+      aria-hidden="true"
+    >
+      <path
+        fill="#FFC83D"
+        fillRule="evenodd"
+        d="M32.93,177.22 A110,110 0 1 1 207.07,177.22 L120,290 Z M142.5,96.3 A55,55 0 1 0 131.3,137.9 C154,144 178,145 198,142 C212,140 212,110 198,108 C178,104 158,99 142.5,96.3 Z M111,90 A9,9 0 1 0 93,90 A9,9 0 1 0 111,90 Z"
+      />
+    </svg>
+  )
+}
 
 /** 图层折叠悬浮图标：三层堆叠的图层符号。 */
 function LayersIcon(): JSX.Element {
@@ -76,6 +168,8 @@ function LayersIcon(): JSX.Element {
 export function LayerPanel(props: {
   layers: LayerSummary[]
   layerGroups?: LayerGroup[]
+  /** 地图名称：打开的工程文件名或保存时输入的名称；未保存时为空。 */
+  mapName?: string | null
   layerClipboard?: { hasItem: boolean; name?: string; mode?: DisplayMode }
   selectionByLayer?: Record<string, { rowIndices?: number[]; totalCount: number }>
   sessionId?: string
@@ -109,6 +203,10 @@ export function LayerPanel(props: {
   const [busy, setBusy] = useState(false)
   /** 清空所有图层二次确认弹框开关。 */
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  /** DSH 主程序的左侧任务栏是否收起（收起时标题行才显示「显示左侧栏」按钮）。 */
+  const sidebarCollapsed = useHostSidebarCollapsed()
+  /** 对话列是否已最小化（地图全屏）。 */
+  const chatMinimized = useChatMinimized()
   /** 「保存」弹框开关与用户输入的项目名称。 */
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const [saveProjectName, setSaveProjectName] = useState('')
@@ -240,6 +338,10 @@ export function LayerPanel(props: {
   /** 右键菜单：目标图层 + 光标坐标。 */
   const [menu, setMenu] = useState<{ layer: LayerSummary; x: number; y: number } | null>(null)
   const [groupSubmenuOpen, setGroupSubmenuOpen] = useState(false)
+  /** 右键菜单「显示标注」子菜单是否展开。 */
+  const [labelsSubmenuOpen, setLabelsSubmenuOpen] = useState(false)
+  /** 标注设置的乐观回显：点击后立即按意图显示，服务器回显一致后清除。 */
+  const [labelStyleOverride, setLabelStyleOverride] = useState<Record<string, LabelStylePatch>>({})
   const [groupMenu, setGroupMenu] = useState<{ group: LayerGroup; x: number; y: number } | null>(null)
   const [dropGroupId, setDropGroupId] = useState<string | null>(null)
   const [exportLayer, setExportLayer] = useState<LayerSummary | null>(null)
@@ -285,6 +387,18 @@ export function LayerPanel(props: {
       for (const [id, v] of Object.entries(prev)) {
         const layer = props.layers.find((l) => l.id === id)
         if (!layer || layer.visible !== v) next[id] = v
+      }
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next
+    })
+  }, [props.layers])
+
+  // 标注设置的乐观值：服务器回显一致后移除；图层已不在列表里时也移除。
+  useEffect(() => {
+    setLabelStyleOverride((prev) => {
+      const next: Record<string, LabelStylePatch> = {}
+      for (const [id, patch] of Object.entries(prev)) {
+        const layer = props.layers.find((l) => l.id === id)
+        if (layer && !labelPatchMatches(resolveLayerStyle(layer), patch)) next[id] = patch
       }
       return Object.keys(next).length === Object.keys(prev).length ? prev : next
     })
@@ -433,9 +547,9 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 打开保存工程弹框：默认预填顶层图层名或 DuckMap项目。 */
+  /** 打开保存工程弹框：默认预填当前地图名称，没有时取最上层图层名或 DuckMap项目。 */
   const openSaveDialog = (): void => {
-    const topName = props.layers[props.layers.length - 1]?.name?.trim()
+    const topName = props.mapName?.trim() || props.layers[props.layers.length - 1]?.name?.trim()
     setSaveProjectName(topName || 'DuckMap项目')
     setSaveDialogOpen(true)
   }
@@ -577,6 +691,7 @@ export function LayerPanel(props: {
     for (const l of props.layers) {
       void action({ id: l.id, action: 'remove' })
     }
+    void action({ action: 'set-map-name', name: null })
     setClearConfirmOpen(false)
   }
 
@@ -688,6 +803,7 @@ export function LayerPanel(props: {
   const closeMenu = (): void => {
     setMenu(null)
     setGroupSubmenuOpen(false)
+    setLabelsSubmenuOpen(false)
   }
   const openGroupMenu = (e: ReactMouseEvent<HTMLElement>, group: LayerGroup): void => {
     e.preventDefault()
@@ -792,6 +908,7 @@ export function LayerPanel(props: {
         }}
         title={props.t('layer.panelIconTitle')}
       >
+        <DuckMapMark />
         <LayersIcon />
         <span>{props.t('layer.panelToggle', { n: String(props.layers.length) })}</span>
         <span className={styles.layerPanelPillArrow} aria-hidden="true">▸</span>
@@ -821,6 +938,7 @@ export function LayerPanel(props: {
           }}
         >
           <div className={styles.layerPanelHead} onPointerDown={startDrag} title={props.t('layer.panelDragTitle')}>
+          <div className={styles.layerPanelTitleRow}>
             <button
               className={styles.layerPanelToggle}
               onClick={() => {
@@ -836,8 +954,45 @@ export function LayerPanel(props: {
               title={props.t('layer.collapseIconTitle')}
             >
               <span className={styles.layerPanelToggleArrow} aria-hidden="true">▴</span>
-              <span>{props.t('layer.panelToggle', { n: String(props.layers.length) })}</span>
+              <DuckMapMark />
+              <span className={styles.layerPanelTitleName}>{props.mapName || props.t('layer.unsavedMap')}</span>
             </button>
+            {/* 显示左侧栏：只在 DSH 左侧任务栏收起时出现，样式与图标沿用主程序自己的按钮 */}
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className={styles.layerChromeBtn}
+                title={props.t('layer.showSidebar')}
+                aria-label={props.t('layer.showSidebar')}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  if (!showHostSidebar()) showFileEntryToast('fail', props.t('layer.showSidebarFailed'), 4000)
+                }}
+              >
+                <HostIcon name="panel-left-outline" />
+              </button>
+            )}
+            {/* 地图全屏：收起 DSH 左侧任务栏并最小化对话列；再点一次恢复 */}
+            <button
+              type="button"
+              className={styles.layerChromeBtn}
+              title={props.t(chatMinimized ? 'layer.fullscreenExit' : 'layer.fullscreen')}
+              aria-label={props.t(chatMinimized ? 'layer.fullscreenExit' : 'layer.fullscreen')}
+              aria-pressed={chatMinimized}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (chatMinimized) {
+                  setChatMinimized(false)
+                  if (!showHostSidebar()) showFileEntryToast('fail', props.t('layer.showSidebarFailed'), 4000)
+                } else {
+                  if (!hideHostSidebar()) showFileEntryToast('fail', props.t('layer.hideSidebarFailed'), 4000)
+                  setChatMinimized(true)
+                }
+              }}
+            >
+              <HostIcon name="fullscreen-outline" />
+            </button>
+          </div>
             <div className={styles.layerPanelHeadActions}>
               <button
                 type="button"
@@ -899,15 +1054,6 @@ export function LayerPanel(props: {
               >
                 {props.t('project.saveBtn')}
               </button>
-              <button
-                className={styles.layerActionBtn}
-                onClick={() => clickIfNotDragged(() => setClearConfirmOpen(true))}
-                disabled={busy || props.layers.length === 0}
-                title={props.t('layer.clearTitle')}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                {props.t('layer.clearBtn')}
-              </button>
             </div>
             <input
               ref={projectFileRef}
@@ -923,6 +1069,11 @@ export function LayerPanel(props: {
               hidden
               onChange={(e) => void onFileChange(e)}
             />
+          </div>
+          <div className={styles.layerSubCard}>
+          <div className={styles.layerSubCardHead}>
+            <span>{props.t('layer.layersLabel')}</span>
+            <span className={styles.layerCountBadge}>{props.layers.length}</span>
           </div>
           <div
             className={styles.layerList}
@@ -1020,10 +1171,28 @@ export function LayerPanel(props: {
                         </>
                       ) : (
                         <>
-                          {props.t('layer.featureCount', { n: String(l.featureCount) })}
-                          {l.materialized === false && l.totalCount != null ? props.t('layer.sampledMeta', { total: fmtCount(l.totalCount, props.t) }) : ''}
-                          {' · '}{l.geometryTypes.join('/')}
+                          {l.where && l.filteredCount != null
+                            ? props.t('layer.featureCountFiltered', {
+                                x: String(l.filteredCount),
+                                y: String(l.totalCount ?? l.featureCount),
+                              })
+                            : <>
+                                {props.t('layer.featureCount', { n: String(l.featureCount) })}
+                                {l.materialized === false && l.totalCount != null ? props.t('layer.sampledMeta', { total: fmtCount(l.totalCount, props.t) }) : ''}
+                              </>}
+                          {/* 状态标记统一排在要素数量之后、图层类型之前；图层类型固定在最后 */}
+                          {l.where && <span className={styles.layerModeBadge}>{props.t('layer.filtered')}</span>}
+                          {l.zoomRange && (l.zoomRange.min != null || l.zoomRange.max != null) && (
+                            <span className={styles.layerModeBadge}>
+                              {props.t('layer.zoomRangeMeta', {
+                                min: String(l.zoomRange.min ?? 0),
+                                max: String(l.zoomRange.max ?? 24),
+                              })}
+                            </span>
+                          )}
                           {l.mode === 'trips' && <span className={styles.layerModeBadge}>Trips</span>}
+                          {l.selectable === false && <span className={styles.layerModeBadge}>{props.t('layer.selectableOff')}</span>}
+                          {' · '}{simpleGeometryTypes(l.geometryTypes, props.t)}
                         </>
                       )}
                     </div>
@@ -1124,6 +1293,7 @@ export function LayerPanel(props: {
               )
             })()}
           </div>
+          </div>
           <span
             className={`${styles.layerResizeHandle} ${styles.layerResizeRight}`}
             title={props.t('layer.panelResizeTitle')}
@@ -1190,6 +1360,19 @@ export function LayerPanel(props: {
               }}
             >
               {props.t('layer.openMedia')}
+            </button>
+            <div className={styles.layerMenuDivider} />
+            <button
+              type="button"
+              className={`${styles.layerMenuItem} ${styles.layerMenuItemDanger}`}
+              disabled={busy || props.layers.length === 0}
+              title={props.t('layer.clearTitle')}
+              onClick={() => {
+                setOpenMenuPos(null)
+                setClearConfirmOpen(true)
+              }}
+            >
+              {props.t('layer.clearBtn')}
             </button>
           </div>
         </div>
@@ -1319,12 +1502,38 @@ export function LayerPanel(props: {
         </div>
       )}
       {menu && (() => {
-        const l = menu.layer
+        // 取图层列表里的最新数据（菜单打开期间修改标注设置后，菜单里的控件要跟着更新）
+        const l = props.layers.find((x) => x.id === menu.layer.id) ?? menu.layer
         const isTile3d = l.mode === 'tile3d'
         const isRaster = l.mode === 'raster'
         const isVector = !isTile3d && !isRaster
         const canPaste = Boolean(props.layerClipboard?.hasItem)
         const groups = props.layerGroups ?? []
+
+        // 「显示标注」：与原符号系统里的地名标签设置相同
+        const labelFields = l.labelFields ?? []
+        const labelsDisabled = (l.renderer === 'deck' && l.dataFormat === 'arrow') || labelFields.length === 0
+        const labelsHint = l.renderer === 'deck' && l.dataFormat === 'arrow'
+          ? props.t('style.labelsDisabledBig')
+          : labelFields.length === 0
+            ? props.t('style.labelsNoFields')
+            : ''
+        const baseStyle = resolveLayerStyle(l)
+        const labelOverride = labelStyleOverride[l.id]
+        const labelStyle = labelOverride ? { ...baseStyle, ...labelOverride } : baseStyle
+        const labelsOn = Boolean(labelStyle.showLabels) && !labelsDisabled
+        const activeLabelField = labelStyle.labelField && labelFields.includes(labelStyle.labelField)
+          ? labelStyle.labelField
+          : (pickDefaultLabelField(labelFields) ?? '')
+        const setLabelStyle = (patch: LabelStylePatch): void => {
+          setLabelStyleOverride((prev) => ({ ...prev, [l.id]: { ...(prev[l.id] ?? {}), ...patch } }))
+          void action({ id: l.id, action: 'set-style', visualStyle: { ...labelStyle, ...patch } })
+        }
+        const toggleLabels = (): void => {
+          if (labelsDisabled) return
+          const field = activeLabelField
+          setLabelStyle({ showLabels: !labelsOn, ...(field ? { labelField: field } : {}) })
+        }
         return (
           <div
             className={styles.layerMenuOverlay}
@@ -1380,6 +1589,76 @@ export function LayerPanel(props: {
                   >
                     {props.t('layer.symbology')}
                   </button>
+                  <div
+                    className={styles.layerMenuSubWrap}
+                    onMouseEnter={() => {
+                      setLabelsSubmenuOpen(true)
+                      setGroupSubmenuOpen(false)
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={`${styles.layerMenuItem} ${styles.layerMenuItemSplit}`}
+                      aria-expanded={labelsSubmenuOpen}
+                      onClick={() => setLabelsSubmenuOpen((v) => !v)}
+                    >
+                      <span className={styles.layerMenuItemSplit}>
+                        <span>{props.t('layer.showLabels')}</span>
+                        {labelsOn && <span aria-hidden="true">✓</span>}
+                      </span>
+                      <span aria-hidden="true">▸</span>
+                    </button>
+                    {labelsSubmenuOpen && (
+                      <div className={`${styles.layerSubmenu} ${styles.layerSubmenuLabels}`}>
+                        <div className={styles.styleRow}>
+                          <span className={styles.styleRowLabel}>{props.t('style.showLabels')}</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={labelsOn}
+                            disabled={labelsDisabled}
+                            className={`${styles.styleSwitch}${labelsOn ? ` ${styles.styleSwitchOn}` : ''}`}
+                            onClick={toggleLabels}
+                          >
+                            <span className={styles.styleSwitchThumb} />
+                          </button>
+                        </div>
+                        {labelsHint && <div className={styles.styleHint}>{labelsHint}</div>}
+                        <div className={styles.styleRow}>
+                          <label className={styles.styleRowLabel} htmlFor={`layer-label-field-${l.id}`}>
+                            {props.t('style.labelField')}
+                          </label>
+                          <select
+                            id={`layer-label-field-${l.id}`}
+                            className={styles.styleSelect}
+                            value={activeLabelField}
+                            disabled={labelsDisabled}
+                            onChange={(e) => setLabelStyle({ labelField: e.target.value })}
+                          >
+                            {labelFields.map((f) => (
+                              <option key={f} value={f}>{f}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className={styles.styleRow}>
+                          <span className={styles.styleRowLabel}>{props.t('style.labelSize')}</span>
+                          <div className={styles.styleSegGroup} role="group" aria-label={props.t('style.labelSize')}>
+                            {(['sm', 'md', 'lg'] as const).map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                className={`${styles.styleSegBtn}${labelStyle.labelSize === sz ? ` ${styles.styleSegBtnActive}` : ''}`}
+                                onClick={() => setLabelStyle({ labelSize: sz })}
+                                aria-pressed={labelStyle.labelSize === sz}
+                              >
+                                {props.t(sz === 'sm' ? 'style.sizeSm' : sz === 'md' ? 'style.sizeMd' : 'style.sizeLg')}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -1430,7 +1709,10 @@ export function LayerPanel(props: {
 
               <div
                 className={styles.layerMenuSubWrap}
-                onMouseEnter={() => setGroupSubmenuOpen(true)}
+                onMouseEnter={() => {
+                  setGroupSubmenuOpen(true)
+                  setLabelsSubmenuOpen(false)
+                }}
                 onMouseLeave={() => setGroupSubmenuOpen(false)}
               >
                 <button
@@ -1631,6 +1913,8 @@ export function LayerPanel(props: {
               onChange={(e) => setNameModal((m) => (m ? { ...m, value: e.target.value } : m))}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setNameModal(null)
+                // 输入法组字时的回车是确认候选词，不提交
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                 if (e.key === 'Enter' && nameModal.value.trim()) void submitNameModal()
               }}
             />
@@ -1661,6 +1945,7 @@ export function LayerPanel(props: {
       <LayerPropertiesModal
         layer={propsLayer}
         sessionId={props.sessionId}
+        selectionByLayer={props.selectionByLayer}
         t={props.t}
         onClose={() => setPropsLayer(null)}
         onUpdated={() => props.onRefreshState?.()}
@@ -1699,6 +1984,8 @@ export function LayerPanel(props: {
                 onChange={(e) => setSaveProjectName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setSaveDialogOpen(false)
+                  // 输入法组字时的回车是确认候选词，不触发保存
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                   if (e.key === 'Enter' && saveProjectName.trim()) void saveToWorkspace()
                 }}
               />

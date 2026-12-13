@@ -6,7 +6,6 @@ import type {
   ChartSizeMode,
   ChartSymbolSpec,
   ChartSymbolType,
-  LabelSize,
   LayerSummary,
   LayerVisualStyle,
   StylePresetId,
@@ -28,12 +27,13 @@ import {
   sampleContinuousRamp,
 } from '../map-style-presets.js'
 import { sessionUrl } from './sessionUrl.js'
+import { DEFAULT_CLUSTER_TOLERANCE_M } from '../coincident-cluster.js'
 
 const PERSIST_DEBOUNCE_MS = 180
 /** 本地拖动/改色后的回显保护期，防止 1s 轮询在请求落盘前把控件弹回旧值。 */
 const LOCAL_GUARD_MS = 700
 
-type SymbologyMode = 'single' | 'graduated'
+type SymbologyMode = 'single' | 'graduated' | 'cluster'
 type GraduatedMethod = 'jenks' | 'quantile' | 'equal'
 
 /** 根据标签主色明度自动选对比度高的光晕色（浅字配深晕、深字配白晕）。 */
@@ -93,16 +93,18 @@ export interface StyleDrawerProps {
   onOptimisticThematic: (layerId: string, thematic: ThematicSpec | undefined) => void
   /** 乐观同步叠加图表符号配置（ChartSymbolSpec 或 undefined）。 */
   onOptimisticChart: (layerId: string, chart: ChartSymbolSpec | undefined) => void
+  /** 乐观同步聚合显示设置（开关 / 重合值）：立即用缓存数据重建气泡，不重拉数据。 */
+  onOptimisticCluster: (layerId: string, patch: { cluster?: boolean; clusterTolerance?: number }) => void
 }
 
 /**
  * 地图样式 / 符号系统右侧抽屉（全局唯一，与 AttributeDrawer 互斥）：
  * - 主要符号系统切换：单一符号（8 套预设 + 自定义色）/ 分级色彩（选字段、方法、分类数、8 套连续色带、反转色带、单级重改填充色）
- * - 通用边界、地名标签（自动探测 + 下拉切换字段）、标签大小、填充透明度、描边宽度
+ * - 通用边界、填充透明度、描边宽度（地名标注在图层面板右键菜单的「显示标注」里）
  * - 叠加图表符号（饼形 / 条形、多字段、按总和缩放或固定、4 种标注模式、背景与轮廓）
  */
 export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
-  const { layer, sessionId, t, onClose, onOptimisticStyle, onOptimisticThematic, onOptimisticChart } = props
+  const { layer, sessionId, t, onClose, onOptimisticStyle, onOptimisticThematic, onOptimisticChart, onOptimisticCluster } = props
   const isEn = t('meta.lang') === 'en'
   const labelFields = layer.labelFields ?? []
   const numericFields = layer.numericFields ?? []
@@ -111,6 +113,13 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const hasPoint = layer.geometryTypes.some((g) => g.includes('Point'))
   const hasLine = layer.geometryTypes.some((g) => g.includes('LineString'))
   const isLineOnly = hasLine && !hasPolygon && !hasPoint
+  // ---- 聚合显示（重合值归并）：纯点、maplibre、原始点模式的图层才可用 ----
+  const canCluster = layer.geometryTypes.length > 0
+    && layer.geometryTypes.every((g) => g === 'Point' || g === 'MultiPoint')
+    && layer.renderer !== 'deck'
+    && (layer.mode ?? 'points') === 'points'
+  /** 聚合显示当前开关（跟随图层摘要：乐观更新与 1s 轮询都会刷新这个 prop）。 */
+  const clusterOn = layer.cluster === true
 
   // ---- 单一符号与通用样式草稿 ----
   const [draft, setDraft] = useState<LayerVisualStyle>(() => resolveInitialStyle(layer))
@@ -118,6 +127,8 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const [mode, setMode] = useState<SymbologyMode>(() =>
     layer.thematic && layer.thematic.method !== 'category' ? 'graduated' : 'single',
   )
+  /** 主要符号系统展示态：聚合开启时第三张卡片激活（与单一/分级互斥）。 */
+  const activeMode: SymbologyMode = clusterOn ? 'cluster' : mode
   // ---- 分级色彩草稿状态 ----
   const [gradField, setGradField] = useState<string>(() => layer.thematic?.field || numericFields[0] || '')
   const [gradMethod, setGradMethod] = useState<GraduatedMethod>(() =>
@@ -139,6 +150,9 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   // ---- 叠加图表符号草稿 ----
   const [chartDraft, setChartDraft] = useState<ChartSymbolSpec | undefined>(() => layer.chartSymbol)
 
+  // ---- 聚合显示（重合值）草稿：跟随图层摘要回显，输入期本地保护 ----
+  const [tolDraft, setTolDraft] = useState<string>(() => String(layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M))
+
   const lastEditAtRef = useRef<number>(0)
   const lastChartEditAtRef = useRef<number>(0)
   const lastLayerIdRef = useRef<string>(layer.id)
@@ -147,6 +161,9 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   const pendingChartRef = useRef<{ layerId: string; chart: ChartSymbolSpec | null } | null>(null)
   const chartTimerRef = useRef<number | null>(null)
   const thematicReqSeq = useRef<number>(0)
+  const lastClusterEditAtRef = useRef<number>(0)
+  const pendingClusterRef = useRef<{ layerId: string; patch: { cluster?: boolean; clusterTolerance?: number } } | null>(null)
+  const clusterTimerRef = useRef<number | null>(null)
 
   const sendStylePersist = (layerId: string, style: LayerVisualStyle, clearThematic: boolean): void => {
     void fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
@@ -177,6 +194,40 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     })
   }
 
+  // ---- 聚合显示（重合值归并）提交：乐观更新（用缓存数据重建气泡）+ 落盘 update-props ----
+  const sendClusterPersist = (layerId: string, patch: { cluster?: boolean; clusterTolerance?: number }): void => {
+    void fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: layerId, action: 'update-props', ...patch }),
+    }).catch((err: unknown) => {
+      console.warn('[StyleDrawer] 保存聚合显示设置失败', err)
+    })
+  }
+
+  /** 开关是离散动作：立即乐观重建 + 落盘，无需防抖。 */
+  const applyCluster = (patch: { cluster?: boolean; clusterTolerance?: number }): void => {
+    onOptimisticCluster(layer.id, patch)
+    sendClusterPersist(layer.id, patch)
+  }
+
+  /** 重合值输入：防抖 180ms 提交，连续敲键盘只触发一次气泡重建与一次落盘。 */
+  const commitTolerance = (raw: string): void => {
+    const n = Math.round(Number(raw))
+    const tol = Number.isFinite(n) && n > 0 ? Math.max(1, Math.min(10_000, n)) : DEFAULT_CLUSTER_TOLERANCE_M
+    lastClusterEditAtRef.current = Date.now()
+    pendingClusterRef.current = { layerId: layer.id, patch: { cluster: true, clusterTolerance: tol } }
+    if (clusterTimerRef.current !== null) window.clearTimeout(clusterTimerRef.current)
+    clusterTimerRef.current = window.setTimeout(() => {
+      clusterTimerRef.current = null
+      const p = pendingClusterRef.current
+      if (!p) return
+      pendingClusterRef.current = null
+      onOptimisticCluster(p.layerId, p.patch)
+      sendClusterPersist(p.layerId, p.patch)
+    }, PERSIST_DEBOUNCE_MS)
+  }
+
   const flushPending = (): void => {
     if (styleTimerRef.current !== null) {
       window.clearTimeout(styleTimerRef.current)
@@ -196,6 +247,15 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       pendingChartRef.current = null
       sendChartPersist(pc.layerId, pc.chart)
     }
+    if (clusterTimerRef.current !== null) {
+      window.clearTimeout(clusterTimerRef.current)
+      clusterTimerRef.current = null
+    }
+    const pcl = pendingClusterRef.current
+    if (pcl) {
+      pendingClusterRef.current = null
+      sendClusterPersist(pcl.layerId, pcl.patch)
+    }
   }
 
   // 切换绑定图层时重置草稿并冲刷上一层队列
@@ -205,6 +265,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       lastLayerIdRef.current = layer.id
       lastEditAtRef.current = 0
       lastChartEditAtRef.current = 0
+      lastClusterEditAtRef.current = 0
       setDraft(resolveInitialStyle(layer))
       const isGrad = !!layer.thematic && layer.thematic.method !== 'category'
       setMode(isGrad ? 'graduated' : 'single')
@@ -217,6 +278,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       setGradErr('')
       setFillTarget('all')
       setChartDraft(layer.chartSymbol)
+      setTolDraft(String(layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M))
       return
     }
     if (Date.now() - lastEditAtRef.current > LOCAL_GUARD_MS) {
@@ -228,7 +290,10 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     if (Date.now() - lastChartEditAtRef.current > LOCAL_GUARD_MS) {
       setChartDraft(layer.chartSymbol)
     }
-  }, [layer.id, layer.visualStyle, layer.thematic, layer.chartSymbol, layer.color, layer.fillColor, layer.pointStrokeWidth, layer.labelFields, layer.numericFields])
+    if (Date.now() - lastClusterEditAtRef.current > LOCAL_GUARD_MS) {
+      setTolDraft(String(layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M))
+    }
+  }, [layer.id, layer.visualStyle, layer.thematic, layer.chartSymbol, layer.color, layer.fillColor, layer.pointStrokeWidth, layer.labelFields, layer.numericFields, layer.clusterTolerance])
 
   useEffect(() => () => flushPending(), [])
 
@@ -314,9 +379,26 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
   }
 
   const switchSymbologyMode = (nextMode: SymbologyMode): void => {
-    if (nextMode === mode) return
-    setMode(nextMode)
+    if (nextMode === activeMode) return
     setGradErr('')
+    if (nextMode === 'cluster') {
+      // 开启「聚合显示」：与分级色彩互斥，先清专题配色；气泡按重合值归并（重合值默认 100 米，可调）
+      if (layer.thematic) {
+        lastEditAtRef.current = Date.now()
+        setGradSpec(undefined)
+        onOptimisticThematic(layer.id, undefined)
+        void fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: layer.id, action: 'set-thematic', thematic: null }),
+        }).catch(() => {})
+      }
+      applyCluster({ cluster: true, clusterTolerance: layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M })
+      return
+    }
+    // 从聚合显示切回单一/分级：关闭聚合（mode 状态只记单一/分级，聚合激活态由 clusterOn 派生）
+    if (clusterOn) applyCluster({ cluster: false })
+    setMode(nextMode)
     if (nextMode === 'single') {
       lastEditAtRef.current = Date.now()
       setGradSpec(undefined)
@@ -431,27 +513,6 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     commitStyle({ ...draft, showBorder: !draft.showBorder }, { immediate: true })
   }
 
-  const onToggleLabels = (): void => {
-    if (isBigDeckArrow || labelFields.length === 0) return
-    const nextShow = !draft.showLabels
-    const field = draft.labelField && labelFields.includes(draft.labelField)
-      ? draft.labelField
-      : pickDefaultLabelField(labelFields)
-    commitStyle({
-      ...draft,
-      showLabels: nextShow,
-      ...(field ? { labelField: field } : {}),
-    }, { immediate: true })
-  }
-
-  const onSelectLabelField = (field: string): void => {
-    commitStyle({ ...draft, labelField: field }, { immediate: true })
-  }
-
-  const onSelectLabelSize = (size: LabelSize): void => {
-    commitStyle({ ...draft, labelSize: size }, { immediate: true })
-  }
-
   const onFillOpacityChange = (pct: number): void => {
     const fillOpacity = Math.max(0, Math.min(1, Math.round(pct) / 100))
     commitStyle({ ...draft, fillOpacity })
@@ -549,11 +610,6 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     if (chartDraft) commitChart(undefined, true)
   }
 
-  const activeLabelField = useMemo(() => {
-    if (draft.labelField && labelFields.includes(draft.labelField)) return draft.labelField
-    return pickDefaultLabelField(labelFields) ?? ''
-  }, [draft.labelField, labelFields])
-
   const rangeLabels = useMemo(() => (gradSpec ? classRangeLabels(gradSpec) : []), [gradSpec])
 
   const selectedFillColor = useMemo(() => {
@@ -564,12 +620,6 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
 
   const atDefault = isDefaultVisualStyle(draft) && !gradSpec && !layer.thematic && !chartDraft
   const opacityPct = Math.round(draft.fillOpacity * 100)
-  const labelsDisabled = isBigDeckArrow || labelFields.length === 0
-  const labelsHint = isBigDeckArrow
-    ? t('style.labelsDisabledBig')
-    : labelFields.length === 0
-      ? t('style.labelsNoFields')
-      : ''
 
   return (
     <aside className={styles.styleDrawer} aria-label={t('style.drawerTitle')}>
@@ -589,24 +639,27 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       </div>
 
       <div className={styles.styleDrawerBody}>
-        {/* 0. 主要符号系统切换：单一符号 | 分级色彩 */}
+        {/* 0. 主要符号系统切换：单一符号 | 分级色彩 | 聚合显示（纯点图层） */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.symbologyTitle')}</div>
-          <div className={styles.styleModeGrid}>
+          <div
+            className={styles.styleModeGrid}
+            style={canCluster ? { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' } : undefined}
+          >
             <button
               type="button"
-              className={`${styles.styleModeCard}${mode === 'single' ? ` ${styles.styleModeCardActive}` : ''}`}
+              className={`${styles.styleModeCard}${activeMode === 'single' ? ` ${styles.styleModeCardActive}` : ''}`}
               onClick={() => switchSymbologyMode('single')}
-              aria-pressed={mode === 'single'}
+              aria-pressed={activeMode === 'single'}
             >
               <span className={styles.styleModeIconSingle} aria-hidden="true" />
               <span className={styles.styleModeLabel}>{t('style.modeSingle')}</span>
             </button>
             <button
               type="button"
-              className={`${styles.styleModeCard}${mode === 'graduated' ? ` ${styles.styleModeCardActive}` : ''}`}
+              className={`${styles.styleModeCard}${activeMode === 'graduated' ? ` ${styles.styleModeCardActive}` : ''}`}
               onClick={() => switchSymbologyMode('graduated')}
-              aria-pressed={mode === 'graduated'}
+              aria-pressed={activeMode === 'graduated'}
             >
               <span className={styles.styleModeIconGrad} aria-hidden="true">
                 <i style={{ background: '#fef0d9' }} />
@@ -615,11 +668,26 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
               </span>
               <span className={styles.styleModeLabel}>{t('style.modeGraduated')}</span>
             </button>
+            {canCluster && (
+              <button
+                type="button"
+                className={`${styles.styleModeCard}${activeMode === 'cluster' ? ` ${styles.styleModeCardActive}` : ''}`}
+                onClick={() => switchSymbologyMode('cluster')}
+                aria-pressed={activeMode === 'cluster'}
+              >
+                <svg viewBox="0 0 24 18" width="24" height="18" aria-hidden="true">
+                  <circle cx="9" cy="9" r="7" fill="currentColor" />
+                  <circle cx="19" cy="5.5" r="3.4" fill="currentColor" opacity="0.55" />
+                  <circle cx="18.5" cy="13.5" r="2.6" fill="currentColor" opacity="0.4" />
+                </svg>
+                <span className={styles.styleModeLabel}>{t('style.modeCluster')}</span>
+              </button>
+            )}
           </div>
         </section>
 
         {/* 1A. 单一符号：8 套着色方案预设 */}
-        {mode === 'single' && (
+        {activeMode === 'single' && (
           <section className={styles.styleSection}>
             <div className={styles.styleSectionTitle}>{t('style.presetsTitle')}</div>
             <div className={styles.stylePresetGrid}>
@@ -653,7 +721,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
         )}
 
         {/* 1B. 分级色彩：字段、方法、分类数、8 套连续色带 + 反转色带 + 单级重改填充色 */}
-        {mode === 'graduated' && (
+        {activeMode === 'graduated' && (
           <section className={styles.styleSection}>
             {numericFields.length === 0 ? (
               <div className={styles.styleHint}>{t('style.gradNoNumericFields')}</div>
@@ -803,9 +871,61 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
           </section>
         )}
 
-        {/* 2. 地名标签与边界 */}
+        {/* 1C. 聚合显示（纯点图层）：开关 + 重合值（米）+ 重合统计提示；放大不拆散、点击气泡看明细 */}
+        {canCluster && activeMode === 'cluster' && (
+          <section className={styles.styleSection}>
+            <div className={styles.styleRow}>
+              <span className={styles.styleRowLabel}>{t('style.clusterEnabled')}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={clusterOn}
+                className={`${styles.styleSwitch}${clusterOn ? ` ${styles.styleSwitchOn}` : ''}`}
+                onClick={() => applyCluster({ cluster: !clusterOn, ...(clusterOn ? {} : { clusterTolerance: layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M }) })}
+              >
+                <span className={styles.styleSwitchThumb} />
+              </button>
+            </div>
+            {clusterOn && (
+              <>
+                <div className={styles.styleRow}>
+                  <span className={styles.styleRowLabel}>{t('style.clusterTolerance')}</span>
+                  <span className={styles.styleToleranceWrap}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      step={1}
+                      className={styles.styleNumInput}
+                      value={tolDraft}
+                      onChange={(e) => {
+                        setTolDraft(e.target.value)
+                        commitTolerance(e.target.value)
+                      }}
+                      aria-label={t('style.clusterTolerance')}
+                    />
+                    <span className={styles.styleToleranceUnit}>{t('style.clusterToleranceUnit')}</span>
+                  </span>
+                </div>
+                <div className={styles.styleHint}>{t('style.clusterHint')}</div>
+                {layer.clusterStats && layer.clusterStats.total > 0 && (
+                  <div className={styles.styleHint}>
+                    {t('style.clusterStats', {
+                      total: layer.clusterStats.total,
+                      coincident: layer.clusterStats.coincident,
+                      pct: Math.round((layer.clusterStats.coincident / layer.clusterStats.total) * 100),
+                    })}
+                  </div>
+                )}
+                <div className={styles.styleHint}>{t('style.clusterZoomHint')}</div>
+              </>
+            )}
+          </section>
+        )}
+
+        {/* 2. 边界显示（地名标注已移到图层面板的右键菜单「显示标注」） */}
         <section className={styles.styleSection}>
-          <div className={styles.styleSectionTitle}>{t('style.labelsSection')}</div>
+          <div className={styles.styleSectionTitle}>{t('style.borderSection')}</div>
 
           <div className={styles.styleRow}>
             <span className={styles.styleRowLabel}>{t('style.showBorder')}</span>
@@ -818,59 +938,6 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
             >
               <span className={styles.styleSwitchThumb} />
             </button>
-          </div>
-
-          <div className={styles.styleRow} title={labelsHint || undefined}>
-            <span className={`${styles.styleRowLabel}${labelsDisabled ? ` ${styles.styleMuted}` : ''}`}>
-              {t('style.showLabels')}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={draft.showLabels && !labelsDisabled}
-              disabled={labelsDisabled}
-              className={`${styles.styleSwitch}${draft.showLabels && !labelsDisabled ? ` ${styles.styleSwitchOn}` : ''}`}
-              onClick={onToggleLabels}
-            >
-              <span className={styles.styleSwitchThumb} />
-            </button>
-          </div>
-
-          {labelsHint && <div className={styles.styleHint}>{labelsHint}</div>}
-
-          {draft.showLabels && !labelsDisabled && (
-            <div className={styles.styleRow}>
-              <label className={styles.styleRowLabel} htmlFor={`style-label-field-${layer.id}`}>
-                {t('style.labelField')}
-              </label>
-              <select
-                id={`style-label-field-${layer.id}`}
-                className={styles.styleSelect}
-                value={activeLabelField}
-                onChange={(e) => onSelectLabelField(e.target.value)}
-              >
-                {labelFields.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className={styles.styleRow}>
-            <span className={styles.styleRowLabel}>{t('style.labelSize')}</span>
-            <div className={styles.styleSegGroup} role="group" aria-label={t('style.labelSize')}>
-              {(['sm', 'md', 'lg'] as const).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  className={`${styles.styleSegBtn}${draft.labelSize === sz ? ` ${styles.styleSegBtnActive}` : ''}`}
-                  onClick={() => onSelectLabelSize(sz)}
-                  aria-pressed={draft.labelSize === sz}
-                >
-                  {t(sz === 'sm' ? 'style.sizeSm' : sz === 'md' ? 'style.sizeMd' : 'style.sizeLg')}
-                </button>
-              ))}
-            </div>
           </div>
         </section>
 
@@ -913,7 +980,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
         {/* 4. 自定义颜色（单一符号：线条/填充/地名；分级色彩：线条/地名） */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.customColors')}</div>
-          <div className={mode === 'single' ? styles.styleColorGrid : styles.styleColorGridTwo}>
+          <div className={activeMode === 'single' ? styles.styleColorGrid : styles.styleColorGridTwo}>
             <label className={styles.styleColorItem}>
               <span className={styles.styleColorLabel}>{t('style.colorStroke')}</span>
               <span className={styles.styleColorBox} style={{ backgroundColor: draft.strokeColor }}>
@@ -927,7 +994,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
               </span>
             </label>
 
-            {mode === 'single' && (
+            {activeMode === 'single' && (
               <label
                 className={`${styles.styleColorItem}${isLineOnly ? ` ${styles.styleMuted}` : ''}`}
                 title={isLineOnly ? t('style.fillOnlyPolygonOrPoint') : undefined}

@@ -42,10 +42,10 @@ import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.
 import { SelectionBottomDrawer } from './SelectionBottomDrawer.js'
 import { extractBasemapFeatures } from './basemap-extract.js'
 import type { BasemapExportParams } from '../session-state.js'
-import { isScalar, scalarRows, featureTitle, fmtCell, makeAttrTable, buildPopupContent } from './map-popup.js'
+import { isScalar, scalarRows, featureTitle, fmtCell, makeAttrTable, buildPopupContent, buildClusterPopupContent } from './map-popup.js'
 import { queryFeatures, collectCoords, captureMapScreenshot, drawPin, fitToGeoJSON, clearPick, recordPick } from './map-pick.js'
 import type { ScreenshotPayload } from './map-pick.js'
-import { renderKinds, makeRenderLayer, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, layerShapeKey } from './map-render-spec.js'
+import { renderKinds, makeRenderLayer, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, layerShapeKey, rowLookupOf } from './map-render-spec.js'
 import type { RenderKind, RenderStyle } from './map-render-spec.js'
 
 /**
@@ -79,7 +79,7 @@ interface StateResponse {
   /** host 发起的出图请求（AI 工具 webgis_export_map）：见新 seq → 打开出图弹窗并预填。 */
   exportRequest: {
     seq: number
-    params?: { title?: string; layerIds?: string[]; legend?: boolean; north?: boolean; scale?: boolean; note?: string; extent?: 'view' | 'all' }
+    params?: ExportPrefill
   } | null
   exportImage: { id: number; width: number; height: number; title?: string } | null
   /** host 发起的底图要素导出（AI 工具 webgis_export_basemap）：见新 seq → 按当前视窗提取并回传。 */
@@ -102,6 +102,8 @@ interface StateResponse {
   layers: LayerSummary[]
   /** 单层可折叠图层分组列表。 */
   layerGroups?: LayerGroup[]
+  /** 地图名称（图层面板标题）：打开工程或保存后为文件名（不含后缀），未保存时为 null。 */
+  mapName?: string | null
   /** 进程级全局图层剪贴板状态（支持跨会话粘贴）。 */
   layerClipboard?: { hasItem: boolean; name?: string; mode?: DisplayMode }
 }
@@ -267,6 +269,7 @@ export function MapView({
   /** 图层面板数据（轮询 /webgis/state 回填）与全局唯一右侧符号系统抽屉状态。 */
   const [layers, setLayers] = useState<LayerSummary[]>([])
   const [layerGroups, setLayerGroups] = useState<LayerGroup[]>([])
+  const [mapName, setMapName] = useState<string | null>(null)
   const [layerClipboard, setLayerClipboard] = useState<{ hasItem: boolean; name?: string; mode?: DisplayMode }>({ hasItem: false })
   const [rightDrawer, setRightDrawer] = useState<{ kind: 'style'; layerId: string } | null>(null)
   const activeDrawerLayer = rightDrawer
@@ -321,6 +324,19 @@ export function MapView({
   /** 叠加图表符号乐观同步：立即更新本地摘要并驱动 layerSync 绘制 Canvas2D 图表层。 */
   const handleOptimisticChart = (layerId: string, chartSymbol: ChartSymbolSpec | undefined): void => {
     const next = layers.map((l) => (l.id === layerId ? { ...l, chartSymbol } : l))
+    setLayers(next)
+    if (mapRef.current) void layerSyncRef.current?.syncLayers(mapRef.current, next)
+  }
+
+  /** 聚合显示乐观同步：立即更新本地图层摘要（开关/重合值）并驱动 layerSync 用缓存数据重建气泡（不重拉数据）。 */
+  const handleOptimisticCluster = (layerId: string, patch: { cluster?: boolean; clusterTolerance?: number }): void => {
+    const next = layers.map((l) => (l.id === layerId
+      ? {
+          ...l,
+          ...(patch.cluster !== undefined ? { cluster: patch.cluster } : {}),
+          ...(patch.clusterTolerance !== undefined ? { clusterTolerance: patch.clusterTolerance } : {}),
+        }
+      : l))
     setLayers(next)
     if (mapRef.current) void layerSyncRef.current?.syncLayers(mapRef.current, next)
   }
@@ -623,6 +639,37 @@ export function MapView({
             }
           })
           .catch(() => {})
+        return
+      }
+      // 聚合显示（重合值归并）气泡：不放大拆散，点击弹出该位置重合的记录明细（行号走 /webgis/layer-attrs?rows=）
+      const coincidentHit = clusterHits.find((h) => h.properties?.__cluster === true)
+      if (coincidentHit) {
+        const lid = /^gis-(.+)-cluster(?:-count)?$/.exec(coincidentHit.layer.id)?.[1] ?? null
+        const count = Number(coincidentHit.properties?.point_count ?? 0)
+        const membersRaw = coincidentHit.properties?.__members
+        const members = Array.isArray(membersRaw)
+          ? membersRaw.map(Number).filter((n) => Number.isInteger(n) && n >= 0)
+          : []
+        closePopup()
+        const showClusterPopup = (payload: { count: number; rows: Array<Record<string, unknown>> }): void => {
+          const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, maxWidth: '340px', offset: 12 })
+          popupRef.current = popup
+          popup.setLngLat([e.lngLat.lng, e.lngLat.lat])
+            .setDOMContent(buildClusterPopupContent(payload, tRef.current))
+            .addTo(map)
+        }
+        if (lid && members.length > 0) {
+          const qs = `/webgis/layer-attrs?id=${encodeURIComponent(lid)}&rows=${encodeURIComponent(members.slice(0, 100).join(','))}`
+          void fetch(sessionUrl(sessionRef.current, qs), { cache: 'no-store' })
+            .then((r) => (r.ok ? (r.json() as Promise<{ keys?: string[]; rows?: Array<Record<string, unknown>>; total?: number }>) : null))
+            .then((d) => {
+              if (!d) return
+              showClusterPopup({ count: d.total ?? count, rows: d.rows ?? [] })
+            })
+            .catch((err) => console.warn('[MapView] 聚合气泡成员查询失败', err))
+        } else {
+          showClusterPopup({ count, rows: [] })
+        }
         return
       }
 
@@ -1011,9 +1058,11 @@ export function MapView({
       if (sel.rowIndices && sel.rowIndices.length > 0) {
         const srcFc = dataCache.current[sel.layerId] ?? renderCache.current[sel.layerId]
         if (srcFc) {
+          // 经定义查询过滤的缓存里数组下标不等于行号，按原始行号查找
+          const rowFeat = rowLookupOf(srcFc)
           for (const idx of sel.rowIndices) {
             if (wgsFeats.length >= remaining) break
-            const f = srcFc.features[idx]
+            const f = rowFeat(idx)
             if (f?.geometry) wgsFeats.push(f)
           }
         }
@@ -1051,10 +1100,10 @@ export function MapView({
     syncSelectionHighlight()
   }, [mapSel.selection.rev, baseMap, syncSelectionHighlight])
 
-  // 图层删除后自动清理失效选中项；若原有选中项因图层被删而清零，同步收起底部浮窗。
+  // 图层删除、或图层被设为不可选后，自动清理这些图层的选中项；若原有选中项因此清零，同步收起底部浮窗。
   useEffect(() => {
     const hadSelected = mapSelectionRef.current.totalSelected > 0
-    pruneRemovedLayers(new Set(layers.map((l) => l.id)))
+    pruneRemovedLayers(new Set(layers.filter((l) => l.selectable !== false).map((l) => l.id)))
     if (hadSelected && mapSelectionRef.current.totalSelected === 0) {
       setBottomDrawerOpen(false)
     }
@@ -1406,6 +1455,8 @@ export function MapView({
       const testIndex = (idx: number): void => {
         const feat = feats[idx]
         if (!feat?.geometry) return
+        // 经定义查询过滤的缓存里数组下标不等于行号：选中项一律记录原始行号
+        const row = typeof feat.properties?.[RENDER_ROW_KEY] === 'number' ? feat.properties[RENDER_ROW_KEY] as number : idx
         if (queryBbox && !candIndices) {
           const fb = computeSelectionBbox({ type: 'FeatureCollection', features: [feat] })
           if (fb && !bboxOverlaps(fb, queryBbox)) return
@@ -1417,9 +1468,9 @@ export function MapView({
           try { hit = booleanIntersects(feat, wgsPolyFeature) } catch { hit = false }
         }
         if (hit) {
-          matchedIndices.push(idx)
+          matchedIndices.push(row)
           if (previews.length < 2000) {
-            previews.push({ ...feat, id: idx, properties: { ...(feat.properties ?? {}), __i: idx } })
+            previews.push({ ...feat, id: row, properties: { ...(feat.properties ?? {}), __i: row } })
           }
         }
       }
@@ -1574,8 +1625,10 @@ export function MapView({
       if (sel.rowIndices && sel.rowIndices.length > 0) {
         const src = dataCache.current[sel.layerId] ?? renderCache.current[sel.layerId]
         if (src) {
+          // 经定义查询过滤的缓存里数组下标不等于行号，按原始行号查找
+          const rowFeat = rowLookupOf(src)
           for (const idx of sel.rowIndices) {
-            const f = src.features[idx]
+            const f = rowFeat(idx)
             if (f?.geometry) feats.push(f)
           }
           continue
@@ -1713,9 +1766,7 @@ export function MapView({
         if (st.exportRequest && st.exportRequest.seq !== lastExportSeq.current) {
           lastExportSeq.current = st.exportRequest.seq
           const p = st.exportRequest.params
-          openExport(p
-            ? { title: p.title, layerIds: p.layerIds, legend: p.legend, north: p.north, scale: p.scale, note: p.note, extent: p.extent }
-            : {})
+          openExport(p ? { ...p } : {})
         }
 
         // AI 底图要素导出（webgis_export_basemap）：见新 seq → 按当前视窗从矢量瓦片提取并回传。
@@ -1855,6 +1906,7 @@ export function MapView({
           setLayers(st.layers)
         }
         if (Array.isArray(st.layerGroups)) setLayerGroups(st.layerGroups)
+        if (typeof st.mapName === 'string' || st.mapName === null) setMapName(st.mapName)
         if (st.layerClipboard) setLayerClipboard(st.layerClipboard)
 
         // 叠加地图服务已并入「在线地图服务 → 自定义」，不再对所有地图全局常驻叠加（按需走「添加 ▸ 在线服务」）。
@@ -2152,6 +2204,7 @@ export function MapView({
       <LayerPanel
         layers={layers}
         layerGroups={layerGroups}
+        mapName={mapName}
         layerClipboard={layerClipboard}
         selectionByLayer={mapSel.selection.byLayer}
         sessionId={sessionId}
@@ -2250,6 +2303,7 @@ export function MapView({
           onOptimisticStyle={handleOptimisticStyle}
           onOptimisticThematic={handleOptimisticThematic}
           onOptimisticChart={handleOptimisticChart}
+          onOptimisticCluster={handleOptimisticCluster}
         />
       )}
       {ExportDialogComp && (

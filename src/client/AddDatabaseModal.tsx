@@ -7,25 +7,226 @@ import {
 import { sessionUrl } from './sessionUrl.js'
 import { showFileEntryToast } from './file-entry.js'
 import type { WebgisT } from './webgis-i18n.js'
+import { SqlWhereBuilder } from './SqlWhereBuilder.js'
 import styles from './webgis.module.css'
 
 const ALL_GEOM_VALUE = '__ALL_GEOM__'
 
-const SQL_OPERATORS = ['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IN', 'IS NULL', 'AND', 'OR', 'NOT'] as const
+/** 「表」下拉菜单的最大 / 最小高度（像素）。 */
+const TABLE_MENU_MAX_HEIGHT = 264
+const TABLE_MENU_MIN_HEIGHT = 120
 
-const SQL_FUNCTIONS: Array<{ label: string; snippet: string; descZh: string; descEn: string }> = [
-  { label: 'LOWER(x)', snippet: 'LOWER()', descZh: '转小写', descEn: 'lowercase' },
-  { label: 'UPPER(x)', snippet: 'UPPER()', descZh: '转大写', descEn: 'uppercase' },
-  { label: 'LENGTH(x)', snippet: 'LENGTH()', descZh: '字符串长度', descEn: 'string length' },
-  { label: 'ABS(x)', snippet: 'ABS()', descZh: '绝对值', descEn: 'absolute value' },
-  { label: 'ROUND(x, n)', snippet: 'ROUND(, 0)', descZh: '四舍五入', descEn: 'round' },
-  { label: 'TRIM(x)', snippet: 'TRIM()', descZh: '去首尾空格', descEn: 'trim spaces' },
-  { label: 'COALESCE(x, y)', snippet: "COALESCE(, '')", descZh: '空值回退', descEn: 'fallback if null' },
-]
+export interface DbSelectOption {
+  value: string
+  name: string
+  meta?: string
+}
 
-function formatFieldIdent(name: string): string {
-  if (/^[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]*$/.test(name)) return name
-  return `"${name.replace(/"/g, '""')}"`
+interface DbTableSelectProps {
+  value: string
+  options: DbSelectOption[]
+  /** 没有可选项时按钮上显示的文字。 */
+  placeholder: string
+  disabled?: boolean
+  ariaLabel: string
+  /** 菜单不得超出的边界（弹窗主卡片），下方空间不足时改为向上展开。 */
+  boundaryRef: React.RefObject<HTMLElement | null>
+  onSelect: (value: string) => void
+}
+
+function optionTitle(o: DbSelectOption): string {
+  return o.meta ? `${o.name} (${o.meta})` : o.name
+}
+
+/**
+ * 「表」下拉：原生 <select> 的弹出菜单会按最长选项撑开宽度，超出主卡片；
+ * 这里改为与输入框等宽的自定义菜单，超长表名 / 几何类型以省略号收尾，完整内容放在悬停提示里。
+ */
+function DbTableSelect({
+  value,
+  options,
+  placeholder,
+  disabled,
+  ariaLabel,
+  boundaryRef,
+  onSelect,
+}: DbTableSelectProps): JSX.Element {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuUp, setMenuUp] = useState(false)
+  const [menuMaxHeight, setMenuMaxHeight] = useState(TABLE_MENU_MAX_HEIGHT)
+  const [activeIndex, setActiveIndex] = useState(-1)
+
+  const selected = options.find((o) => o.value === value) ?? null
+
+  const openMenu = useCallback(() => {
+    const wrap = wrapRef.current
+    if (!wrap || options.length === 0) return
+    const wrapRect = wrap.getBoundingClientRect()
+    const boundaryRect = boundaryRef.current?.getBoundingClientRect() ?? null
+    const pad = 22
+    const spaceBelow = boundaryRect ? boundaryRect.bottom - wrapRect.bottom - pad : TABLE_MENU_MAX_HEIGHT
+    const spaceAbove = boundaryRect ? wrapRect.top - boundaryRect.top - pad : TABLE_MENU_MAX_HEIGHT
+    const up = spaceBelow < TABLE_MENU_MIN_HEIGHT && spaceAbove > spaceBelow
+    setMenuUp(up)
+    setMenuMaxHeight(
+      Math.max(TABLE_MENU_MIN_HEIGHT, Math.min(TABLE_MENU_MAX_HEIGHT, up ? spaceAbove : spaceBelow)),
+    )
+    setActiveIndex(Math.max(0, options.findIndex((o) => o.value === value)))
+    setMenuOpen(true)
+  }, [boundaryRef, options, value])
+
+  const pick = (val: string): void => {
+    setMenuOpen(false)
+    btnRef.current?.focus()
+    if (val !== value) onSelect(val)
+  }
+
+  // 选项变化后菜单内容已失效，直接收起
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [options, disabled])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    // 主卡片会阻止 pointerdown 冒泡，这里用捕获阶段才能收到卡片内的点击
+    const onPointerDown = (e: PointerEvent): void => {
+      if (!wrapRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false)
+        return
+      }
+      if (!wrapRef.current?.contains(document.activeElement)) return
+      const n = options.length
+      if (n === 0) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        setActiveIndex((i) => (e.key === 'ArrowDown' ? (i + 1) % n : (i - 1 + n) % n))
+      } else if (e.key === 'Enter' && options[activeIndex]) {
+        e.preventDefault()
+        pick(options[activeIndex].value)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+    // pick 只依赖已在本依赖里的状态
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuOpen, options, activeIndex])
+
+  useEffect(() => {
+    if (!menuOpen || activeIndex < 0) return
+    menuRef.current?.children[activeIndex]?.scrollIntoView({ block: 'nearest' })
+  }, [menuOpen, activeIndex])
+
+  return (
+    <div ref={wrapRef} className={styles.addDbSelectWrap}>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`${styles.saveNameInput} ${styles.addDbSelectBtn}`}
+        aria-haspopup="listbox"
+        aria-expanded={menuOpen}
+        aria-label={ariaLabel}
+        disabled={disabled || options.length === 0}
+        title={selected ? optionTitle(selected) : undefined}
+        onClick={() => (menuOpen ? setMenuOpen(false) : openMenu())}
+        onKeyDown={(e) => {
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !menuOpen) {
+            e.preventDefault()
+            openMenu()
+          }
+        }}
+      >
+        {selected ? (
+          <>
+            <span className={styles.addDbSelectName}>{selected.name}</span>
+            {selected.meta && <span className={styles.addDbSelectMeta}>{selected.meta}</span>}
+          </>
+        ) : (
+          <span className={styles.addDbSelectName}>{placeholder}</span>
+        )}
+        <svg
+          className={styles.addDbSelectArrow}
+          width="10"
+          height="6"
+          viewBox="0 0 10 6"
+          aria-hidden="true"
+        >
+          <path
+            d="M1 1l4 4 4-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {menuOpen && options.length > 0 && (
+        <div
+          ref={menuRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          className={`${styles.addDbSelectMenu} ${menuUp ? styles.addDbSelectMenuUp : styles.addDbSelectMenuDown}`}
+          style={{ maxHeight: menuMaxHeight }}
+        >
+          {options.map((o, i) => {
+            const isSelected = o.value === value
+            const optionClass = [
+              styles.addDbSelectOption,
+              isSelected ? styles.addDbSelectOptionSelected : '',
+              i === activeIndex ? styles.addDbSelectOptionActive : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+            return (
+              <button
+                key={o.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className={optionClass}
+                title={optionTitle(o)}
+                onMouseEnter={() => setActiveIndex(i)}
+                onClick={() => pick(o.value)}
+              >
+                <span className={styles.addDbSelectOptionBody}>
+                  <span className={styles.addDbSelectOptionName}>{o.name}</span>
+                  {o.meta && <span className={styles.addDbSelectOptionMeta}>{o.meta}</span>}
+                </span>
+                {isSelected && (
+                  <svg
+                    className={styles.addDbSelectOptionCheck}
+                    width="12"
+                    height="10"
+                    viewBox="0 0 12 10"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M1 5.5l3.5 3.5L11 1"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export interface AddDatabaseModalProps {
@@ -51,8 +252,6 @@ export function AddDatabaseModal({
   onClose,
   onAdded,
 }: AddDatabaseModalProps): JSX.Element | null {
-  const isEn = t('meta.lang') === 'en'
-
   const [sources, setSources] = useState<DbDataSourceView[]>([])
   const [sourceId, setSourceId] = useState('')
   const [loadingSources, setLoadingSources] = useState(false)
@@ -66,13 +265,10 @@ export function AddDatabaseModal({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [geometryColumn, setGeometryColumn] = useState('')
   const [whereExpr, setWhereExpr] = useState('')
-  const [fnMenuOpen, setFnMenuOpen] = useState(false)
 
   const [adding, setAdding] = useState(false)
   const [err, setErr] = useState('')
-
-  const whereTextareaRef = useRef<HTMLTextAreaElement>(null)
-  const fnMenuRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
 
   const applyTableDefaults = useCallback((tb: DbTableSummary | null) => {
     if (!tb) {
@@ -119,7 +315,6 @@ export function AddDatabaseModal({
         applyTableDefaults(only)
       }
       setWhereExpr('')
-      setFnMenuOpen(false)
     } catch (e) {
       setTables([])
       setErr(e instanceof Error ? e.message : String(e))
@@ -135,7 +330,6 @@ export function AddDatabaseModal({
     setErr('')
     setSettingsOpen(false)
     setWhereExpr('')
-    setFnMenuOpen(false)
     fetch('/webgis/datasources', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((body: { defaultSourceId?: string; sources?: DbDataSourceView[] }) => {
@@ -158,17 +352,6 @@ export function AddDatabaseModal({
     return () => { cancelled = true }
   }, [open, fetchTables])
 
-  useEffect(() => {
-    if (!fnMenuOpen) return
-    const onDocDown = (e: MouseEvent): void => {
-      if (fnMenuRef.current && !fnMenuRef.current.contains(e.target as Node)) {
-        setFnMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDocDown)
-    return () => document.removeEventListener('mousedown', onDocDown)
-  }, [fnMenuOpen])
-
   const activeSource = sources.find((s) => s.id === sourceId) ?? null
   const geomTables = useMemo(() => tables.filter((x) => x.hasGeometry), [tables])
   const selectedObj = useMemo(
@@ -190,29 +373,20 @@ export function AddDatabaseModal({
     return selectedObj.columns.filter((c) => !geomNames.has(c.name))
   }, [selectedObj])
 
-  if (!open) return null
-
-  const insertToken = (token: string, moveCursorBack = 0): void => {
-    const ta = whereTextareaRef.current
-    if (!ta) {
-      setWhereExpr((prev) => (prev ? `${prev} ${token}` : token))
-      return
-    }
-    const start = ta.selectionStart ?? whereExpr.length
-    const end = ta.selectionEnd ?? whereExpr.length
-    const before = whereExpr.slice(0, start)
-    const after = whereExpr.slice(end)
-    const needLeftSpace = before.length > 0 && !/[\s(]$/.test(before)
-    const needRightSpace = after.length > 0 && !/^[\s),;]/.test(after)
-    const inserted = `${needLeftSpace ? ' ' : ''}${token}${needRightSpace ? ' ' : ''}`
-    const next = `${before}${inserted}${after}`
-    setWhereExpr(next)
-    const caret = before.length + (needLeftSpace ? 1 : 0) + token.length - moveCursorBack
-    window.requestAnimationFrame(() => {
-      ta.focus()
-      ta.setSelectionRange(caret, caret)
+  const tableOptions = useMemo<DbSelectOption[]>(() => {
+    const tableItems: DbSelectOption[] = geomTables.map((tb) => {
+      const defG = pickDefaultGeometryColumn(tb.geometryColumns)
+      const gInfo = defG
+        ? `${defG.type}${tb.geometryColumns.length > 1 ? ` ×${tb.geometryColumns.length}` : ''}${defG.srid ? ` · EPSG:${defG.srid}` : ''}`
+        : 'Lon/Lat Point'
+      return { value: tb.fullName, name: tb.fullName, meta: gInfo }
     })
-  }
+    return geomTables.length > 1
+      ? [{ value: ALL_GEOM_VALUE, name: t('addDb.allGeomTables') }, ...tableItems]
+      : tableItems
+  }, [geomTables, t])
+
+  if (!open) return null
 
   const submitAdd = async (): Promise<void> => {
     if (!sourceId || !selectedTable) return
@@ -264,6 +438,7 @@ export function AddDatabaseModal({
       onPointerDown={onClose}
     >
       <div
+        ref={cardRef}
         className={`${styles.projectModalCard} ${styles.addDbModal}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -316,17 +491,18 @@ export function AddDatabaseModal({
             )}
 
             <div className={styles.tile3dRow2}>
-              <label className={styles.saveNameField}>
+              <div className={styles.saveNameField}>
                 <span className={styles.saveNameLabel}>{t('addDb.tableLabel')}</span>
-                <select
-                  className={styles.saveNameInput}
+                <DbTableSelect
                   value={selectedTable}
-                  disabled={loadingTables || geomTables.length === 0}
-                  onChange={(e) => {
-                    const val = e.target.value
+                  options={tableOptions}
+                  placeholder={loadingTables ? t('addDb.loadingTables') : t('addDb.noGeomTables')}
+                  disabled={loadingTables}
+                  ariaLabel={t('addDb.tableLabel')}
+                  boundaryRef={cardRef}
+                  onSelect={(val) => {
                     setSelectedTable(val)
                     setWhereExpr('')
-                    setFnMenuOpen(false)
                     if (val === ALL_GEOM_VALUE) {
                       setGeometryColumn('')
                       const firstGeom = pickDefaultGeometryColumn(geomTables[0]?.geometryColumns ?? [])
@@ -336,29 +512,8 @@ export function AddDatabaseModal({
                       applyTableDefaults(hit)
                     }
                   }}
-                >
-                  {geomTables.length === 0 ? (
-                    <option value="">{loadingTables ? t('addDb.loadingTables') : t('addDb.noGeomTables')}</option>
-                  ) : (
-                    <>
-                      {geomTables.length > 1 && (
-                        <option value={ALL_GEOM_VALUE}>{t('addDb.allGeomTables')}</option>
-                      )}
-                      {geomTables.map((tb) => {
-                        const defG = pickDefaultGeometryColumn(tb.geometryColumns)
-                        const gInfo = defG
-                          ? `${defG.type}${tb.geometryColumns.length > 1 ? ` ×${tb.geometryColumns.length}` : ''}${defG.srid ? ` · EPSG:${defG.srid}` : ''}`
-                          : 'Lon/Lat Point'
-                        return (
-                          <option key={tb.fullName} value={tb.fullName}>
-                            {tb.fullName} ({gInfo})
-                          </option>
-                        )
-                      })}
-                    </>
-                  )}
-                </select>
-              </label>
+                />
+              </div>
               <button
                 type="button"
                 className={styles.projectModalBtn}
@@ -466,97 +621,16 @@ export function AddDatabaseModal({
                         ) : null}
                       </div>
 
-                      {/* 2. 查询条件（SQL WHERE 构造器） */}
-                      <div className={styles.saveNameField}>
-                        <div className={styles.addDbWhereHead}>
-                          <span className={styles.saveNameLabel}>{t('addDb.whereLabel')}</span>
-                          {whereExpr.trim() && (
-                            <button
-                              type="button"
-                              className={styles.resMiniBtn}
-                              onClick={() => setWhereExpr('')}
-                            >
-                              {t('addDb.whereClear')}
-                            </button>
-                          )}
-                        </div>
-                        <span className={styles.tile3dHint}>{t('addDb.whereHint')}</span>
-                        <textarea
-                          ref={whereTextareaRef}
-                          className={styles.addDbWhereTextarea}
-                          rows={2}
-                          value={whereExpr}
-                          placeholder={t('addDb.wherePh')}
-                          spellCheck={false}
-                          onChange={(e) => setWhereExpr(e.target.value)}
-                          onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                              e.preventDefault()
-                              void submitAdd()
-                            }
-                          }}
-                        />
-
-                        {/* 字段胶囊栏 */}
-                        {queryFields.length > 0 && (
-                          <div className={styles.addDbChipRow}>
-                            <span className={styles.addDbChipPrefix}>{t('addDb.fieldsPrefix')}</span>
-                            {queryFields.slice(0, 24).map((col) => (
-                              <button
-                                key={col.name}
-                                type="button"
-                                className={styles.addDbChip}
-                                title={`${col.name} (${col.type})`}
-                                onClick={() => insertToken(formatFieldIdent(col.name))}
-                              >
-                                {col.name}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* 运算符胶囊栏 + 函数菜单 */}
-                        <div className={styles.addDbChipRow}>
-                          {SQL_OPERATORS.map((op) => (
-                            <button
-                              key={op}
-                              type="button"
-                              className={styles.addDbChip}
-                              onClick={() => insertToken(op)}
-                            >
-                              {op}
-                            </button>
-                          ))}
-                          <div className={styles.addDbFnWrap} ref={fnMenuRef}>
-                            <button
-                              type="button"
-                              className={styles.addDbChip}
-                              onClick={() => setFnMenuOpen((v) => !v)}
-                            >
-                              {t('addDb.fnBtn')} ▾
-                            </button>
-                            {fnMenuOpen && (
-                              <div className={styles.addDbFnPopover}>
-                                {SQL_FUNCTIONS.map((fn) => (
-                                  <button
-                                    key={fn.label}
-                                    type="button"
-                                    className={styles.addDbFnItem}
-                                    onClick={() => {
-                                      const back = fn.snippet.includes(',') ? fn.snippet.length - fn.snippet.indexOf(',') : 1
-                                      insertToken(fn.snippet, back)
-                                      setFnMenuOpen(false)
-                                    }}
-                                  >
-                                    <span>{fn.label}</span>
-                                    <span className={styles.addDbFnDesc}>{isEn ? fn.descEn : fn.descZh}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
+                      {/* 2. 查询条件（SQL WHERE 构造器，与图层属性「查询」页共用） */}
+                      <SqlWhereBuilder
+                        value={whereExpr}
+                        onChange={setWhereExpr}
+                        fields={queryFields}
+                        t={t}
+                        placeholder={t('addDb.wherePh')}
+                        hint={t('addDb.whereHint')}
+                        onSubmit={() => void submitAdd()}
+                      />
                     </>
                   )}
                 </div>

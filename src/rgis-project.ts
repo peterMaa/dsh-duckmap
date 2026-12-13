@@ -19,12 +19,13 @@ import { bbox as turfBbox } from '@turf/bbox'
 import { toWgs84 } from '@turf/projection'
 import type { BBox, Feature, FeatureCollection, Geometry, Position } from 'geojson'
 import { AMAP_VEC_TILES, BASE_MAPS, isGcj02Basemap, needsTiandituKey, type BaseMapCrs } from './basemaps.js'
-import { makeResultLayer, normalizeFC, RESULT_COLORS, type GisLayer } from './geo-processing.js'
+import { appendLayer, makeResultLayer, normalizeFC, RESULT_COLORS, type GisLayer, type LayerReloadSource } from './geo-processing.js'
 import {
   defaultVisualStyle, isRgisZipBytes, labelSizeFromPx, labelSizePx, sanitizeChartSymbol, sanitizeVisualStyle,
   type ChartSymbolSpec, type LayerVisualStyle,
 } from './map-style-presets.js'
 import { NO_DATA_COLOR, numericValue, type ClassifyMethod, type ThematicSpec } from './thematic.js'
+import { normalizeLayerWhere } from './where-expr.js'
 import { upsertService, type OverlayService } from './webgis-services.js'
 import { readServices, writeServices } from './webgis-services-io.js'
 import type { NavigateIntent, SessionBasemapSpec, WebgisState } from './session-state.js'
@@ -275,8 +276,14 @@ export interface RgisLayer {
   dsh_zoom_range?: { min?: number; max?: number }
   /** DuckMap 扩展：定义查询 SQL WHERE 表达式（RustGIS 桌面端自动忽略）。 */
   dsh_where?: string
+  /** DuckMap 扩展：数据库源图层的重载来源（数据源编号 + 表名，不含连接地址和账号密码；RustGIS 桌面端自动忽略）。 */
+  dsh_reload?: unknown
   /** DuckMap 扩展：矢量层整体不透明度 0.05~1（RustGIS 桌面端自动忽略）。 */
   dsh_opacity?: number
+  /** DuckMap 扩展：聚合显示开关（RustGIS 桌面端自动忽略）。 */
+  dsh_cluster?: boolean
+  /** DuckMap 扩展：聚合显示重合值（米；RustGIS 桌面端自动忽略）。 */
+  dsh_cluster_tolerance?: number
 }
 
 export interface RgisMap {
@@ -1006,6 +1013,12 @@ export interface ParsedRgisLayer {
   zoomRange?: { min?: number; max?: number }
   where?: string
   opacity?: number
+  /** 可重新加载的数据来源（dsh_reload 还原；仅数据库源图层）。 */
+  reload?: LayerReloadSource
+  /** 聚合显示开关（dsh_cluster 还原；未记录时由重合点检测决定默认值）。 */
+  cluster?: boolean
+  /** 聚合显示重合值（米）。 */
+  clusterTolerance?: number
 }
 
 export interface ParsedRgisProject {
@@ -1025,6 +1038,23 @@ export interface ParsedRgisProject {
 
 function isZipBuffer(buf: Uint8Array): boolean {
   return buf.byteLength >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04
+}
+
+/**
+ * 解析工程里的重载来源（dsh_reload）：只接受数据库源这一种，且必须有数据源编号和表名；其余情况返回 undefined。
+ * 凭据不从这里读取，加载时按数据源编号在本机配置里解析。
+ */
+function rgisReloadOf(raw: unknown): LayerReloadSource | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  if (r.kind !== 'db' || typeof r.sourceId !== 'string' || !r.sourceId || typeof r.table !== 'string' || !r.table) return undefined
+  return {
+    kind: 'db',
+    sourceId: r.sourceId,
+    table: r.table,
+    ...(typeof r.geometryColumn === 'string' && r.geometryColumn ? { geometryColumn: r.geometryColumn } : {}),
+    ...(typeof r.sridOverride === 'number' && Number.isInteger(r.sridOverride) && r.sridOverride > 0 ? { sridOverride: r.sridOverride } : {}),
+  }
 }
 
 /** 将 RustGIS Renderer 转为 DSH-DuckMap 图层样式与专题配色。 */
@@ -1318,8 +1348,13 @@ export async function parseRgisProject(
       ...(rl.dsh_show_legend === false ? { showLegend: false } : {}),
       ...(rl.dsh_zoom_range && typeof rl.dsh_zoom_range === 'object' ? { zoomRange: rl.dsh_zoom_range } : {}),
       ...(typeof rl.dsh_where === 'string' && rl.dsh_where.trim() ? { where: rl.dsh_where } : {}),
+      ...(() => { const reload = rgisReloadOf(rl.dsh_reload); return reload ? { reload } : {} })(),
       ...(typeof rl.dsh_opacity === 'number' && Number.isFinite(rl.dsh_opacity)
         ? { opacity: Math.max(0.05, Math.min(1, rl.dsh_opacity)) }
+        : {}),
+      ...(typeof rl.dsh_cluster === 'boolean' ? { cluster: rl.dsh_cluster } : {}),
+      ...(typeof rl.dsh_cluster_tolerance === 'number' && Number.isFinite(rl.dsh_cluster_tolerance) && rl.dsh_cluster_tolerance > 0
+        ? { clusterTolerance: Math.max(1, Math.min(10_000, Math.round(rl.dsh_cluster_tolerance))) }
         : {}),
     })
   }
@@ -1626,6 +1661,15 @@ function layerToRgisRenderer(
   }
 }
 
+/** 聚合显示扩展字段：cluster 开关 + 重合值（未开启且未配置过重合值时不写，导入端按重合点检测取默认）。 */
+function buildRgisClusterExtras(layer: GisLayer): Pick<RgisLayer, 'dsh_cluster' | 'dsh_cluster_tolerance'> {
+  if (!layer.cluster && !layer.clusterTolerance) return {}
+  return {
+    dsh_cluster: layer.cluster,
+    ...(layer.clusterTolerance ? { dsh_cluster_tolerance: layer.clusterTolerance } : {}),
+  }
+}
+
 /** 将图层 visualStyle / chartSymbol 映射为 RustGIS 标准 labels 对象、transparency（0..100）及扩展字段。 */
 function buildRgisLayerVisualExtras(layer: GisLayer): Pick<RgisLayer, 'transparency' | 'labels' | 'dsh_style' | 'dsh_chart'> {
   const vs = layer.visualStyle
@@ -1824,7 +1868,9 @@ export async function serializeRgisProject(
           ...(layer.showLegend === false ? { dsh_show_legend: false } : {}),
           ...(layer.zoomRange ? { dsh_zoom_range: layer.zoomRange } : {}),
           ...(layer.where ? { dsh_where: layer.where } : {}),
+          ...(layer.reload ? { dsh_reload: layer.reload } : {}),
           ...(layer.opacity != null && layer.opacity < 1 ? { dsh_opacity: layer.opacity } : {}),
+          ...buildRgisClusterExtras(layer),
         })
         notices.push(`大图层「${layer.name}」（${totalRows} 行）已完整打包至 ${relPath}`)
         continue
@@ -1893,7 +1939,9 @@ export async function serializeRgisProject(
         ...(layer.showLegend === false ? { dsh_show_legend: false } : {}),
         ...(layer.zoomRange ? { dsh_zoom_range: layer.zoomRange } : {}),
         ...(layer.where ? { dsh_where: layer.where } : {}),
+        ...(layer.reload ? { dsh_reload: layer.reload } : {}),
         ...(layer.opacity != null && layer.opacity < 1 ? { dsh_opacity: layer.opacity } : {}),
+        ...buildRgisClusterExtras(layer),
       })
     }
 
@@ -2122,7 +2170,11 @@ export async function saveRgisProjectToWorkspace(
   const rgisPath = join(projectDir, rgisFileName)
   await writeFile(rgisPath, serialized.rgisJson, 'utf8')
 
-  const message = `已保存至 ${projectDir}（${rgisFileName} 及 ${dataDirName}/，共 ${serialized.layerCount} 个图层）`
+  // 提示里写用户输入的名称；目录和文件名经过文件名字符清理，与输入不同时说明实际使用的名字
+  const savedWhere = `${projectDir}（${rgisFileName} 及 ${dataDirName}/，共 ${serialized.layerCount} 个图层）`
+  const message = safeProject === rawName
+    ? `已保存「${rawName}」至 ${savedWhere}`
+    : `已保存「${rawName}」至 ${savedWhere}；名称含文件名不支持的内容，目录和文件名使用「${safeProject}」`
   return {
     projectName: safeProject,
     projectDirName,
@@ -2188,8 +2240,14 @@ export async function materializeImportedRgisLayers(
     if (item.selectable === false) layer.selectable = false
     if (item.showLegend === false) layer.showLegend = false
     if (item.zoomRange) layer.zoomRange = item.zoomRange
-    if (item.where) layer.where = item.where
+    // 查询条件为空或等于全选条件（1=1）时不保存，与缺省值一致
+    const layerWhere = normalizeLayerWhere(item.where)
+    if (layerWhere) layer.where = layerWhere
+    if (item.reload) layer.reload = { ...item.reload }
     if (item.opacity != null) layer.opacity = item.opacity
+    // 聚合显示：工程记录了开关就按记录还原（false 也要覆盖自动检测的默认值）；重合值一并还原
+    if (typeof item.cluster === 'boolean') layer.cluster = item.cluster
+    if (item.clusterTolerance != null) layer.clusterTolerance = item.clusterTolerance
     out.push(layer)
   }
   return out
@@ -2212,6 +2270,13 @@ export interface ApplyRgisDeps {
   servicesFile?: string
   bumpActivateGis?: (sessionId?: string) => void
   ingestBig?: RgisIngestBigFn
+  /** 工程文件名（可带目录）。打开后地图按它命名（去掉目录和后缀）；缺省且为替换模式时恢复为未保存。 */
+  fileName?: string
+}
+
+/** 工程文件名 → 地图名称：去掉目录和工程后缀（.rgis / .rgisx / .rgispkg / 工程 .zip）。 */
+export function mapNameOfProjectFile(fileName: string): string {
+  return basename(fileName).replace(/\.(rgis|rgisx|rgispkg|zip)$/i, '').trim()
 }
 
 export interface ApplyRgisResult {
@@ -2249,7 +2314,10 @@ export async function applyRgisProjectToState(
     () => `rgis_${++deps.seqs.importSeq}`,
     deps.ingestBig,
   )
-  state.layers = [...state.layers, ...newLayers]
+  state.layers = newLayers.reduce((acc, l) => appendLayer(acc, l), state.layers)
+  // 地图名称：跟随打开的工程文件名；替换模式下没有文件名时恢复为未保存
+  if (deps.fileName) state.mapName = mapNameOfProjectFile(deps.fileName) || null
+  else if (mode === 'replace') state.mapName = null
 
   if (parsed.navigate) {
     state.navigate = {

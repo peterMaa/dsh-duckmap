@@ -774,12 +774,17 @@ export function apply(ctx: Context, config: Config): void {
       + '当用户想「把这几层出张图 / 导出一张带图例的地图」时调用；纯想下载文件可让用户在出图弹窗点「导出」。',
     parameters: {
       title: { type: 'string', description: '图片标题（留空则不画标题）' },
+      subtitle: { type: 'string', description: '副标题，显示在标题下方（留空则不画）' },
       layers: { type: 'json', description: '要包含的图层 id 数组（缺省=全部可见图层）' },
       legend: { type: 'boolean', description: '是否带图例，缺省 true' },
       north: { type: 'boolean', description: '是否带指北针，缺省 true' },
       scale: { type: 'boolean', description: '是否带比例尺，缺省 true' },
       note: { type: 'string', description: '底部注记/版权文字（缺省用 © 高德地图）' },
       extent: { type: 'string', description: "'view'=当前视野（缺省）；'all'=覆盖全部所选图层范围" },
+      paper: { type: 'string', description: "纸张：'A4'（缺省）、'A5'、'A3'、'A2'、'A1'、'A0'、'letter'、'legal'、'tabloid'；'fhd'=1920×1080，'uhd'=4K，'window'=跟随地图窗口" },
+      orientation: { type: 'string', description: "方向：'portrait'（纵向，缺省）或 'landscape'（横向）；只有纸张可选" },
+      dpi: { type: 'integer', description: '分辨率（DPI）：96 / 150（缺省）/ 300；只有纸张可选' },
+      style: { type: 'string', description: "布局样式：'classic'（经典，缺省）、'editorial'（社论，带定位器）、'mapRight'（模块化-右图）、'mapLeft'（模块化-左图）" },
     },
     output: {
       schema: {
@@ -809,12 +814,17 @@ export function apply(ctx: Context, config: Config): void {
         seq,
         params: {
           title: typeof args.title === 'string' && args.title ? args.title : undefined,
+          subtitle: typeof args.subtitle === 'string' && args.subtitle ? args.subtitle : undefined,
           layerIds: layers && layers.length ? layers : undefined,
           legend: args.legend !== false,
           north: args.north !== false,
           scale: args.scale !== false,
           note: typeof args.note === 'string' && args.note ? args.note : undefined,
           extent: args.extent === 'all' ? 'all' : 'view',
+          paper: typeof args.paper === 'string' ? args.paper : undefined,
+          orientation: args.orientation === 'landscape' ? 'landscape' : args.orientation === 'portrait' ? 'portrait' : undefined,
+          dpi: typeof args.dpi === 'number' ? args.dpi : undefined,
+          style: typeof args.style === 'string' ? args.style : undefined,
         },
       }
       const waited = await awaitExportCompletion(st, seq, undefined, anonPolledAt())

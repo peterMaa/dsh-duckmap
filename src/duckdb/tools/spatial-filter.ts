@@ -272,7 +272,8 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         const scope = fullyDisplayed ? 'filtered' : 'sample_display'
         const clustered = !!(shape.coords && !small && resultCount <= DECK_FROM)
         const push = await pushResult(`空间筛选 - ${layer.name}`, fc, {
-          cluster: clustered,
+          // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值
+          ...(clustered ? { cluster: true } : {}),
           duckTable: resTable,
           ...(shape.coords ? { duckCoords: shape.coords } : {}),
           ...(shape.geom ? { duckGeom: { column: shape.geom.column, format: shape.geom.format, sourceCrs: shape.geom.sourceCrs } } : {}),

@@ -17,7 +17,7 @@ import {
   type AutoGeometryMode,
 } from './amap-geocode.js'
 import { parseXlsxBuffer } from './xlsx-parse.js'
-import { makeResultLayer } from './geo-processing.js'
+import { appendLayer, makeResultLayer } from './geo-processing.js'
 import { stripBom } from './text-utils.js'
 import { resolveSessionWorkDir } from './host-workdir.js'
 import type { WebgisState } from './session-state.js'
@@ -319,7 +319,7 @@ export async function geocodeItemsToLayer(
       geojson: res.geojson as unknown as FeatureCollection,
       source: 'gis-result',
     })
-    st.layers = [...st.layers, layer]
+    st.layers = appendLayer(st.layers, layer)
     st.pick = null
     deps.bumpActivateGis(agentId)
     return {

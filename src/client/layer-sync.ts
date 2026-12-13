@@ -33,7 +33,8 @@ import { SEL_SRC, ensureSelLayers, clearMapSelection, setMapSelection } from './
 import { isScalar, scalarRows, featureTitle, fmtCell, makeAttrTable, buildPopupContent } from './map-popup.js'
 import { queryFeatures, collectCoords, captureMapScreenshot, drawPin, fitToGeoJSON, clearPick, recordPick } from './map-pick.js'
 import type { ScreenshotPayload } from './map-pick.js'
-import { renderKinds, makeRenderLayer, makeOutlineLayer, makeLabelLayer, palettePaint, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, SRC_CHART, layerShapeKey, layerOpacityOf, zoomRangeZoomProps } from './map-render-spec.js'
+import { renderKinds, makeRenderLayer, makeOutlineLayer, makeLabelLayer, palettePaint, darkenHex, maxDensityOf, hexHeightFor, makeHeatLayer, makeHexLayer, CLUSTER_BASE_RADIUS, shadeColor, clusterColorFor, clusterRadius, makeClusterLayer, makeClusterCountLayer, makeCoincidentClusterLayer, LAYER_KINDS, ALL_RENDER_SUFFIXES, RENDER_ROW_KEY, RENDER_LAYER_KEY, DECK_MODES, SRC, RID, SRC_HEX, SRC_CHART, layerShapeKey, layerOpacityOf, zoomRangeZoomProps } from './map-render-spec.js'
+import { mergeCoincidentPoints } from '../coincident-cluster.js'
 import { thematicPaint, type RenderKind, type RenderStyle } from './map-render-spec.js'
 import { clearChartOverlay, syncChartOverlay } from './chart-symbols.js'
 import { pickDefaultLabelField } from '../map-style-presets.js'
@@ -312,8 +313,11 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
             // 展示方式：非点图层也可走 deck 出图（弧线/轨迹需线、围墙需面）；plane/hex 仍仅点图层有意义。
             const mode: DisplayMode = (s.mode && (DECK_MODES.has(s.mode) || isPointLayer)) ? s.mode : 'points'
             const isDeckMode = DECK_MODES.has(mode)
-            // 仅点要素、且为原始点模式时走 supercluster 聚合。
+            // 仅点要素、且为原始点模式时走聚合。
             const clustered = isPointLayer && s.cluster && mode === 'points'
+            // 聚合显示（重合值归并模式）：带 clusterTolerance 时按地面距离把重合点合并成气泡，
+            // 放大不拆散、点击气泡看明细；未带重合值则是行数阈值开启的 supercluster 视口聚合。
+            const coincident = clustered && typeof s.clusterTolerance === 'number' && s.clusterTolerance > 0
             // force（换底图/样式重建）：全部当作数据+模式变更重建，但跳过镜头 fit
             const dataChanged = force || !prev || prev.rev !== s.rev || (prev.shape !== undefined && prev.shape !== shape)
             const modeChanged = force || (!!prev && prev.mode !== s.mode)
@@ -330,6 +334,9 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               // 可见范围进入样式签名：deck 特效 / raw 大图层的透明度与缩放范围都写在层实例上，变化时需重建。
               zr: s.zoomRange ?? null,
               gcj: isGcj02Ref?.current ? 1 : 0,
+              // 聚合状态进样式签名：开关/重合值变化触发重建（复用已缓存的渲染数据，不重拉）
+              cl: s.cluster ? 1 : 0,
+              ct: s.clusterTolerance ?? null,
             })
             const styleChanged = force || (!!prev && prev.style !== styleKey)
             const style: RenderStyle = {
@@ -364,6 +371,13 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               }
             }
             if (dataChanged || modeChanged || paramsChanged || colorChanged || styleChanged) {
+              // 数据变更（rev 或内容形态变化；不含换底图重建的 force）：丢弃旧缓存，按图层当前内容重新取数。
+              // 保存或清除定义查询后服务端会递增 rev，过滤前的渲染数据在这里被丢掉，地图随之按新的查询结果重绘。
+              if (prev && (prev.rev !== s.rev || (prev.shape !== undefined && prev.shape !== shape))) {
+                delete dataCache.current[s.id]
+                delete renderCache.current[s.id]
+                delete renderProjFields[s.id]
+              }
               // 取数策略（数据优先取客户端缓存；首次出现才拉）：
               //  - arrow 原始数据路径：不拉 geojson，直接走 /webgis/arrow 二进制（geojson 仅作失败兜底）。
               //  - maplibre 直接渲染（点/聚合/线/面；非热力非蜂窝）：只画几何 → 拉「渲染轻量」/webgis/layer-render
@@ -481,7 +495,18 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                 clearChartOverlay(map, s.id)
                 clusterLayerIds.current.delete(RID(s.id, 'cluster'))
                 if (mode === 'points') {
-                  if (clustered) {
+                  if (coincident) {
+                    // 聚合显示（重合值归并）：间距 ≤ 重合值的点合并成气泡（带 point_count/__members），
+                    // 气泡层 + 数字层 + 未重合点的普通圆点层；点击气泡弹成员明细（MapView click）。
+                    map.addSource(SRC(s.id), { type: 'geojson', data: mergeCoincidentPoints(displayFc, s.clusterTolerance!), generateId: true })
+                    map.addLayer(makeCoincidentClusterLayer(RID(s.id, 'cluster'), SRC(s.id), s.color, style.opacity))
+                    map.addLayer(makeClusterCountLayer(RID(s.id, 'cluster-count'), SRC(s.id), style.opacity))
+                    clusterLayerIds.current.add(RID(s.id, 'cluster'))
+                    map.addLayer(makeRenderLayer(RID(s.id, 'circle'), SRC(s.id), 'circle', style, ['!', ['to-boolean', ['get', '__cluster']]]))
+                    if (resolvedLabelField) {
+                      map.addLayer(makeLabelLayer(RID(s.id, 'label'), SRC(s.id), style, resolvedLabelField, s.visible))
+                    }
+                  } else if (clustered) {
                     map.addSource(SRC(s.id), { type: 'geojson', data: displayFc, generateId: true, cluster: true, clusterRadius: 50, clusterMaxZoom: 16 })
                     map.addLayer(makeClusterLayer(RID(s.id, 'cluster'), SRC(s.id), s.color, style.opacity))
                     map.addLayer(makeClusterCountLayer(RID(s.id, 'cluster-count'), SRC(s.id), style.opacity))

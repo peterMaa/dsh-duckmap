@@ -10,7 +10,7 @@
  */
 import { json, jsonError, readBody } from './http-utils.js'
 import { validateDataSourceInput } from './datasources.js'
-import { summarize } from './geo-processing.js'
+import { appendLayer, summarize } from './geo-processing.js'
 import type { RouteHandler } from './route-shared.js'
 
 export const handleDataSourcesGet: RouteHandler = async (_req, res, _url, _pathname, _sessionId, _state, api) => {
@@ -162,7 +162,7 @@ export const handleDataSourcesAddTable: RouteHandler = (req, res, _url, _pathnam
             colorIdx: colorOffset++,
           })
           if (truncated) anyTruncated = true
-          state.layers = [...state.layers, layer]
+          state.layers = appendLayer(state.layers, layer)
           added.push({ id: layer.id, name: layer.name, featureCount: rowCount, summary: summarize(layer) })
         } catch (err) {
           errors.push(`${tblName}: ${err instanceof Error ? err.message : String(err)}`)

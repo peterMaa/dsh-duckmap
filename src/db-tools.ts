@@ -13,7 +13,7 @@ import type { BBox, FeatureCollection } from 'geojson'
 import type { DbManager } from './db-manager.js'
 import type { DataSourcesManager } from './datasources-manager.js'
 import type { GisLayer } from './geo-processing.js'
-import { RESULT_COLORS, makeResultLayer } from './geo-processing.js'
+import { appendLayer, RESULT_COLORS, makeResultLayer } from './geo-processing.js'
 import type { ClusterParam } from './postgis.js'
 import { createPool, effectiveCluster, normalizeColor, resolveClusterMode, runQuery } from './postgis.js'
 import { DECK_FROM } from './render-policy.js'
@@ -62,10 +62,11 @@ export function registerDbTools(
         geojson: fc,
         source: 'postgis',
         color: color ?? RESULT_COLORS[dbResultSeq % RESULT_COLORS.length] ?? '#f97316',
-        cluster,
+        // 行数阈值命中才显式传 true（supercluster）；否则不传 → 按重合点检测决定「聚合显示」默认值
+        ...(cluster ? { cluster } : {}),
         totalCount: rowCount,
       })
-      st.layers = [...layers(), layer]
+      st.layers = appendLayer(layers(), layer)
       return {
         ok: true,
         layerId: id,

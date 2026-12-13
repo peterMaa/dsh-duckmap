@@ -11,6 +11,8 @@ export interface LegendSource {
   id: string
   name: string
   visible?: boolean
+  /** 是否在图例中显示；缺省 true（false 时从图例排除）。 */
+  showLegend?: boolean
   color?: string
   fillColor?: string
   visualStyle?: { fillColor?: string; strokeColor?: string; showBorder?: boolean }
@@ -52,6 +54,7 @@ export function legendItemsFromLayers(
   const items: LegendItem[] = []
   for (const layer of layers) {
     if (layer.visible === false) continue
+    if (layer.showLegend === false) continue
     if (selected && !selected.has(layer.id)) continue
     const kind = kindOf(layer.geometryTypes)
     const fill = layer.visualStyle?.fillColor ?? layer.fillColor ?? layer.color ?? '#f97316'
@@ -215,6 +218,309 @@ export function layoutBoxes(
       w: Math.max(0, w - 2 * m),
       h: nh,
     }
+  }
+  return out
+}
+
+/* ---------------- 纸张 / 方向 / 分辨率 / 布局样式 ---------------- */
+
+export type ExportPaperId =
+  | 'window' | 'letter' | 'legal' | 'tabloid' | 'A5' | 'A4' | 'A3' | 'A2' | 'A1' | 'A0' | 'fhd' | 'uhd'
+export type ExportOrientation = 'portrait' | 'landscape'
+export type ExportLayoutStyle = 'classic' | 'editorial' | 'mapRight' | 'mapLeft'
+
+export const EXPORT_LAYOUT_STYLES: readonly ExportLayoutStyle[] = ['classic', 'editorial', 'mapRight', 'mapLeft']
+export const EXPORT_DPIS: readonly number[] = [96, 150, 300]
+/** 输出画布单边上限：超过后按比例缩小（A0、A1 在 300 DPI 下会超过）。 */
+export const MAX_EXPORT_PX = 8192
+
+export interface ExportPaperDef {
+  id: ExportPaperId
+  /** window=跟随地图窗口；paper=纸张（毫米，可选方向）；screen=屏幕尺寸（像素，固定横向）。 */
+  group: 'window' | 'paper' | 'screen'
+  /** 纸张为毫米（短边、长边），屏幕为像素（宽、高），跟随窗口时为 0。 */
+  w: number
+  h: number
+}
+
+export const EXPORT_PAPERS: ReadonlyArray<ExportPaperDef> = [
+  { id: 'window', group: 'window', w: 0, h: 0 },
+  { id: 'letter', group: 'paper', w: 216, h: 279 },
+  { id: 'legal', group: 'paper', w: 216, h: 356 },
+  { id: 'tabloid', group: 'paper', w: 279, h: 432 },
+  { id: 'A5', group: 'paper', w: 148, h: 210 },
+  { id: 'A4', group: 'paper', w: 210, h: 297 },
+  { id: 'A3', group: 'paper', w: 297, h: 420 },
+  { id: 'A2', group: 'paper', w: 420, h: 594 },
+  { id: 'A1', group: 'paper', w: 594, h: 841 },
+  { id: 'A0', group: 'paper', w: 841, h: 1189 },
+  { id: 'fhd', group: 'screen', w: 1920, h: 1080 },
+  { id: 'uhd', group: 'screen', w: 3840, h: 2160 },
+]
+
+export function exportPaperOf(id: string): ExportPaperDef {
+  return EXPORT_PAPERS.find((p) => p.id === id) ?? EXPORT_PAPERS[0]!
+}
+
+/** 只有纸张可以选方向；跟随窗口随地图窗口，屏幕尺寸固定横向。 */
+export function paperSupportsOrientation(id: string): boolean {
+  return exportPaperOf(id).group === 'paper'
+}
+
+/** 把任意输入（界面、AI 工具参数）收敛成合法的纸张 / 方向 / 分辨率 / 样式。 */
+export function normalizeExportPaper(v: unknown): ExportPaperId {
+  return typeof v === 'string' && EXPORT_PAPERS.some((p) => p.id === v) ? (v as ExportPaperId) : 'A4'
+}
+
+export function normalizeExportOrientation(v: unknown): ExportOrientation {
+  return v === 'landscape' ? 'landscape' : 'portrait'
+}
+
+export function normalizeExportDpi(v: unknown): number {
+  return typeof v === 'number' && EXPORT_DPIS.includes(v) ? v : 150
+}
+
+export function normalizeExportLayoutStyle(v: unknown): ExportLayoutStyle {
+  return typeof v === 'string' && (EXPORT_LAYOUT_STYLES as readonly string[]).includes(v) ? (v as ExportLayoutStyle) : 'classic'
+}
+
+/**
+ * 输出像素：纸张按「毫米 / 25.4 × DPI」换算，方向决定长短边；屏幕尺寸固定；跟随窗口取地图窗口大小。
+ * 任一边超过 MAX_EXPORT_PX 时等比缩小。
+ */
+export function exportOutputSize(
+  paperId: string,
+  orientation: ExportOrientation,
+  dpi: number,
+  windowSize: { w: number; h: number },
+): { w: number; h: number } {
+  const paper = exportPaperOf(paperId)
+  let w: number
+  let h: number
+  if (paper.group === 'window') {
+    w = Math.max(1, Math.round(windowSize.w))
+    h = Math.max(1, Math.round(windowSize.h))
+  } else if (paper.group === 'screen') {
+    // 屏幕尺寸固定横向
+    w = paper.w
+    h = paper.h
+  } else {
+    const long = Math.round((Math.max(paper.w, paper.h) / 25.4) * dpi)
+    const short = Math.round((Math.min(paper.w, paper.h) / 25.4) * dpi)
+    w = orientation === 'landscape' ? long : short
+    h = orientation === 'landscape' ? short : long
+  }
+  const k = Math.max(w, h) / MAX_EXPORT_PX
+  if (k > 1) {
+    w = Math.floor(w / k)
+    h = Math.floor(h / k)
+  }
+  return { w, h }
+}
+
+/** 文字宽度估算（纯逻辑模块里没有 canvas）：中日韩字符按 1 个字号宽，其余按 0.58。 */
+function estimateTextWidth(text: string, fontPx: number): number {
+  let units = 0
+  for (const ch of text) units += ch.charCodeAt(0) > 0x2e7f ? 1 : 0.58
+  return units * fontPx
+}
+
+export interface PageLayoutOpts {
+  style: ExportLayoutStyle
+  title?: string
+  subtitle?: string
+  legend?: boolean
+  north?: boolean
+  scale?: boolean
+  note?: string
+  /** 定位器（缩小范围的概览图）；只有社论样式会摆放。 */
+  locator?: boolean
+}
+
+export interface RampStepLayout extends LayoutRect {
+  fill: string
+  stroke: string
+  /** 刻度文字矩形（位于色块下方）。 */
+  label: LayoutRect
+}
+
+export interface PageLayout {
+  style: ExportLayoutStyle
+  margin: number
+  /** 正文字号（像素），标题、副标题、注记按它的倍数取。 */
+  fontPx: number
+  map: LayoutRect
+  title?: LayoutRect
+  subtitle?: LayoutRect
+  /** 标题下方的分隔线。 */
+  rule?: LayoutRect
+  /** 经典样式底部放图例 / 比例尺 / 注记的方框。 */
+  infoBox?: LayoutRect
+  legend?: { box: LayoutRect; rows: LegendRowLayout[]; numbered: boolean }
+  /** 色带图例：每个图层一格（模块化样式用）。 */
+  ramp?: { box: LayoutRect; steps: RampStepLayout[] }
+  north?: LayoutRect
+  scale?: LayoutRect
+  /** 注记：align 为 'right' 时靠矩形右边绘制。 */
+  note?: LayoutRect & { align: 'left' | 'right' }
+  /** 定位器及其中的当前范围框（相对整幅画布）。 */
+  locator?: { box: LayoutRect; extent: LayoutRect }
+}
+
+/**
+ * 按布局样式把地图、标题、副标题、图例、色带、指北针、比例尺、注记、定位器摆进画布。
+ * 文字和地图分开摆放，地图铺满自己的矩形；返回各矩形，确定性、便于单测。
+ */
+export function layoutPage(w: number, h: number, items: readonly LegendItem[], opts: PageLayoutOpts): PageLayout {
+  const short = Math.max(1, Math.min(w, h))
+  const fs = Math.max(10, Math.round(short * 0.02))
+  const m = Math.max(8, Math.round(short * 0.03))
+  const gap = Math.round(fs * 0.8)
+  const rowH = Math.round(fs * 1.6)
+  const pad = Math.round(fs * 0.7)
+  const out: PageLayout = { style: opts.style, margin: m, fontPx: fs, map: { x: m, y: m, w: w - 2 * m, h: h - 2 * m } }
+  if (w <= 0 || h <= 0) return out
+  const R = (x: number, y: number, rw: number, rh: number): LayoutRect => ({ x, y, w: Math.max(0, rw), h: Math.max(0, rh) })
+
+  const hasTitle = Boolean(opts.title)
+  const hasSub = Boolean(opts.subtitle)
+  const bigTitle = opts.style === 'editorial'
+  const titleH = hasTitle ? Math.round(fs * (bigTitle ? 2.6 : 1.9)) : 0
+  const subH = hasSub ? Math.round(fs * 1.35) : 0
+  const headerH = titleH + subH + (hasTitle || hasSub ? gap : 0)
+  if (hasTitle) out.title = R(m, m, w - 2 * m, titleH)
+  if (hasSub) out.subtitle = R(m, m + titleH, w - 2 * m, subH)
+  const headerBottom = m + headerH
+
+  const noteH = opts.note ? Math.round(fs * 1.2) : 0
+  const northSize = Math.round(fs * 1.5)
+  const northIn = (map: LayoutRect): LayoutRect =>
+    R(map.x + map.w - northSize - gap, map.y + gap, northSize, Math.round(northSize * 1.3))
+
+  const legendRows = (): LegendRowLayout[] =>
+    opts.legend && items.length > 0
+      ? items.map((it) => ({ x: 0, y: 0, w: 0, h: rowH, fill: it.fill, stroke: it.stroke, kind: it.kind }))
+      : []
+
+  if (opts.style === 'classic') {
+    const rows = legendRows()
+    const infoH = rows.length > 0 || opts.scale || opts.note ? pad * 2 + rowH : 0
+    out.map = R(m, headerBottom, w - 2 * m, h - m - infoH - (infoH > 0 ? gap : 0) - headerBottom)
+    if (hasTitle || hasSub) out.rule = R(m, headerBottom - Math.round(gap * 0.5), w - 2 * m, Math.max(2, Math.round(fs * 0.06)))
+    if (opts.north) out.north = northIn(out.map)
+    if (infoH > 0) {
+      const box = R(m, h - m - infoH, w - 2 * m, infoH)
+      out.infoBox = box
+      let cx = box.x + pad
+      const midY = box.y + box.h / 2
+      if (rows.length > 0) {
+        rows.forEach((row, i) => {
+          const item = items[i]!
+          const chipW = Math.max(6, Math.round(rowH * 0.6))
+          const textW = Math.round(estimateTextWidth(item.name + (item.note ? ` ${item.note}` : ''), fs))
+          row.x = cx
+          row.y = midY - rowH / 2
+          row.w = chipW + Math.round(fs * 0.8) + textW
+          cx += row.w + gap
+        })
+        out.legend = { box, rows, numbered: false }
+      }
+      if (opts.note) {
+        const noteW = Math.round(estimateTextWidth(opts.note, Math.round(fs * 0.9)))
+        out.note = { ...R(box.x + box.w - pad - noteW, box.y + (box.h - noteH) / 2, noteW, noteH), align: 'right' }
+      }
+      if (opts.scale) {
+        const avail = (out.note ? out.note.x - gap : box.x + box.w - pad) - cx - gap
+        out.scale = R(cx + (rows.length > 0 ? gap : 0), box.y + pad, Math.max(fs * 3, Math.min(fs * 7, avail)), rowH)
+      }
+    }
+    return out
+  }
+
+  if (opts.style === 'editorial') {
+    const colW = Math.round(w * 0.3)
+    const colX = w - m - colW
+    out.map = R(m, headerBottom, colX - gap - m, h - m - headerBottom)
+    if (hasTitle || hasSub) out.rule = R(m, headerBottom - Math.round(gap * 0.5), w - 2 * m, Math.max(3, Math.round(fs * 0.14)))
+    if (opts.north) {
+      const nh = Math.round(northSize * 1.3)
+      out.north = R(out.map.x + gap, out.map.y + out.map.h - gap - nh, northSize, nh)
+    }
+    if (opts.note) out.note = { ...R(colX, h - m - noteH, colW, noteH), align: 'left' }
+    if (opts.scale) out.scale = R(colX, h - m - noteH - (noteH > 0 ? gap : 0) - rowH, colW, rowH)
+    let cursor = headerBottom
+    if (opts.locator) {
+      const lh = Math.round(colW * 0.75)
+      out.locator = {
+        box: R(colX, cursor, colW, lh),
+        // 定位器比主图缩小 3 级：当前范围占定位器的 1/8，居中
+        extent: R(colX + colW * 0.4375, cursor + lh * 0.4375, colW * 0.125, lh * 0.125),
+      }
+      cursor += lh + gap
+    }
+    const rows = legendRows()
+    if (rows.length > 0) {
+      const bottom = (out.scale ? out.scale.y - gap : out.note ? out.note.y - gap : h - m)
+      const fit = Math.max(0, Math.floor((bottom - cursor) / rowH))
+      rows.slice(0, fit).forEach((row, i) => {
+        row.x = colX
+        row.y = cursor + i * rowH
+        row.w = colW
+      })
+      const kept = rows.slice(0, fit)
+      if (kept.length > 0) out.legend = { box: R(colX, cursor, colW, kept.length * rowH), rows: kept, numbered: false }
+    }
+    return out
+  }
+
+  // 模块化-右图 / 模块化-左图：地图占一侧，另一侧是图例面板和色带
+  const mapLeft = opts.style === 'mapLeft'
+  const mapTop = mapLeft ? headerBottom : m
+  out.map = mapLeft
+    ? R(m, mapTop, Math.round(w * 0.58) - m, h - m - (noteH > 0 ? noteH + gap : 0) - mapTop)
+    : R(Math.round(w * 0.42), mapTop, w - m - Math.round(w * 0.42), h - m - (noteH > 0 ? noteH + gap : 0) - mapTop)
+  // 右图：面板栏在地图左侧；左图：面板栏在地图右侧
+  const sideX = mapLeft ? Math.round(w * 0.68) : m
+  const sideW = mapLeft ? w - m - sideX : out.map.x - gap - m
+  // 标题只在「模块化-右图」里与地图并排，宽度不能伸进地图
+  const headerW = (mapLeft ? sideX : out.map.x) - gap - m
+  if (out.title) out.title.w = Math.max(0, Math.min(out.title.w, headerW))
+  if (out.subtitle) out.subtitle.w = Math.max(0, Math.min(out.subtitle.w, headerW))
+  if (opts.north) out.north = northIn(out.map)
+  if (opts.note) {
+    out.note = { ...R(out.map.x, h - m - noteH, out.map.w, noteH), align: mapLeft ? 'left' : 'right' }
+  }
+  const scaleH = Math.round(fs * 2.6)
+  if (opts.scale) out.scale = R(sideX, h - m - scaleH, Math.min(sideW, fs * 8), scaleH)
+  const rows = legendRows()
+  const rampH = Math.round(fs * 2.6)
+  const rampTop = h - m - (opts.scale ? scaleH + gap : 0) - (rows.length > 0 ? rampH : 0)
+  if (rows.length > 0) {
+    const stepGap = Math.round(fs * 0.2)
+    const stepW = Math.max(1, (sideW - stepGap * (rows.length - 1)) / rows.length)
+    const barH = Math.round(fs * 1.1)
+    const steps: RampStepLayout[] = rows.map((row, i) => {
+      const x = sideX + i * (stepW + stepGap)
+      return {
+        ...R(x, rampTop, stepW, barH),
+        fill: row.fill,
+        stroke: row.stroke ?? row.fill,
+        label: R(x - stepGap / 2, rampTop + barH + Math.round(fs * 0.25), stepW + stepGap, Math.round(fs * 1.1)),
+      }
+    })
+    out.ramp = { box: R(sideX, rampTop, sideW, rampH), steps }
+    // 图例面板在色带上方；放不下的行不显示
+    const capH = Math.round(fs * 1.5)
+    const panelTop = headerBottom
+    const panelW = sideW
+    const availRows = Math.max(0, Math.floor((rampTop - gap - panelTop - pad * 2 - capH) / rowH))
+    const kept = rows.slice(0, availRows)
+    kept.forEach((row, i) => {
+      row.x = sideX + pad
+      row.y = panelTop + pad + capH + i * rowH
+      row.w = panelW - pad * 2
+    })
+    if (kept.length > 0) out.legend = { box: R(sideX, panelTop, panelW, pad * 2 + capH + kept.length * rowH), rows: kept, numbered: true }
   }
   return out
 }

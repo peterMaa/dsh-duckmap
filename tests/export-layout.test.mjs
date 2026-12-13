@@ -2,10 +2,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   exportFilename,
+  exportOutputSize,
   formatMeters,
   layoutBoxes,
+  layoutPage,
   legendItemsFromLayers,
   northArrowPath,
+  normalizeExportDpi,
+  normalizeExportLayoutStyle,
+  normalizeExportOrientation,
+  normalizeExportPaper,
+  paperSupportsOrientation,
   scalebarBar,
 } from '../lib/client/export-layout.js'
 
@@ -28,6 +35,16 @@ test('legendItemsFromLayers：可见性/ids 过滤 + 面/线/点取色', () => {
   assert.equal(all[2].stroke, '#8b5cf6')
   const only = legendItemsFromLayers(layers, { ids: ['ds_1', 'import_1'] })
   assert.deepEqual(only.map((i) => i.name), ['建筑', 'POI'])
+})
+
+test('legendItemsFromLayers：showLegend === false 从图例排除', () => {
+  const layers = [
+    { id: 'a', name: '图层A', visible: true, color: '#ef4444', geometryTypes: ['Polygon'], materialized: true, featureCount: 10, totalCount: 10 },
+    { id: 'b', name: '图层B', visible: true, color: '#22c55e', showLegend: false, geometryTypes: ['Point'], materialized: true, featureCount: 5, totalCount: 5 },
+    { id: 'c', name: '图层C', visible: true, color: '#8b5cf6', showLegend: true, geometryTypes: ['LineString'], materialized: true, featureCount: 3, totalCount: 3 },
+  ]
+  const items = legendItemsFromLayers(layers)
+  assert.deepEqual(items.map((i) => i.name), ['图层A', '图层C'])
 })
 
 test('northArrowPath：8 点、关于 cx 左右对称、顶部是尖端', () => {
@@ -105,4 +122,107 @@ test('legendItemsFromLayers：优先读取 visualStyle 填充色与描边色', (
   assert.equal(items[0].stroke, '#ec4899')
   assert.equal(items[1].fill, '#4ade80')
   assert.equal(items[1].stroke, '#4ade80')
+})
+
+test('exportOutputSize：纸张按毫米和 DPI 换算，方向决定长短边，屏幕尺寸固定，超过上限等比缩小', () => {
+  assert.deepEqual(exportOutputSize('A4', 'landscape', 150, { w: 800, h: 600 }), { w: 1754, h: 1240 })
+  assert.deepEqual(exportOutputSize('A4', 'portrait', 150, { w: 800, h: 600 }), { w: 1240, h: 1754 })
+  assert.deepEqual(exportOutputSize('A4', 'landscape', 300, { w: 800, h: 600 }), { w: 3508, h: 2480 })
+  assert.deepEqual(exportOutputSize('letter', 'landscape', 96, { w: 800, h: 600 }), { w: 1054, h: 816 })
+  assert.deepEqual(exportOutputSize('fhd', 'portrait', 300, { w: 800, h: 600 }), { w: 1920, h: 1080 })
+  assert.deepEqual(exportOutputSize('window', 'landscape', 300, { w: 812.4, h: 600.6 }), { w: 812, h: 601 })
+  const a0 = exportOutputSize('A0', 'landscape', 300, { w: 800, h: 600 })
+  assert.equal(a0.w, 8192, '超过单边上限时缩到上限')
+  assert.ok(Math.abs(a0.w / a0.h - 1189 / 841) < 0.01, '缩小后保持纸张比例')
+})
+
+test('出图参数归一：未知纸张回到 A4，方向只有两种，分辨率只有三档，样式只有四种', () => {
+  assert.equal(normalizeExportPaper('A3'), 'A3')
+  assert.equal(normalizeExportPaper('nope'), 'A4')
+  assert.equal(normalizeExportPaper(undefined), 'A4')
+  assert.equal(normalizeExportOrientation('landscape'), 'landscape')
+  assert.equal(normalizeExportOrientation('diagonal'), 'portrait')
+  assert.equal(normalizeExportDpi(300), 300)
+  assert.equal(normalizeExportDpi(200), 150)
+  assert.equal(normalizeExportDpi('300'), 150)
+  assert.equal(normalizeExportLayoutStyle('mapLeft'), 'mapLeft')
+  assert.equal(normalizeExportLayoutStyle('banner'), 'classic')
+  assert.equal(paperSupportsOrientation('A4'), true)
+  assert.equal(paperSupportsOrientation('window'), false)
+  assert.equal(paperSupportsOrientation('uhd'), false)
+})
+
+const pageItems = legendItemsFromLayers([
+  { id: 'a', name: '峰值分区', visible: true, color: '#c2410c', fillColor: '#fb923c', geometryTypes: ['Polygon'], materialized: true, featureCount: 2, totalCount: 2 },
+  { id: 'b', name: '监测站点', visible: true, color: '#1d4ed8', geometryTypes: ['Point'], materialized: true, featureCount: 1, totalCount: 1 },
+  { id: 'c', name: '主要道路', visible: true, color: '#22c55e', geometryTypes: ['LineString'], materialized: true, featureCount: 1, totalCount: 1 },
+])
+
+function overlaps(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+function assertInside(rect, w, h, label) {
+  assert.ok(rect.w > 0 && rect.h > 0, `${label} 尺寸为正`)
+  assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= w && rect.y + rect.h <= h, `${label} 越界 ${JSON.stringify(rect)}`)
+}
+
+for (const style of ['classic', 'editorial', 'mapRight', 'mapLeft']) {
+  for (const [w, h] of [[1240, 1754], [1754, 1240]]) {
+    test(`layoutPage ${style} ${w}×${h}：文字与地图分开摆放，各元素在画布内且互不重叠`, () => {
+      const ly = layoutPage(w, h, pageItems, {
+        style, title: '峰值分区分析图', subtitle: '2026 年 12 月', legend: true, north: true, scale: true, note: '© 高德地图', locator: true,
+      })
+      const boxes = [ly.map, ly.title, ly.subtitle, ly.rule, ly.infoBox, ly.legend?.box, ly.ramp?.box, ly.north, ly.scale, ly.note, ly.locator?.box]
+        .filter(Boolean)
+      for (const b of boxes) assertInside(b, w, h, style)
+      assert.equal(ly.title.y < ly.subtitle.y, true, '副标题在标题下方')
+      assert.equal(ly.legend.rows.length, 3, '三个图层都在图例里')
+      for (const row of ly.legend.rows) {
+        assert.ok(row.x >= ly.legend.box.x && row.y >= ly.legend.box.y, '图例行在面板内')
+        assert.ok(row.y + row.h <= ly.legend.box.y + ly.legend.box.h + 0.5, '图例行不超出面板')
+      }
+      for (const other of [ly.title, ly.subtitle, ly.rule, ly.infoBox, ly.legend?.box, ly.ramp?.box, ly.scale, ly.note]) {
+        if (other) assert.equal(overlaps(ly.map, other), false, `地图不应压住 ${JSON.stringify(other)}`)
+      }
+      // 经典样式的图例就放在底部信息框里，两者是同一个矩形
+      if (style !== 'classic') {
+        assert.equal(overlaps(ly.legend.box, ly.ramp?.box ?? ly.scale), false, '图例面板不压住色带或比例尺')
+      }
+      if (ly.ramp) {
+        assert.equal(ly.ramp.steps.length, 3, '色带每个图层一格')
+        assert.equal(overlaps(ly.ramp.box, ly.scale), false, '色带与比例尺分开')
+      }
+      // 指北针画在地图上
+      assert.ok(ly.north.x >= ly.map.x && ly.north.x + ly.north.w <= ly.map.x + ly.map.w, '指北针在地图内')
+      assert.ok(ly.north.y >= ly.map.y && ly.north.y + ly.north.h <= ly.map.y + ly.map.h, '指北针在地图内')
+      // 定位器只在社论样式里出现
+      assert.equal(Boolean(ly.locator), style === 'editorial', '定位器只在社论样式里')
+      if (style === 'editorial') {
+        assert.ok(ly.locator.box.x >= ly.map.x + ly.map.w, '定位器在右侧一栏，不压地图')
+        assert.ok(ly.locator.extent.x > ly.locator.box.x && ly.locator.extent.x + ly.locator.extent.w < ly.locator.box.x + ly.locator.box.w, '范围框在定位器内')
+      }
+      if (style === 'mapRight') assert.ok(ly.title.x + ly.title.w <= ly.map.x, '右图样式里标题在地图左侧')
+      if (style === 'mapLeft') assert.ok(ly.legend.box.x >= ly.map.x + ly.map.w, '左图样式里图例面板在地图右侧')
+      if (style === 'classic') assert.ok(ly.infoBox.y >= ly.map.y + ly.map.h, '经典样式的信息框在地图下方')
+    })
+  }
+}
+
+test('layoutPage：取消勾选的元素不占位置；图例图层多时模块化样式截掉放不下的行', () => {
+  const none = layoutPage(1754, 1240, pageItems, { style: 'classic' })
+  assert.equal(none.title, undefined)
+  assert.equal(none.legend, undefined)
+  assert.equal(northOf(none), true)
+  function northOf(ly) { return ly.north === undefined }
+  assert.equal(none.scale, undefined)
+  assert.equal(none.note, undefined)
+  assert.equal(none.infoBox, undefined)
+  assert.ok(none.map.h > layoutPage(1754, 1240, pageItems, { style: 'classic', note: 'x' }).map.h, '没有信息框时地图更高')
+
+  const many = Array.from({ length: 30 }, (_, i) => ({ name: `图层${i}`, fill: '#fb923c', stroke: '#c2410c', kind: 'fill', note: '' }))
+  const crowded = layoutPage(1754, 1240, many, { style: 'mapRight', legend: true, scale: true })
+  assert.ok(crowded.legend.rows.length < 30, '放不下的图例行不显示')
+  assert.ok(crowded.legend.box.y + crowded.legend.box.h <= crowded.ramp.box.y, '图例面板不压住色带')
+  assert.equal(crowded.ramp.steps.length, 30, '色带每个图层都有一格')
 })

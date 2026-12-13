@@ -4,7 +4,7 @@
  * 自 MapView.tsx 拆分。
  */
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
-import type { FeatureCollection } from 'geojson'
+import type { Feature, FeatureCollection } from 'geojson'
 import { NO_DATA_COLOR, type DisplayMode, type LayerSummary, type LayerVisualStyle, type ThematicSpec } from './gis-types.js'
 import { labelSizePx } from '../map-style-presets.js'
 
@@ -431,6 +431,32 @@ export function makeClusterLayer(id: string, srcId: string, color: string, opaci
   }
 }
 
+/** 重合气泡（聚合显示）圈半径：数量越大圈越大（重合组规模通常远小于全图聚合，档位比 supercluster 小一档）。 */
+export const COINCIDENT_CLUSTER_RADIUS: Array<[number, number]> = [
+  [0, 15], [10, 20], [100, 26], [1000, 34], [10000, 44],
+]
+
+/**
+ * 聚合显示气泡层（重合值归并模式）：实心圆 + 白描边（区别于 supercluster 的羽化光圈）。
+ * 气泡要素带 __cluster=true / point_count / point_count_abbreviated / __members（见 coincident-cluster.ts）；
+ * 点击气泡弹成员明细（见 MapView click handler），不再放大拆散。
+ */
+export function makeCoincidentClusterLayer(id: string, srcId: string, color: string, opacity = 1): LayerSpecification {
+  return {
+    id,
+    type: 'circle',
+    source: srcId,
+    filter: ['==', ['get', '__cluster'], true],
+    paint: {
+      'circle-color': clusterColorFor(color),
+      'circle-radius': ['interpolate', ['linear'], ['get', 'point_count'], ...COINCIDENT_CLUSTER_RADIUS.flat()] as ExpressionSpecification,
+      'circle-stroke-width': 2.5,
+      'circle-stroke-color': 'rgba(255, 255, 255, 0.85)',
+      'circle-opacity': layerOpacityOf({ opacity }),
+    },
+  }
+}
+
 /** 聚合圈中心数字：官方 supercluster 模式（symbol + text-field 取 point_count_abbreviated，如 1.2k）。 */
 export function makeClusterCountLayer(id: string, srcId: string, opacity = 1): LayerSpecification {
   return {
@@ -487,6 +513,24 @@ export const ALL_RENDER_SUFFIXES: string[] = [...LAYER_KINDS, 'cluster', 'cluste
 export const RENDER_ROW_KEY = '__i'
 
 export const RENDER_LAYER_KEY = '__layer'
+
+/**
+ * 构造「原始行号 → 要素」的查找函数，供按行号高亮、定位选中项时从客户端缓存里取要素。
+ * 渲染轻量缓存（/webgis/layer-render）与未过滤的全量缓存的数组下标就是行号；
+ * 经定义查询过滤的全量缓存（/webgis/gis-result）只含匹配要素，每个要素带 __i（原始行号），按它建表查找。
+ */
+export function rowLookupOf(fc: FeatureCollection): (row: number) => Feature | undefined {
+  const first = fc.features[0]
+  if (!(first && typeof first.properties?.[RENDER_ROW_KEY] === 'number')) {
+    return (row) => fc.features[row]
+  }
+  const byRow = new Map<number, Feature>()
+  for (const f of fc.features) {
+    const row = f.properties?.[RENDER_ROW_KEY]
+    if (typeof row === 'number') byRow.set(row, f)
+  }
+  return (row) => byRow.get(row)
+}
 
 /** deck.gl 出图的展示方式（弧线/轨迹/围墙/辐射）；这些模式走 deck 注册表渲染，不建 maplibre 层。
  *  注意：tile3d 由独立懒 chunk（tile3d.js）渲染，不进入常规 deck 图表管线。 */

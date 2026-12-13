@@ -14,7 +14,7 @@ import { booleanIntersects } from '@turf/boolean-intersects'
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
 import { headerString, json, jsonError, notFound, readBody, safeJsonStringify } from './http-utils.js'
 import { toGeoJSON } from './geo-export.js'
-import { makeResultLayer, type GisLayer } from './geo-processing.js'
+import { appendLayer, makeResultLayer, type GisLayer } from './geo-processing.js'
 import {
   buildGeomSelect, DUCK_RID, geometryRowsToGeoJSON, getDuckDb,
   normalizeValue, quoteIdent, rowGeomExprOf, rowsToGeoJSON,
@@ -27,7 +27,7 @@ import type { GeoJson, ServerSelectionToken, SessionBasemapSpec, WebgisState } f
 import type { RouteHandler } from './route-shared.js'
 import {
   collectWhereIdentifiers, compileWhereToDuckSql, evaluateWhereExpr,
-  parseWhereExpr, WhereExprError,
+  layerWherePredicate, parseLayerWhere, parseWhereExpr, WhereExprError,
 } from './where-expr.js'
 
 /** 请求体上限（空间/属性选择与导出列表）。 */
@@ -91,6 +91,21 @@ function isUnmaterializedDuckLayer(layer: GisLayer): boolean {
 /** 判断图层是否可用 DuckDB 引擎查询（含未物化大表）。 */
 function hasDuckQueryableTable(layer: GisLayer): boolean {
   return Boolean(layer.duckTable && (layer.duckGeom || layer.duckCoords))
+}
+
+/**
+ * 图层定义查询 → DuckDB 条件子句，选择时与选择条件用 AND 连接（定义查询之外的要素不可选）。
+ * 没有定义查询、或表达式无法编译时返回 null，表示不做这层过滤。
+ */
+async function layerWhereSqlOf(layer: GisLayer, engine: ReturnType<typeof getDuckDb>): Promise<string | null> {
+  const ast = parseLayerWhere(layer.where)
+  if (ast == null) return null
+  try {
+    const desc = await engine.describe(layer.duckTable!)
+    return compileWhereToDuckSql(ast, new Set(desc.map((c) => c.name)))
+  } catch {
+    return null
+  }
 }
 
 // ---- 集合运算（纯函数，导出供单测验证） ----
@@ -545,10 +560,12 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
           const geomExpr = rowGeomExprOf(
             layer.duckGeom ? { geom: layer.duckGeom } : { coords: layer.duckCoords },
           )
+          const defSql = await layerWhereSqlOf(layer, engine)
           const rows = await engine.run(
             `SELECT ${quoteIdent(DUCK_RID)} AS __rid FROM ${layer.duckTable!} `
-            + `WHERE ST_Intersects(${geomExpr}, ST_GeomFromText(${inlineValue(wkt)})) `
-            + `ORDER BY ${quoteIdent(DUCK_RID)}`,
+            + `WHERE ST_Intersects(${geomExpr}, ST_GeomFromText(${inlineValue(wkt)}))`
+            + (defSql ? ` AND (${defSql})` : '')
+            + ` ORDER BY ${quoteIdent(DUCK_RID)}`,
           )
           const matchedRids = normalizeIndexList(rows.map((r) => Number(r.__rid)))
           const currentRids = curSel
@@ -570,7 +587,10 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
           continue
         }
 
+        // 定义查询之外的要素不可选
+        const defPred = layerWherePredicate(layer.where)
         const matchedIndices = matchNormalLayerSpatial(layer, queryPoly)
+          .filter((i) => !defPred || defPred(layer.geojson.features[i]?.properties as Record<string, unknown> | null | undefined))
         const currentIndices = curSel
           ? normalizeIndexList(curSel.rowIndices, layer.geojson.features.length)
           : []
@@ -639,8 +659,12 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
           const msg = err instanceof Error ? err.message : '条件表达式编译失败'
           return void jsonError(res, 400, msg)
         }
+        // 图层定义查询与本次选择条件用 AND 连接：定义查询之外的要素不可选
+        const defSql = await layerWhereSqlOf(layer, engine)
         const rows = await engine.run(
-          `SELECT ${quoteIdent(DUCK_RID)} AS __rid FROM ${layer.duckTable!} WHERE ${sqlWhere} ORDER BY ${quoteIdent(DUCK_RID)}`,
+          `SELECT ${quoteIdent(DUCK_RID)} AS __rid FROM ${layer.duckTable!} `
+            + `WHERE (${sqlWhere})${defSql ? ` AND (${defSql})` : ''} `
+            + `ORDER BY ${quoteIdent(DUCK_RID)}`,
         )
         const matchedRids = normalizeIndexList(rows.map((r) => Number(r.__rid)))
         const currentRids = resolveCurrentRids(state, layer, data.currentRids, data.currentServerSelectionId)
@@ -676,9 +700,12 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         }
       }
 
+      // 定义查询之外的要素不可选
+      const defPred = layerWherePredicate(layer.where)
       const matchedIndices: number[] = []
       for (let i = 0; i < feats.length; i += 1) {
-        if (evaluateWhereExpr(ast, feats[i]?.properties)) {
+        const props = feats[i]?.properties
+        if (evaluateWhereExpr(ast, props) && (!defPred || defPred(props))) {
           matchedIndices.push(i)
         }
       }
@@ -868,7 +895,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
               }
             : {}),
         })
-        state.layers = [...state.layers, newLayer]
+        state.layers = appendLayer(state.layers, newLayer)
 
         exportedFiles.push({
           layerId: layer.id,

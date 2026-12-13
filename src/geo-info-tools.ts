@@ -7,7 +7,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { requireField } from './geo-processing.js'
 import { minMax } from './geo-stats.js'
-import { parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
+import { DEFAULT_LAYER_WHERE, parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
 
 export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
@@ -50,7 +50,8 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           source: layer.source,
           mode: layer.mode,
           fields,
-          ...(layer.where ? { where: layer.where } : {}),
+          // 查询条件：图层元数据，缺省值 1=1 表示全选
+          where: layer.where ?? DEFAULT_LAYER_WHERE,
           ...(layer.selectable === false ? { selectable: false } : {}),
           ...(layer.showLegend === false ? { showLegend: false } : {}),
           ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),

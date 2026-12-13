@@ -14,6 +14,7 @@ import {
   type ProjectImportMode,
 } from './file-entry.js'
 import { iframePanesStore } from './html-panes-store.js'
+import { useChatMinimized } from './gis-layout-store.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
@@ -114,6 +115,19 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
   const lastRightbar = useRef<number | null>(null)
   /** 当前对话列宽度（拖动时实时更新；视口变化时重新钳制）。 */
   const chatWidthRef = useRef(CHAT_W_DEFAULT)
+  /** 对话列是否已最小化（图层面板的「地图全屏」按钮切换）：为真时地图铺满，对话列宽度按 0 下发。 */
+  const chatMinimized = useChatMinimized()
+  const chatMinimizedRef = useRef(false)
+  /** 把对话列宽度写入样式变量：对话最小化时为 0（地图铺满），否则用当前宽度（按视口钳制）。 */
+  const applyChatWidth = (): void => {
+    const cw = clampChatWidth(chatWidthRef.current)
+    chatWidthRef.current = cw
+    document.documentElement.style.setProperty(CHAT_W_VAR, chatMinimizedRef.current ? '0px' : `${cw}px`)
+  }
+  useEffect(() => {
+    chatMinimizedRef.current = chatMinimized
+    applyChatWidth()
+  }, [chatMinimized])
   /** 全局文件拖拽状态与左侧唤醒热区悬停态。 */
   const [fileDragging, setFileDragging] = useState(false)
   const [wakeHover, setWakeHover] = useState(false)
@@ -257,7 +271,7 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
     root.dataset.webgisGis = ''
     // 对话列宽度：应用持久化值（地图与对话列共用同一 CSS 变量）。
     chatWidthRef.current = readChatWidth()
-    root.style.setProperty(CHAT_W_VAR, `${chatWidthRef.current}px`)
+    root.style.setProperty(CHAT_W_VAR, chatMinimizedRef.current ? '0px' : `${chatWidthRef.current}px`)
     /** 从侧栏槽向下找第一个有盒子的元素（其右缘即侧栏实际可见宽度）。 */
     const findSidebarBox = (rootEl: Element): Element | null => {
       const r = rootEl.getBoundingClientRect()
@@ -288,11 +302,7 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
     const measure = () => {
       if (!el) return
       // 视口变化时重新钳制对话列宽度（窗口变小 → 对话列不许超过 50vw，否则地图被挤没）
-      const cw = clampChatWidth(chatWidthRef.current)
-      if (cw !== chatWidthRef.current) {
-        chatWidthRef.current = cw
-        root.style.setProperty(CHAT_W_VAR, `${cw}px`)
-      }
+      applyChatWidth()
       let left = 0
       // 量「侧栏实际可见内容」而非「宿主保留的列宽」：折叠时宿主保留网格列宽但把内容藏起来，
       // 量列宽会导致折叠区留白、地图不延伸。内容隐藏（折叠）→ 无可见盒子 → left=0，地图铺满。
@@ -533,14 +543,16 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
             </div>
           </div>
         )}
-        {/* 地图/对话列分隔条：拖动调整对话列宽度（持久化） */}
-        <div
-          className={styles.chatResizer}
-          role="separator"
-          aria-orientation="vertical"
-          title={t('layout.resizeHint')}
-          onPointerDown={onResizeStart}
-        />
+        {/* 地图/对话列分隔条：拖动调整对话列宽度（持久化）。对话最小化时不显示，避免在地图右缘留下无法拖动的细条 */}
+        {!chatMinimized && (
+          <div
+            className={styles.chatResizer}
+            role="separator"
+            aria-orientation="vertical"
+            title={t('layout.resizeHint')}
+            onPointerDown={onResizeStart}
+          />
+        )}
       </div>
     )
   }

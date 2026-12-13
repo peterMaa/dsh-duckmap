@@ -13,7 +13,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { json, jsonError, notFound, readBody } from './http-utils.js'
 import { resolveSessionWorkDir } from './host-workdir.js'
 import { resolveTokenStaticFile } from './html-panes.js'
-import type { GisLayer, Tile3DSpec } from './geo-processing.js'
+import { appendLayer, type GisLayer, type Tile3DSpec } from './geo-processing.js'
 import type { Tile3DConfig } from './tile3d-config.js'
 import type { WebgisState } from './session-state.js'
 import type { RouteHandler } from './route-shared.js'
@@ -226,7 +226,7 @@ export async function addTile3DLayerToState(
     dataFormat: 'geojson',
     tile3d: spec,
   }
-  state.layers = [...state.layers, layer]
+  state.layers = appendLayer(state.layers, layer)
   return layer
 }
 

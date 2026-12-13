@@ -6,7 +6,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { BBox, FeatureCollection } from 'geojson'
 import type { Context } from '@deepseek-ai/cordis'
 import type { GisLayer } from '../geo-processing.js'
-import { makeResultLayer, requireLayer } from '../geo-processing.js'
+import { appendLayer, makeResultLayer, requireLayer } from '../geo-processing.js'
 import { duckGeomFamiliesOf } from './sampling.js'
 import { geojsonToWkt } from './filters.js'
 import { duckTableFullBBox, pointLonLatExprOf } from './geometry.js'
@@ -186,7 +186,9 @@ export function makeSessionResolver(
         geojson: fc,
         source: extra.source ?? 'csv',
         color: CSV_COLOR,
-        cluster: extra.cluster ?? false,
+        // 行数阈值路径显式传布尔（true=supercluster；false=明确不聚合）；
+        // 调用方未指定时不传 → makeResultLayer 按重合点检测决定「聚合显示」默认值。
+        ...(typeof extra.cluster === 'boolean' ? { cluster: extra.cluster } : {}),
         duckTable: extra.duckTable,
         duckCoords: extra.duckCoords,
         duckGeom: extra.duckGeom,
@@ -195,7 +197,7 @@ export function makeSessionResolver(
         materialized: extra.materialized ?? fc.features.length >= total,
         fullBbox,
       })
-      st.layers = [...layers(), layer]
+      st.layers = appendLayer(layers(), layer)
       onLayerPushed?.(exec.agent?.id)
       return {
         ok: true,

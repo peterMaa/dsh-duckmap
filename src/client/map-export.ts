@@ -1,36 +1,48 @@
 /**
- * 地图出图「浏览器侧」：截图（原样/2× 临时放大容器重渲）、PNG 合成（标题/图例/指北针/比例尺/注记）。
+ * 地图出图「浏览器侧」：截图（按版式比例临时调整容器重渲、定位器小图）、按布局样式合成 PNG
+ * （地图 / 标题 / 副标题 / 图例 / 色带 / 指北针 / 比例尺 / 注记 / 定位器）。
  * 版式与几何来自 export-layout（纯函数）。本模块依赖 DOM canvas，仅在浏览器运行，不做 node 单测。
  */
 import {
-  layoutBoxes,
+  layoutPage,
   northArrowPath,
   scalebarBar,
+  type ExportLayoutStyle,
   type LegendItem,
   type LayoutRect,
   type LegendRowLayout,
+  type PageLayout,
 } from './export-layout.js'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
 export interface ExportComposeOpts {
   /** 标题（空不画）。 */
   title?: string
+  /** 副标题，显示在标题下方（空不画）。 */
+  subtitle?: string
   legend?: boolean
   north?: boolean
   scale?: boolean
   /** 底图注记（版权等，空不画）。 */
   note?: string
-  /** 当前地图每像素对应米数（比例尺用）。 */
+  /** 每个输出像素对应的米数（比例尺用）。 */
   metersPerPixel?: number
+  layoutStyle: ExportLayoutStyle
+  /** 是否带定位器；只有社论样式会摆放。 */
+  locator?: boolean
+  /** 图例面板的标题文字（跟随界面语言），缺省不画。 */
+  legendCaption?: string
 }
 
 export interface ExportImageInput {
   raster: HTMLCanvasElement
-  /** 输出画布宽高（等比 contain 放置地图，留白边）。 */
+  /** 输出画布宽高。 */
   outW: number
   outH: number
   items: LegendItem[]
   opts: ExportComposeOpts
+  /** 定位器截图（缩小范围的地图）；没有则不画定位器。 */
+  locatorRaster?: HTMLCanvasElement | null
 }
 
 function createCanvas(w: number, h: number): HTMLCanvasElement {
@@ -44,45 +56,76 @@ function createCanvas(w: number, h: number): HTMLCanvasElement {
   return c
 }
 
-function hexToRgbArr(hex: string): [number, number, number] {
-  const h = hex.replace('#', '')
-  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h
-  const n = parseInt(full, 16)
-  if (!Number.isFinite(n) || full.length !== 6) return [249, 115, 22]
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+const SANS = '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+const SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", serif'
+
+/** 文字超出最大宽度时截断并加省略号。 */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0 || ctx.measureText(text).width <= maxWidth) return text
+  let out = text
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1)
+  return `${out}…`
 }
 
-function cssColor(hex: string, alpha: number): string {
-  const [r, g, b] = hexToRgbArr(hex)
-  return `rgba(${r},${g},${b},${alpha})`
+/** 把光栅按「铺满」方式画进矩形（等比放大到两边都盖住，居中裁切）。 */
+function drawCover(ctx: CanvasRenderingContext2D, raster: HTMLCanvasElement, rect: LayoutRect): void {
+  if (rect.w <= 0 || rect.h <= 0 || raster.width <= 0 || raster.height <= 0) return
+  const s = Math.max(rect.w / raster.width, rect.h / raster.height)
+  const dw = raster.width * s
+  const dh = raster.height * s
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(rect.x, rect.y, rect.w, rect.h)
+  ctx.clip()
+  ctx.drawImage(raster, rect.x + (rect.w - dw) / 2, rect.y + (rect.h - dh) / 2, dw, dh)
+  ctx.restore()
 }
 
-function strokeText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
-  ctx.strokeStyle = 'rgba(10,18,28,0.85)'
-  ctx.lineWidth = Math.max(2, ctx.font.replace(/\D/g, '').length ? 3 : 3) * 0.8
-  ctx.lineJoin = 'round'
-  ctx.strokeText(text, x, y)
-  ctx.fillText(text, x, y)
+/** 每个输出像素对应几个地图光栅像素（比例尺换算用）。 */
+export function exportPixelsPerRasterPixel(layout: PageLayout, raster: HTMLCanvasElement): number {
+  if (raster.width <= 0 || raster.height <= 0) return 1
+  return Math.max(layout.map.w / raster.width, layout.map.h / raster.height)
 }
 
-function centerText(ctx: CanvasRenderingContext2D, text: string, rect: LayoutRect): void {
-  const w = ctx.measureText(text).width
-  const x = rect.x + (rect.w - w) / 2
-  const y = rect.y + rect.h * 0.72
-  strokeText(ctx, text, x, y)
+function roundRectPath(ctx: CanvasRenderingContext2D, rect: LayoutRect, radius: number): void {
+  ctx.beginPath()
+  ctx.roundRect(rect.x, rect.y, rect.w, rect.h, radius)
 }
 
-function drawLegendRow(ctx: CanvasRenderingContext2D, row: LegendRowLayout, item: LegendItem, textH: number): void {
-  const chipX = row.x
-  const chipY = row.y + row.h * 0.2
+function drawLegendRow(
+  ctx: CanvasRenderingContext2D,
+  row: LegendRowLayout,
+  item: LegendItem,
+  fs: number,
+  numbered: boolean,
+  index: number,
+): void {
+  let chipX = row.x
   const chipH = row.h * 0.6
   const chipW = Math.max(6, chipH)
+  if (numbered) {
+    // 编号圆点与地图上的要素序号对应，这里只做面板里的序号
+    const r = fs * 0.55
+    ctx.beginPath()
+    ctx.arc(row.x + r, row.y + row.h / 2, r, 0, Math.PI * 2)
+    ctx.fillStyle = '#0f172a'
+    ctx.fill()
+    ctx.fillStyle = '#fff'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `600 ${Math.round(fs * 0.8)}px ${SANS}`
+    ctx.fillText(String(index + 1), row.x + r, row.y + row.h / 2 + 1)
+    ctx.textAlign = 'start'
+    ctx.textBaseline = 'alphabetic'
+    chipX = row.x + fs * 1.6
+  }
+  const chipY = row.y + row.h * 0.2
   if (item.kind === 'circle') {
     ctx.beginPath()
     ctx.arc(chipX + chipW / 2, row.y + row.h / 2, chipH / 2 - 1, 0, Math.PI * 2)
     ctx.fillStyle = item.fill
     ctx.fill()
-    ctx.lineWidth = 1.5
+    ctx.lineWidth = Math.max(1, fs * 0.06)
     ctx.strokeStyle = item.stroke
     ctx.stroke()
   } else if (item.kind === 'line') {
@@ -99,82 +142,173 @@ function drawLegendRow(ctx: CanvasRenderingContext2D, row: LegendRowLayout, item
     ctx.lineWidth = 1
     ctx.strokeRect(chipX + 0.5, chipY + 0.5, chipW - 1, chipH - 1)
   }
-  ctx.fillStyle = '#fff'
+  const textX = chipX + chipW + fs * 0.5
+  ctx.fillStyle = '#1e293b'
   ctx.textBaseline = 'middle'
-  ctx.fillText(item.name + (item.note ? ` ${item.note}` : ''), row.x + chipW + textH * 0.8, row.y + row.h / 2)
+  ctx.font = `400 ${fs}px ${SANS}`
+  ctx.fillText(fitText(ctx, item.name + (item.note ? ` ${item.note}` : ''), Math.max(0, row.x + row.w - textX)), textX, row.y + row.h / 2)
+  ctx.textBaseline = 'alphabetic'
 }
 
-function drawLayout(
+function drawNorth(ctx: CanvasRenderingContext2D, rect: LayoutRect): void {
+  const cx = rect.x + rect.w / 2
+  const cy = rect.y + rect.h / 2
+  const path = northArrowPath(cx, cy, rect.w * 0.3)
+  const first = path[0]!
+  ctx.beginPath()
+  ctx.moveTo(first[0], first[1])
+  for (const [x, y] of path.slice(1)) ctx.lineTo(x, y)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(13,22,32,0.82)'
+  ctx.fill()
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = Math.max(1, rect.w * 0.05)
+  ctx.stroke()
+  ctx.fillStyle = '#fff'
+  ctx.font = `700 ${Math.round(rect.w * 0.45)}px ${SANS}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('N', cx, cy - rect.w * 0.42)
+  ctx.textAlign = 'start'
+  ctx.textBaseline = 'alphabetic'
+}
+
+function drawScaleBar(ctx: CanvasRenderingContext2D, rect: LayoutRect, metersPerPixel: number, fs: number): void {
+  const bar = scalebarBar(metersPerPixel, rect.w)
+  const barY = rect.y + rect.h * 0.25
+  const barH = Math.max(3, Math.round(fs * 0.2))
+  const seg = bar.pixels / 2
+  for (let i = 0; i < 2; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#111827' : '#ffffff'
+    ctx.fillRect(rect.x + i * seg, barY, seg, barH)
+  }
+  ctx.strokeStyle = '#111827'
+  ctx.lineWidth = 1
+  ctx.strokeRect(rect.x + 0.5, barY + 0.5, bar.pixels - 1, barH - 1)
+  ctx.fillStyle = '#1e293b'
+  ctx.font = `500 ${Math.round(fs * 0.85)}px ${SANS}`
+  ctx.textAlign = 'center'
+  ctx.fillText(bar.label, rect.x + bar.pixels / 2, barY + barH + fs * 0.95)
+  ctx.textAlign = 'start'
+}
+
+function drawPage(
   ctx: CanvasRenderingContext2D,
-  layout: ReturnType<typeof layoutBoxes>,
+  layout: PageLayout,
   items: LegendItem[],
   opts: ExportComposeOpts,
-  fontSize: number,
+  raster: HTMLCanvasElement,
+  locatorRaster: HTMLCanvasElement | null,
 ): void {
-  ctx.font = `600 ${fontSize}px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`
+  const fs = layout.fontPx
   ctx.textBaseline = 'alphabetic'
+  ctx.textAlign = 'start'
+
+  // 地图铺满自己的矩形
+  drawCover(ctx, raster, layout.map)
+  ctx.strokeStyle = 'rgba(60,70,80,0.6)'
+  ctx.lineWidth = 1
+  ctx.strokeRect(layout.map.x + 0.5, layout.map.y + 0.5, layout.map.w - 1, layout.map.h - 1)
+
   if (layout.title && opts.title) {
-    ctx.fillStyle = '#fff'
-    centerText(ctx, opts.title, layout.title)
+    const editorial = layout.style === 'editorial'
+    ctx.fillStyle = '#1e293b'
+    ctx.font = editorial ? `700 ${Math.round(fs * 2)}px ${SERIF}` : `600 ${Math.round(fs * 1.55)}px ${SANS}`
+    ctx.fillText(fitText(ctx, opts.title, layout.title.w), layout.title.x, layout.title.y + layout.title.h * 0.82)
+  }
+  if (layout.subtitle && opts.subtitle) {
+    ctx.fillStyle = '#64748b'
+    ctx.font = `400 ${Math.round(fs * 1.1)}px ${SANS}`
+    ctx.fillText(fitText(ctx, opts.subtitle, layout.subtitle.w), layout.subtitle.x, layout.subtitle.y + layout.subtitle.h * 0.8)
+  }
+  if (layout.rule) {
+    ctx.fillStyle = '#1e293b'
+    ctx.fillRect(layout.rule.x, layout.rule.y, layout.rule.w, layout.rule.h)
+  }
+
+  // 经典样式底部的信息方框
+  if (layout.infoBox) {
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = '#cbd5e1'
+    ctx.lineWidth = Math.max(1, fs * 0.05)
+    roundRectPath(ctx, layout.infoBox, fs * 0.3)
+    ctx.fill()
+    ctx.stroke()
+  }
+  // 模块化样式的图例面板（白底、阴影、编号）
+  if (layout.legend?.numbered) {
+    const box = layout.legend.box
+    ctx.save()
+    ctx.shadowColor = 'rgba(15,23,42,0.16)'
+    ctx.shadowBlur = fs * 0.9
+    ctx.shadowOffsetY = fs * 0.25
+    ctx.fillStyle = '#ffffff'
+    roundRectPath(ctx, box, fs * 0.7)
+    ctx.fill()
+    ctx.restore()
+    ctx.strokeStyle = 'rgba(15,23,42,0.12)'
+    ctx.lineWidth = Math.max(1, fs * 0.05)
+    roundRectPath(ctx, box, fs * 0.7)
+    ctx.stroke()
+    if (opts.legendCaption) {
+      ctx.fillStyle = '#0f172a'
+      ctx.font = `700 ${fs}px ${SANS}`
+      ctx.fillText(fitText(ctx, opts.legendCaption, box.w - fs * 1.4), box.x + fs * 0.7, box.y + fs * 0.7 + fs * 0.95)
+    }
   }
   const rows = layout.legend?.rows ?? []
-  if (rows.length) {
-    // 半透明深色卡
-    ctx.fillStyle = 'rgba(13,22,32,0.82)'
-    const box = layout.legend!.box
-    ctx.beginPath()
-    ctx.roundRect(box.x, box.y, box.w, box.h, Math.max(4, fontSize * 0.4))
-    ctx.fill()
-    rows.forEach((row, i) => drawLegendRow(ctx, row, items[i] ?? { name: '', fill: '#ccc', stroke: '#ccc', kind: 'fill', note: '' }, fontSize))
-  }
-  if (layout.north) {
-    const cx = layout.north.x + layout.north.w / 2
-    const cy = layout.north.y + layout.north.h / 2
-    const path = northArrowPath(cx, cy, layout.north.w * 0.3)
-    const first = path[0]!
-    ctx.beginPath()
-    ctx.moveTo(first[0], first[1])
-    for (const [x, y] of path.slice(1)) ctx.lineTo(x, y)
-    ctx.closePath()
-    ctx.fillStyle = 'rgba(13,22,32,0.82)'
-    ctx.fill()
-    ctx.strokeStyle = '#fff'
-    ctx.lineWidth = 1.5
-    ctx.stroke()
-    // N 字
-    ctx.fillStyle = '#fff'
-    ctx.font = `700 ${fontSize}px sans-serif`
+  rows.forEach((row, i) => {
+    const item = items[i]
+    if (item) drawLegendRow(ctx, row, item, fs, layout.legend!.numbered, i)
+  })
+
+  // 色带图例
+  if (layout.ramp) {
+    layout.ramp.steps.forEach((step) => {
+      ctx.fillStyle = step.fill
+      ctx.fillRect(step.x, step.y, step.w, step.h)
+      ctx.strokeStyle = step.stroke
+      ctx.lineWidth = Math.max(1, fs * 0.06)
+      ctx.strokeRect(step.x + 0.5, step.y + 0.5, Math.max(0, step.w - 1), Math.max(0, step.h - 1))
+    })
+    ctx.fillStyle = '#64748b'
+    ctx.font = `400 ${Math.round(fs * 0.8)}px ${SANS}`
     ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('N', cx, cy - layout.north.w * 0.42)
+    layout.ramp.steps.forEach((step, i) => {
+      const item = items[i]
+      if (!item) return
+      const cx = step.label.x + step.label.w / 2
+      ctx.fillText(fitText(ctx, item.name, step.label.w), cx, step.label.y + step.label.h * 0.8)
+    })
     ctx.textAlign = 'start'
-    ctx.textBaseline = 'alphabetic'
   }
+
+  if (layout.north) drawNorth(ctx, layout.north)
   if (layout.scale && opts.metersPerPixel && opts.metersPerPixel > 0) {
-    const bar = scalebarBar(opts.metersPerPixel, layout.scale.w)
-    const padY = layout.scale.y + layout.scale.h * 0.5
-    // 底色暗卡
-    ctx.fillStyle = 'rgba(13,22,32,0.82)'
-    ctx.fillRect(layout.scale.x - 4, layout.scale.y - 2, bar.pixels + 8, layout.scale.h + 4)
-    ctx.strokeStyle = '#fff'
-    ctx.lineWidth = 2
-    ctx.strokeRect(layout.scale.x, padY, bar.pixels, 0)
-    // 等分两段白/黑交替
-    const seg = bar.pixels / 2
-    for (let i = 0; i < 2; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000'
-      ctx.fillRect(layout.scale.x + i * seg, padY, seg, 4)
-    }
-    ctx.fillStyle = '#fff'
-    ctx.font = `600 ${fontSize * 0.85}px sans-serif`
-    ctx.fillText(bar.label, layout.scale.x, layout.scale.y - fontSize * 0.3)
+    drawScaleBar(ctx, layout.scale, opts.metersPerPixel, fs)
   }
   if (layout.note && opts.note) {
-    ctx.fillStyle = '#fff'
-    ctx.font = `500 ${fontSize * 0.8}px sans-serif`
-    const y = layout.note.y + layout.note.h * 0.72
-    ctx.textBaseline = 'alphabetic'
-    strokeText(ctx, opts.note, layout.note.x, y)
+    ctx.fillStyle = '#64748b'
+    ctx.font = `400 ${Math.round(fs * 0.85)}px ${SANS}`
+    const y = layout.note.y + layout.note.h * 0.8
+    const text = fitText(ctx, opts.note, layout.note.w)
+    const x = layout.note.align === 'right' ? layout.note.x + layout.note.w - ctx.measureText(text).width : layout.note.x
+    ctx.fillText(text, x, y)
+  }
+  if (layout.locator) {
+    if (locatorRaster) drawCover(ctx, locatorRaster, layout.locator.box)
+    else {
+      ctx.fillStyle = '#eef2f7'
+      ctx.fillRect(layout.locator.box.x, layout.locator.box.y, layout.locator.box.w, layout.locator.box.h)
+    }
+    ctx.strokeStyle = '#94a3b8'
+    ctx.lineWidth = Math.max(1, fs * 0.1)
+    ctx.strokeRect(layout.locator.box.x, layout.locator.box.y, layout.locator.box.w, layout.locator.box.h)
+    // 红框标出主图范围
+    const e = layout.locator.extent
+    ctx.strokeStyle = '#dc2626'
+    ctx.lineWidth = Math.max(2, fs * 0.12)
+    ctx.strokeRect(e.x, e.y, e.w, e.h)
   }
 }
 
@@ -201,17 +335,32 @@ function rasterCopy(canvas: HTMLCanvasElement): HTMLCanvasElement {
 const MAX_CANVAS_PX = 8192
 
 /**
- * 截图：scale=1 直接复制当前画布；scale=2 临时把容器放大 2× → resize → 等 idle → 截 → 恢复。
- * 超浏览器画布上限自动回退 1×。返回独立 canvas。
+ * 截图：scale=2 时临时把容器放大 2×；给出 aspect（宽/高）时把容器临时调成这个比例，
+ * 只扩大不缩小，当前视野不会被裁掉；导出横图时地图因此能铺满页面而不留白边。
+ * 超浏览器画布上限自动回退。返回独立 canvas。
  */
-export async function captureMapRaster(map: MapLibreMap, scale = 1): Promise<HTMLCanvasElement | null> {
+export async function captureMapRaster(map: MapLibreMap, scale = 1, aspect?: number): Promise<HTMLCanvasElement | null> {
   const container = map.getContainer()
   const cssW = container.clientWidth
   const cssH = container.clientHeight
-  const doubled = scale >= 2 && cssW * 2 * (window.devicePixelRatio || 1) <= MAX_CANVAS_PX && cssH * 2 * (window.devicePixelRatio || 1) <= MAX_CANVAS_PX
-  if (!doubled) return rasterCopy(map.getCanvas())
-  container.style.width = `${Math.round(cssW * 2)}px`
-  container.style.height = `${Math.round(cssH * 2)}px`
+  const dpr = window.devicePixelRatio || 1
+  const fit = (k: number): { w: number; h: number } => {
+    let w = cssW * k
+    let h = cssH * k
+    if (aspect && aspect > 0) {
+      if (w / h > aspect) h = w / aspect
+      else w = h * aspect
+    }
+    return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) }
+  }
+  const tooBig = (size: { w: number; h: number }): boolean =>
+    size.w * dpr > MAX_CANVAS_PX || size.h * dpr > MAX_CANVAS_PX
+  let size = fit(scale >= 2 ? 2 : 1)
+  if (tooBig(size)) size = fit(1)
+  if (tooBig(size)) return rasterCopy(map.getCanvas())
+  if (scale < 2 && !aspect) return rasterCopy(map.getCanvas())
+  container.style.width = `${size.w}px`
+  container.style.height = `${size.h}px`
   try {
     map.resize()
     await waitMapIdle(map)
@@ -224,37 +373,54 @@ export async function captureMapRaster(map: MapLibreMap, scale = 1): Promise<HTM
 }
 
 /**
- * 合成出图：把地图光栅 contain 放进 outW×outH（白边），再叠 标题/图例/指北针/比例尺/注记。
+ * 定位器截图：以当前中心把范围缩小 zoomOut 级，用小尺寸容器截一张，再恢复相机与容器。
+ * 失败返回 null（出图里不画定位器）。
+ */
+export async function captureMapLocator(map: MapLibreMap, aspect: number, zoomOut = 3): Promise<HTMLCanvasElement | null> {
+  const container = map.getContainer()
+  const center = map.getCenter()
+  const zoom = map.getZoom()
+  const w = Math.min(360, Math.max(80, container.clientWidth))
+  const h = Math.max(60, Math.round(w / Math.max(0.2, aspect || 1)))
+  try {
+    map.jumpTo({ center, zoom: Math.max(0, zoom - zoomOut) })
+    container.style.width = `${w}px`
+    container.style.height = `${h}px`
+    map.resize()
+    await waitMapIdle(map)
+    return rasterCopy(map.getCanvas())
+  } catch {
+    return null
+  } finally {
+    container.style.width = ''
+    container.style.height = ''
+    map.resize()
+    map.jumpTo({ center, zoom })
+  }
+}
+
+/**
+ * 合成出图：按布局样式摆放地图、标题、图例、色带、指北针、比例尺、注记和定位器。
  * 返回新 canvas；导出下载/上传由调用方处理。
  */
 export function composeExportImage(input: ExportImageInput): HTMLCanvasElement {
-  const { raster, outW, outH, items, opts } = input
+  const { raster, outW, outH, items, opts, locatorRaster = null } = input
   const out = createCanvas(outW, outH)
   const ctx = out.getContext('2d')
   if (!ctx) return out
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, outW, outH)
-  // 地图 contain（保持纵横比）
-  const s = Math.min(outW / raster.width, outH / raster.height)
-  const dw = raster.width * s
-  const dh = raster.height * s
-  const dx = (outW - dw) / 2
-  const dy = (outH - dh) / 2
-  ctx.drawImage(raster, dx, dy, dw, dh)
-  // 细边框框住地图区
-  ctx.strokeStyle = 'rgba(60,70,80,0.6)'
-  ctx.lineWidth = 1
-  ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1)
-  // 版式（用整幅画布摆放，字号随宽度缩放）
-  const fontSize = Math.max(10, Math.round(outW * 0.018))
-  const layout = layoutBoxes(outW, outH, items, {
+  const layout = layoutPage(outW, outH, items, {
+    style: opts.layoutStyle,
     title: opts.title,
+    subtitle: opts.subtitle,
     legend: opts.legend,
     north: opts.north,
     scale: opts.scale,
     note: opts.note,
+    locator: opts.locator && opts.layoutStyle === 'editorial',
   })
-  drawLayout(ctx, layout, items, opts, fontSize)
+  drawPage(ctx, layout, items, opts, raster, locatorRaster)
   return out
 }
 

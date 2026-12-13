@@ -742,14 +742,53 @@ export function installConversationFileEntry(ctx: Context): void {
     })
     menuObserver.observe(document.body, { childList: true, subtree: true })
 
+    // DSH 桌面端把对话里的图片做成系统级原生拖拽，拖回本窗口时只带 Files 类型，DSH 的附件遮罩会把它当成外部文件显示。
+    // 这里在应用内原生拖拽进行期间拦下 dragenter（遮罩只在 dragenter 里激活），dragover 和 drop 照常放行，
+    // 所以图片拖到输入框仍可添加；从访达拖入的文件没有经过本窗口的 dragstart，遮罩照常显示。
+    const NATIVE_DRAG_START_GRACE_MS = 3000
+    const NATIVE_DRAG_IDLE_MS = 2000
+    let nativeDragDeadline = 0
+    const isPlainFileDrag = (dt: DataTransfer | null): boolean => {
+      const types = Array.from(dt?.types ?? [])
+      return types.includes('Files') && !types.includes(DuckMap_DRAG_MIME) && !types.includes(DSH_FILE_DRAG_MIME)
+    }
+    // DSH 改用系统拖拽时会取消网页内拖拽（阻止默认行为）；在冒泡阶段读取，确保晚于 DSH 自己的处理
+    const onDragStartBubble = (e: DragEvent): void => {
+      if (e.defaultPrevented && e.target instanceof Element) {
+        nativeDragDeadline = performance.now() + NATIVE_DRAG_START_GRACE_MS
+      }
+    }
+    const onNativeDragEnter = (e: DragEvent): void => {
+      if (performance.now() >= nativeDragDeadline || !isPlainFileDrag(e.dataTransfer)) return
+      e.stopPropagation()
+    }
+    const onNativeDragOver = (e: DragEvent): void => {
+      if (performance.now() < nativeDragDeadline && isPlainFileDrag(e.dataTransfer)) {
+        nativeDragDeadline = performance.now() + NATIVE_DRAG_IDLE_MS
+      }
+    }
+    const endNativeDrag = (): void => {
+      nativeDragDeadline = 0
+    }
+
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('dragstart', onDragStart, true)
+    document.addEventListener('dragstart', onDragStartBubble, false)
     document.addEventListener('contextmenu', onContextMenu, true)
+    window.addEventListener('dragenter', onNativeDragEnter, true)
+    window.addEventListener('dragover', onNativeDragOver, true)
+    window.addEventListener('drop', endNativeDrag, true)
+    window.addEventListener('dragend', endNativeDrag, true)
     return () => {
       menuObserver.disconnect()
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('dragstart', onDragStart, true)
+      document.removeEventListener('dragstart', onDragStartBubble, false)
       document.removeEventListener('contextmenu', onContextMenu, true)
+      window.removeEventListener('dragenter', onNativeDragEnter, true)
+      window.removeEventListener('dragover', onNativeDragOver, true)
+      window.removeEventListener('drop', endNativeDrag, true)
+      window.removeEventListener('dragend', endNativeDrag, true)
     }
   })
 }
