@@ -1,8 +1,10 @@
 # 发布 dsh-duckmap 到 npmjs 公共库（零登录安装）。
 # Publishes dsh-duckmap to the public npmjs registry (anonymous installs).
 #
-# 用户安装无需任何认证：npm install dsh-duckmap
-# Installing requires no authentication: npm install dsh-duckmap
+# 使用 npm Trusted Publishing（GitHub Actions OIDC）发布，无需 NPM_TOKEN：
+# 需先在 npmjs.com 包设置的 Trusted publishing 里，把本仓库的 publish-npm.yml 配置为 trusted publisher。
+# Uses npm Trusted Publishing (GitHub Actions OIDC); no NPM_TOKEN needed:
+# first configure this repository's publish-npm.yml as a trusted publisher in the npmjs.com package settings.
 name: Publish npm package
 
 on:
@@ -24,20 +26,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted Publishing 需要 npm CLI >= 11.5.1。
+      # Trusted Publishing requires npm CLI >= 11.5.1.
+      - name: Upgrade npm
+        run: npm install -g npm@11
 
       - name: Install dependencies
         run: npm ci
 
       # npm publish 的 prepublishOnly 会执行 `npm run build`（tsc + tsdown + assets）。
       # prepublishOnly runs `npm run build` (tsc + tsdown + assets) before packing.
+      # 不传 NODE_AUTH_TOKEN：npm 会用 GitHub Actions 的 OIDC token 认证发布。
+      # No NODE_AUTH_TOKEN: npm authenticates with the GitHub Actions OIDC token.
       - name: Publish
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      # npm 对新包启用 staged publishing：0.3.0 写入后需要等处理完成才可查询。
-      # New packages go through npm staged publishing; wait until the version is visible.
       - name: Verify published version
         run: |
           V=$(node -p "require('./package.json').version")
@@ -46,7 +50,7 @@ jobs:
               npm view "dsh-duckmap@${V}" version dist.tarball
               exit 0
             fi
-            echo "waiting for npm to make ${V} available (staged publish may need approval)"
+            echo "waiting for npm registry to expose ${V}"
             sleep 15
           done
           exit 1
