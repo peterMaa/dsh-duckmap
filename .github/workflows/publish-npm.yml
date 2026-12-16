@@ -36,5 +36,17 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      # npm 对新包启用 staged publishing：0.3.0 写入后需要等处理完成才可查询。
+      # New packages go through npm staged publishing; wait until the version is visible.
       - name: Verify published version
-        run: npm view dsh-duckmap version dist.tarball
+        run: |
+          for i in $(seq 1 20); do
+            v=$(npm view dsh-duckmap dist-tags.latest 2>/dev/null || true)
+            if [ "$v" = "${{ github.event.inputs.version || '0.3.0' }}" ] || npm view "dsh-duckmap@0.3.0" version >/dev/null 2>&1; then
+              npm view dsh-duckmap@0.3.0 version dist.tarball
+              exit 0
+            fi
+            echo "waiting for npm to process the staged publish (latest=${v:-none})"
+            sleep 15
+          done
+          exit 1
