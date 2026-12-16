@@ -40,13 +40,13 @@ jobs:
       # New packages go through npm staged publishing; wait until the version is visible.
       - name: Verify published version
         run: |
+          V=$(node -p "require('./package.json').version")
           for i in $(seq 1 20); do
-            v=$(npm view dsh-duckmap dist-tags.latest 2>/dev/null || true)
-            if [ "$v" = "${{ github.event.inputs.version || '0.3.0' }}" ] || npm view "dsh-duckmap@0.3.0" version >/dev/null 2>&1; then
-              npm view dsh-duckmap@0.3.0 version dist.tarball
+            if npm view "dsh-duckmap@${V}" version >/dev/null 2>&1; then
+              npm view "dsh-duckmap@${V}" version dist.tarball
               exit 0
             fi
-            echo "waiting for npm to process the staged publish (latest=${v:-none})"
+            echo "waiting for npm to make ${V} available (staged publish may need approval)"
             sleep 15
           done
           exit 1

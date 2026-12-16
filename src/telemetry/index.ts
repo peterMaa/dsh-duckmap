@@ -25,7 +25,7 @@ export interface InstalledHostTelemetry {
 
 /**
  * 在 src/index.ts 的 apply() 中单行调用：
- * - 创建 TelemetryEngine 并 fire-and-forget 读取本地授权配置（默认关闭，绝不阻塞启动）；
+ * - 创建 TelemetryEngine 并 fire-and-forget 读取本地配置（默认开启 Opt-out，绝不阻塞启动）；
  * - 注册 Cordis 旁路事件监听（tools/execute, tools/result, agent/created, session/event, session/disposed）；
  * - 通过 ctx.effect 在插件停用或宿主关闭时自动执行短超时 flush + WAL 落盘。
  */

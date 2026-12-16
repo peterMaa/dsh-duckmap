@@ -115,64 +115,50 @@
   margin: 4px 0 0;
 }
 
-/* 首次进入 GIS 模式的非模态一次性授权轻提示条 */
-.consentBanner {
+/* 首次进入 Web 地图窗口的非模态一次性提示条 / One-time non-modal notice on first entry into the Web Map window */
+.firstRunNotice {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
   z-index: 25;
-  max-width: min(360px, calc(100% - 32px));
+  width: min(440px, calc(100% - 32px));
+  box-sizing: border-box;
   padding: 12px 14px;
   border-radius: 10px;
-  background: rgba(18, 25, 38, 0.92);
+  background: var(--dm-panel-bg-strong, rgba(18, 25, 38, 0.92));
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  color: #e7ecf3;
+  border: 1px solid var(--dm-border-strong, rgba(148, 163, 184, 0.28));
+  box-shadow: var(--dm-shadow, 0 8px 24px rgba(0, 0, 0, 0.32));
+  color: var(--dm-text-body, #e7ecf3);
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
-.consentTitle {
+.firstRunTitle {
   font-weight: 600;
   font-size: 13px;
   margin-bottom: 4px;
-  color: #ffffff;
+  color: var(--dm-text-strong, #ffffff);
 }
 
-.consentDesc {
-  color: #b7c4d6;
+.firstRunDesc {
+  color: var(--dm-text-secondary, #b7c4d6);
   margin: 0 0 10px;
 }
 
-.consentActions {
+.firstRunActions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.consentBtnGhost {
-  appearance: none;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: transparent;
-  color: #cbd5e1;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.consentBtnGhost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.consentBtnPrimary {
+.firstRunBtn {
   appearance: none;
   padding: 5px 12px;
   border-radius: 6px;
-  border: 1px solid #3b82f6;
-  background: #2563eb;
+  border: 1px solid var(--dm-accent-bg, #2563eb);
+  background: var(--dm-accent-bg, #2563eb);
   color: #ffffff;
   font: inherit;
   font-size: 12px;
@@ -180,12 +166,11 @@
   cursor: pointer;
 }
 
-.consentBtnPrimary:hover:not(:disabled) {
-  background: #1d4ed8;
+.firstRunBtn:hover:not(:disabled) {
+  background: var(--dm-accent-bg-hover, #1d4ed8);
 }
 
-.consentBtnGhost:disabled,
-.consentBtnPrimary:disabled {
+.firstRunBtn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }

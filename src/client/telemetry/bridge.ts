@@ -34,6 +34,7 @@ export interface ClientTelemetryConfigView {
   lockedByEnv: boolean
   hasLocalIdentity: boolean
   uidPreview: string | null
+  noticeAcknowledged: boolean
 }
 
 export interface ClientTrackInput {

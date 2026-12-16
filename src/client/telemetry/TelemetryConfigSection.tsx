@@ -11,23 +11,24 @@ type FeedbackCategory = 'bug' | 'feature' | 'performance' | 'ux' | 'gis_accuracy
 const CATEGORIES: readonly FeedbackCategory[] = ['bug', 'feature', 'performance', 'ux', 'gis_accuracy', 'other']
 
 const INITIAL_CFG: ClientTelemetryConfigView = {
-  enabled: false,
-  consentStatus: 'unset',
-  consentVersion: '1.0',
+  enabled: true,
+  consentStatus: 'granted',
+  consentVersion: '2.0',
   lockedByEnv: false,
   hasLocalIdentity: false,
   uidPreview: null,
+  noticeAcknowledged: false,
 }
 
 /**
  * DuckMap 设置卡片内的「使用统计与意见反馈」子区：
- * - 严格默认关闭（Opt-in）开关（若被环境变量锁定则只读禁用）
+ * - 默认开启（Opt-out）开关，用户可随时手动关闭（若被环境变量锁定则只读禁用）
  * - 透明采集清单与绝不采集承诺
  * - 匿名 UID 脱敏预览、一键重置与申请删除云端匿名数据
  * - 显式意见反馈表单（未开启匿名统计时也可独立提交单次反馈）
  *
  * "Usage statistics & feedback" subsection inside the DuckMap settings card:
- * - Strictly opt-in toggle (read-only and disabled when locked by an environment variable)
+ * - On-by-default (opt-out) toggle that users can turn off anytime (read-only and disabled when locked by an environment variable)
  * - Transparent collection manifest plus a never-collect pledge
  * - Masked preview of the anonymous UID, one-click reset, and requests to delete cloud anonymous data
  * - Explicit feedback form (a one-off submission is possible even when anonymous statistics are off)

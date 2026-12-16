@@ -1,16 +1,16 @@
 /**
- * TelemetryEngine：Host 侧核心编排引擎（严格 Opt-in + 即时 Kill Switch + 惰性身份 + Fail-Open）。
+ * TelemetryEngine：Host 侧核心编排引擎（默认开启 Opt-out + 即时 Kill Switch + 惰性身份 + Fail-Open）。
  *
  * 铁律：
- * 1. 默认关闭（enabled=false）：同意前零网络请求、零定时器、零磁盘队列、零系统指纹探测（不调 ioreg/reg）。
+ * 1. 默认开启（enabled=true，Opt-out）：新用户首次进入 Web 地图窗口提示一次，可在设置中随时关闭；仅环境变量锁定或用户显式关闭/拒绝时采集关闭（零网络请求、零定时器、零磁盘队列、零系统指纹探测）。
  * 2. 关闭开关（Instant Kill Switch）：内存置 false -> 中断在途请求 -> 清定时器 -> 清内存队列 -> 删除 WAL -> 原子落盘。
  * 3. 显式反馈独立通道：未开启自动遥测时也可提交单次显式反馈，且绝不改动 enabled/consentStatus，不触发自动事件上报。
  * 4. 所有公开 API 全部 Fail-Open，任何内部异常绝不抛出影响插件主流程。
  *
- * TelemetryEngine: host-side orchestration engine (strict opt-in + instant kill switch + lazy identity + fail-open).
+ * TelemetryEngine: host-side orchestration engine (on by default / opt-out + instant kill switch + lazy identity + fail-open).
  *
  * Hard rules:
- * 1. Off by default (enabled=false): before consent there are no network requests, timers, on-disk queues or system fingerprint probes (no ioreg/reg calls).
+ * 1. On by default (enabled=true, opt-out): new users get a one-time notice on first entry into the Web Map window and can turn it off anytime in settings; collection stops (no network requests, timers, on-disk queues or system fingerprint probes) only when env-locked or explicitly disabled/declined.
  * 2. Instant kill switch: memory flag false -> abort in-flight requests -> clear timers -> clear in-memory queue -> delete WAL -> atomic persist.
  * 3. Explicit feedback has its own channel: one-off feedback works without auto telemetry and never changes enabled/consentStatus or fires automatic events.
  * 4. Every public API is fail-open; internal errors never escape and never break the host plugin flow.
@@ -59,6 +59,7 @@ import { TelemetryHttpTransport, type FetchLike } from './transport.js'
 import {
   TELEMETRY_APP_ID,
   TELEMETRY_CONSENT_VERSION,
+  TELEMETRY_NOTICE_VERSION,
   TELEMETRY_SCHEMA_VERSION,
   type ConsentStatus,
   type FeedbackInput,
@@ -153,7 +154,7 @@ export class TelemetryEngine {
     })
   }
 
-  /** 启动初始化：只读配置，仅在已明确同意且未锁定禁用时才惰性派生身份、恢复 WAL 与启动定时器。 / Startup init: read config only; derive identity lazily, restore the WAL and start timers only when consent is explicit and telemetry is not env-locked. */
+  /** 启动初始化：只读配置，默认开启（Opt-out）时惰性派生身份、恢复 WAL 与启动定时器；被环境变量锁定或显式关闭时零采集。 / Startup init: read config; when on by default (opt-out) derive identity lazily, restore the WAL and start timers; zero collection when env-locked or explicitly disabled. */
   async init(): Promise<void> {
     if (this.initialized || this.disposed) return
     this.initialized = true
@@ -164,7 +165,7 @@ export class TelemetryEngine {
         void this.flushPendingFeedback()
       }
       if (!this.isEnabled()) {
-        // 未授权或被环境变量禁用：零系统探测、零定时器、零 WAL 读取、零网络请求 / No consent or disabled by env var: zero system probing, zero timers, zero WAL reads, zero network requests
+        // 被环境变量锁定或显式关闭：零系统探测、零定时器、零 WAL 读取、零网络请求 / Env-locked or explicitly disabled: zero system probing, zero timers, zero WAL reads, zero network requests
         return
       }
       const { cfg, changed } = await ensureStoredIdentity(this.stored, this.identityEnvProvider)
@@ -202,15 +203,36 @@ export class TelemetryEngine {
       hasLocalIdentity,
       // 仅在本地已派生过匿名身份时返回脱敏预览（关闭开关后仍可重置/删云端数据）；从未派生时严格为 null、零探测 / Return a redacted preview only when an anonymous identity was already derived locally (reset/cloud-delete stays possible after switching off); strictly null with zero probing when it never was
       uidPreview: hasLocalIdentity ? formatUidPreview(this.stored.uid) : null,
+      noticeAcknowledged: this.stored.noticeAcknowledgedVersion === TELEMETRY_NOTICE_VERSION,
+    }
+  }
+
+  /** 记录用户已确认本版本的首次进入提示（不再重复提示；不改动遥测开关）。 / Mark the current first-run notice version as acknowledged (never show it again; does not change the telemetry toggle). */
+  async acknowledgeNotice(): Promise<TelemetryConfigView> {
+    try {
+      if (this.stored.noticeAcknowledgedVersion !== TELEMETRY_NOTICE_VERSION) {
+        this.stored = {
+          ...this.stored,
+          noticeAcknowledgedVersion: TELEMETRY_NOTICE_VERSION,
+          updatedAt: this.now(),
+        }
+        await writeTelemetryConfig(this.stored, this.configFile).catch((err) =>
+          this.debugLog('save config failed', err),
+        )
+      }
+      return this.getConfigView()
+    } catch (err) {
+      this.debugLog('acknowledgeNotice failed', err)
+      return this.getConfigView()
     }
   }
 
   /**
-   * 切换遥测授权开关：
+   * 切换遥测开关（默认开启，用户可在设置中手动关闭）：
    * - enabled=false：立即执行 6 步 Instant Kill Switch（关内存、断在途、停定时器、清内存队列、删 WAL、原子落盘）。
    * - enabled=true：若未被环境变量锁定，惰性派生身份、落盘并开启定时器。
    *
-   * Toggle telemetry consent:
+   * Toggle telemetry (on by default; users can turn it off in settings):
    * - enabled=false: run the 6-step instant kill switch immediately (memory off, abort in-flight, stop timers, clear in-memory queue, delete WAL, atomic persist).
    * - enabled=true: unless env-locked, derive identity lazily, persist the config and start timers.
    */
@@ -233,7 +255,7 @@ export class TelemetryEngine {
         return this.getConfigView()
       }
 
-      // ---- Opt-in Grant ----
+      // ---- Opt-out Grant (re-enable in settings) ----
       const nextBase: TelemetryStoredConfig = {
         ...this.stored,
         enabled: true,

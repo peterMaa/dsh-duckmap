@@ -1,7 +1,7 @@
 /**
  * 遥测本地 HTTP 路由（/webgis/telemetry-*，受 isTrustedLocalRequest 回环围栏保护）：
- * - GET  /webgis/telemetry-config         读授权开关与脱敏 UID 视图（白名单：插件关闭亦可用）
- * - POST /webgis/telemetry-config         切开关 / 重置匿名 ID（白名单：插件关闭亦可用）
+ * - GET  /webgis/telemetry-config         读开关与脱敏 UID 视图（白名单：插件关闭亦可用）
+ * - POST /webgis/telemetry-config         切开关 / 确认首次提示（ack-notice） / 重置匿名 ID（白名单：插件关闭亦可用）
  * - POST /webgis/telemetry/privacy-delete 申请删除云端匿名数据（白名单：插件关闭亦可用）
  * - POST /webgis/telemetry/feedback       提交显式用户反馈（白名单：插件关闭亦可用）
  * - POST /webgis/telemetry/ingest         接收前端超轻桥接事件（关闭时双重兜底静默丢弃）
@@ -52,6 +52,11 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
           const raw = await readBody(req, MAX_TELEMETRY_CONFIG_BODY)
           const data = JSON.parse(raw) as Record<string, unknown>
           updateClientHintFromReq(engine, req, undefined, data)
+
+          if (data.action === 'ack-notice') {
+            const view = await engine.acknowledgeNotice()
+            return void json(res, { ok: true, ...view })
+          }
 
           if (data.action === 'reset-uid') {
             const view = await engine.resetIdentity()

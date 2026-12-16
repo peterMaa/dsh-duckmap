@@ -2,21 +2,24 @@
  * dsh-duckmap 埋点系统端到端冻结契约（Client TS ↔ Server API ↔ MySQL DDL）。
  *
  * 严格遵循：
- * - 默认关闭（Opt-in）
+ * - 默认开启（Opt-out），首次进入 Web 地图窗口一次性提示，可在设置中随时关闭
+ * - 最小化采集，仅保留工具调用成功率等匿名指标；绝不采集 PII / Prompt / SQL / 路径 / 坐标 / API Key
  * - 64 位小写 hex 不可逆 UID
  * - 扁平白名单 properties，绝不采集 PII / Prompt / SQL / 路径 / 坐标 / API Key
  *
  * Frozen end-to-end contract for the dsh-duckmap telemetry system (Client TS <-> Server API <-> MySQL DDL).
  *
  * Strictly follows:
- * - Off by default (opt-in)
+ * - On by default (opt-out) with a one-time notice when first entering the Web Map window, and can be turned off anytime in settings
+ * - Minimized collection: anonymous metrics such as tool-call success rates only; never collect PII / prompts / SQL / paths / coordinates / API keys
  * - Irreversible 64-bit lowercase hex UID
  * - Flat allowlisted properties; never collect PII / prompts / SQL / paths / coordinates / API keys
  */
 
 export const TELEMETRY_APP_ID = 'dsh-duckmap' as const
 export const TELEMETRY_SCHEMA_VERSION = 1 as const
-export const TELEMETRY_CONSENT_VERSION = '1.0' as const
+export const TELEMETRY_CONSENT_VERSION = '2.0' as const
+export const TELEMETRY_NOTICE_VERSION = '1.0' as const
 export const TELEMETRY_PUBLIC_CLIENT_TAG = 'dsh-duckmap-telemetry-v1' as const
 export const DEFAULT_TELEMETRY_ENDPOINT = 'http://8.148.191.7:8081'
 
@@ -252,6 +255,8 @@ export interface TelemetryStoredConfig {
   sessionSalt: string | null
   deletionSecret: string | null
   deletionTokenSynced: boolean
+  /** 已确认的首次提示版本（与当前 TELEMETRY_NOTICE_VERSION 不一致时需再次提示）。 / Acknowledged first-run notice version (re-notify when it differs from the current TELEMETRY_NOTICE_VERSION). */
+  noticeAcknowledgedVersion: string | null
   updatedAt: number
 }
 
@@ -262,6 +267,8 @@ export interface TelemetryConfigView {
   lockedByEnv: boolean
   hasLocalIdentity: boolean
   uidPreview: string | null
+  /** 当前版本的首次进入提示是否已确认。 / Whether the current first-run notice version has been acknowledged. */
+  noticeAcknowledged: boolean
 }
 
 export interface TelemetryPluginConfig {

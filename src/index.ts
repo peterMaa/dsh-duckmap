@@ -171,7 +171,7 @@ export interface Config {
   postgis?: PostgisConfig
   /** DuckDB 本地 CSV 引擎（大文件秒级加载/筛选）。字段说明见 DuckDbOptions。 / DuckDB local CSV engine (loads/filters large files in seconds). See DuckDbOptions for field docs. */
   duckdb?: DuckDbOptions
-  /** 匿名遥测与用户反馈配置（严格默认关闭 Opt-in；可在设置卡片开启）。 / Anonymous telemetry and user feedback config (strictly opt-in, off by default; can be enabled in the settings card). */
+  /** 匿名遥测与用户反馈配置（默认开启 Opt-out；首次进入 Web 地图窗口提示一次，可在设置卡片随时关闭）。 / Anonymous telemetry and user feedback config (on by default / opt-out; one-time notice on first Web Map entry, can be turned off anytime in the settings card). */
   telemetry?: TelemetryPluginConfig
 }
 export const Config: z<Config> = z.object({
@@ -608,7 +608,7 @@ export function apply(ctx: Context, config: Config): void {
       })
   }
 
-  // ---- 匿名遥测与意见反馈（严格默认关闭 Opt-in，零侵入旁路观测） / Anonymous telemetry and feedback (strictly opt-in, off by default; zero-intrusion side-channel observation) ----
+  // ---- 匿名遥测与意见反馈（默认开启 Opt-out，首次进入 Web 地图窗口提示一次，可在设置中关闭；零侵入旁路观测） / Anonymous telemetry and feedback (on by default / opt-out, one-time notice on first Web Map entry, can be disabled in settings; zero-intrusion side-channel observation) ----
   const telemetry = installHostTelemetry(ctx, config.telemetry, {
     getLayerCount: (sid) => (states.has(sid) ? stateFor(sid).layers.length : 0),
     onActivatedMeta: () => ({

@@ -61,10 +61,10 @@ function makeFakeIdentityEnv(overrides = {}) {
   }
 }
 
-test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统指纹探测、零落盘 / Default off (Opt-in): zero network requests, zero machine fingerprint probes, and zero disk writes while unconsented', async () => {
+test('1. 默认开启（Opt-out）：新用户无需预先授权即可匿名采集，可确认首次提示并随时关闭 / Default on (Opt-out): new users collect anonymously without prior consent, can acknowledge the first-run notice, and can opt out anytime', async () => {
   const tmp = makeTempPaths()
   let probeCalls = 0
-  let fetchCalls = 0
+  const sentBodies = []
   const envProvider = makeFakeIdentityEnv({
     probeMachineId: async () => {
       probeCalls++
@@ -77,17 +77,28 @@ test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统�
     feedbackWalFile: tmp.feedbackWalFile,
     env: {},
     identityEnvProvider: envProvider,
-    fetchImpl: async () => {
-      fetchCalls++
-      return new Response('{}', { status: 202 })
+    flushBatchSize: 100,
+    fetchImpl: async (_url, init) => {
+      const raw =
+        init?.headers?.['content-encoding'] === 'gzip'
+          ? gunzipSync(Buffer.from(init.body)).toString('utf8')
+          : String(init?.body ?? '{}')
+      sentBodies.push(JSON.parse(raw))
+      return new Response(JSON.stringify({ ok: true, accepted: 1, rejected: 0 }), { status: 202 })
     },
   })
   try {
     await engine.init()
-    assert.equal(engine.isEnabled(), false)
-    assert.equal(engine.getConfigView().consentStatus, 'unset')
-    assert.equal(engine.getConfigView().hasLocalIdentity, false)
-    assert.equal(engine.getConfigView().uidPreview, null)
+    const view = engine.getConfigView()
+    assert.equal(engine.isEnabled(), true)
+    assert.equal(view.enabled, true)
+    assert.equal(view.consentStatus, 'granted')
+    assert.equal(view.consentVersion, '2.0')
+    assert.equal(view.noticeAcknowledged, false, '首次进入 Web 地图窗口前提示应未确认')
+    assert.equal(view.hasLocalIdentity, true)
+    assert.match(view.uidPreview ?? '', /^[a-f0-9]{8}…[a-f0-9]{4}$/)
+    assert.equal(probeCalls, 1, '默认开启应惰性派生匿名身份')
+    assert.equal(existsSync(tmp.configFile), true)
 
     engine.track({
       source: 'host',
@@ -96,15 +107,65 @@ test('1. 默认关闭（Opt-in）：未授权期间零网络请求、零系统�
       properties: { tool_name: 'webgis_navigate', dispatch_mode: 'native', result_ok: true },
     })
     await engine.flush()
+    assert.equal(sentBodies.length, 1)
+    assert.equal(
+      sentBodies[0].events.some((e) => e.event_name === 'tool.invoked' && e.properties.result_ok === true),
+      true,
+    )
 
-    assert.equal(probeCalls, 0, '未授权时绝不可执行机器指纹探测')
-    assert.equal(fetchCalls, 0, '未授权时绝不可发起网络请求')
-    assert.equal(engine.getDebugStats().queueSize, 0)
-    assert.equal(existsSync(tmp.walFile), false)
-    assert.equal(existsSync(tmp.configFile), false)
+    const acked = await engine.acknowledgeNotice()
+    assert.equal(acked.noticeAcknowledged, true)
+    assert.equal(acked.enabled, true, '确认提示不可改变遥测开关')
+    assert.equal(JSON.parse(readFileSync(tmp.configFile, 'utf8')).noticeAcknowledgedVersion, '1.0')
+
+    const disabled = await engine.setConsent(false, 'declined')
+    assert.equal(disabled.enabled, false)
+    assert.equal(disabled.consentStatus, 'declined')
+    assert.equal(engine.isEnabled(), false)
   } finally {
     await engine.dispose()
     tmp.cleanup()
+  }
+
+  // 显式关闭的用户（旧配置或设置中关闭）保持关闭：零系统指纹探测、零网络请求 / Explicitly opted-out users (legacy config or settings toggle) stay off: zero fingerprint probes, zero network requests
+  const tmp2 = makeTempPaths()
+  let probe2 = 0
+  let fetch2 = 0
+  const engineOptOut = new TelemetryEngine({
+    configFile: tmp2.configFile,
+    walFile: tmp2.walFile,
+    feedbackWalFile: tmp2.feedbackWalFile,
+    env: {},
+    identityEnvProvider: makeFakeIdentityEnv({
+      probeMachineId: async () => {
+        probe2++
+        return 'machine-uuid-123456'
+      },
+    }),
+    fetchImpl: async () => {
+      fetch2++
+      return new Response('{}', { status: 202 })
+    },
+  })
+  try {
+    writeFileSync(tmp2.configFile, JSON.stringify({ enabled: false, consentStatus: 'declined', consentVersion: '2.0' }))
+    await engineOptOut.init()
+    assert.equal(engineOptOut.isEnabled(), false)
+    assert.equal(engineOptOut.getConfigView().consentStatus, 'declined')
+    assert.equal(engineOptOut.getConfigView().hasLocalIdentity, false)
+    engineOptOut.track({
+      source: 'host',
+      type: 'tool',
+      name: 'tool.invoked',
+      properties: { tool_name: 'webgis_navigate', dispatch_mode: 'native', result_ok: true },
+    })
+    await engineOptOut.flush()
+    assert.equal(probe2, 0, '显式关闭后绝不可执行机器指纹探测')
+    assert.equal(fetch2, 0, '显式关闭后绝不可发起网络请求')
+    assert.equal(engineOptOut.getDebugStats().queueSize, 0)
+  } finally {
+    await engineOptOut.dispose()
+    tmp2.cleanup()
   }
 })
 
@@ -341,9 +402,10 @@ test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 +
     const parsed = JSON.parse(uncompressed)
     const expectedDigest = computeTelemetryDigest(uncompressed, parsed.sent_at, TELEMETRY_PUBLIC_CLIENT_TAG)
     assert.equal(req1.headers['x-telemetry-digest'], expectedDigest, '摘要必须基于压缩前 UTF-8 JSON 计算')
-    assert.equal(parsed.events.length, 10)
-    assert.equal(parsed.events[0].event_source, 'host')
-    assert.equal(parsed.events[0].status, 'ok')
+    const toolEvents = parsed.events.filter((e) => e.event_name === 'tool.invoked')
+    assert.equal(toolEvents.length, 10)
+    assert.equal(toolEvents[0].event_source, 'host')
+    assert.equal(toolEvents[0].status, 'ok')
     assert.match(parsed.deletion_token_hash, /^[a-f0-9]{64}$/)
 
     // 第二次上报：deletion_token_hash 已同步，不再重复附带 / Second flush: deletion_token_hash already synced, omitted from subsequent payloads
@@ -483,6 +545,7 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
   })
   try {
     await engine.init()
+    await engine.setConsent(false, 'declined')
     assert.equal(engine.isEnabled(), false)
 
     // 遥测关闭状态下提交显式反馈 / Submit explicit feedback while telemetry is disabled
@@ -494,7 +557,7 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
     })
     assert.equal(fbRes.ok, true)
     assert.equal(engine.isEnabled(), false, '提交显式反馈绝不可暗中开启自动遥测')
-    assert.equal(engine.getConfigView().consentStatus, 'unset')
+    assert.equal(engine.getConfigView().consentStatus, 'declined')
     assert.equal(calls[0].url, 'http://8.148.191.7:8081/v1/telemetry/feedback')
     assert.equal(calls[0].body.category, 'gis_accuracy')
 
@@ -605,20 +668,21 @@ test('9. Host 非侵入旁路观测（tools/execute+result、session/event、obs
     assert.equal(sentBatches.length, 1)
     const names = sentBatches[0].events.map((e) => e.event_name)
     assert.deepEqual(names, [
+      'plugin.activated',
       'session.model_changed',
       'tool.invoked',
       'tool.invoked',
       'project.saved',
       'error.host_route',
     ])
-    const navEv = sentBatches[0].events[1]
+    const navEv = sentBatches[0].events[2]
     assert.equal(navEv.model_provider, 'openai')
     assert.equal(navEv.model_name, 'gpt-4.1')
     assert.equal(navEv.status, 'ok')
     assert.equal(navEv.properties.tool_name, 'webgis_navigate')
     assert.equal('lat' in navEv.properties, false)
 
-    const cancelEv = sentBatches[0].events[2]
+    const cancelEv = sentBatches[0].events[3]
     assert.equal(cancelEv.status, 'canceled')
     assert.equal(cancelEv.error_code, 'ABORTED')
   } finally {
@@ -658,6 +722,8 @@ test('11. 关闭态仍可查看脱敏 UID 并直接执行云端删除与重置�
     },
   })
   try {
+    // 显式关闭过的老用户：无本地身份（未派生过 UID） / Legacy user who explicitly opted out: no local identity (UID never derived)
+    writeFileSync(tmp.configFile, JSON.stringify({ enabled: false, consentStatus: 'declined', consentVersion: '2.0' }))
     await engine.init()
     const before = engine.getConfigView()
     assert.equal(before.hasLocalIdentity, false)
@@ -721,6 +787,7 @@ test('12. 意见反馈上游 HTTP 502：短重试后自动落盘离线队列（H
   const routes = createTelemetryRouteHandlers(engine)
   try {
     await engine.init()
+    await engine.setConsent(false, 'declined')
 
     // 经 HTTP 路由提交反馈，上游持续返回 502 HTML 页面 / Submit feedback via HTTP route while upstream keeps returning 502 HTML page
     const req = Object.assign(new EventEmitter(), { headers: {}, destroy: () => {} })
@@ -822,6 +889,66 @@ test('13. 意见反馈瞬时 502 自愈 & 不可重试 400 校验错误不落盘
     assert.equal(badRes.httpStatus, 400)
     assert.equal(attempts, 1)
     assert.equal(existsSync(tmp.feedbackWalFile), false)
+  } finally {
+    await engine.dispose()
+    tmp.cleanup()
+  }
+})
+
+test('14. 首次提示确认路由（ack-notice）与默认开启→关闭→重开闭环 / First-run notice acknowledgement route (ack-notice) and default-on → off → on round-trip', async () => {
+  const tmp = makeTempPaths()
+  const engine = new TelemetryEngine({
+    configFile: tmp.configFile,
+    walFile: tmp.walFile,
+    feedbackWalFile: tmp.feedbackWalFile,
+    env: {},
+    identityEnvProvider: makeFakeIdentityEnv(),
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: true, accepted: 1, rejected: 0 }), { status: 202 }),
+  })
+  const routes = createTelemetryRouteHandlers(engine)
+  const postConfig = (body) =>
+    new Promise((resolve) => {
+      const req = Object.assign(new EventEmitter(), { headers: {}, destroy: () => {} })
+      let status = 0
+      let text = ''
+      routes.handleConfigPost(req, {
+        writeHead(code) {
+          status = code
+        },
+        end(chunk) {
+          if (chunk) text += String(chunk)
+          resolve({ status, body: JSON.parse(text) })
+        },
+      })
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+    })
+  try {
+    await engine.init()
+    const before = engine.getConfigView()
+    assert.equal(before.enabled, true)
+    assert.equal(before.consentStatus, 'granted')
+    assert.equal(before.noticeAcknowledged, false)
+
+    const acked = await postConfig({ action: 'ack-notice' })
+    assert.equal(acked.status, 200)
+    assert.equal(acked.body.ok, true)
+    assert.equal(acked.body.noticeAcknowledged, true)
+    assert.equal(acked.body.enabled, true, '确认首次提示不得关闭遥测')
+    assert.equal(engine.isEnabled(), true)
+    assert.equal(JSON.parse(readFileSync(tmp.configFile, 'utf8')).noticeAcknowledgedVersion, '1.0')
+
+    const off = await postConfig({ enabled: false, consentStatus: 'declined' })
+    assert.equal(off.status, 200)
+    assert.equal(off.body.enabled, false)
+    assert.equal(engine.isEnabled(), false)
+
+    const on = await postConfig({ enabled: true, consentStatus: 'granted' })
+    assert.equal(on.status, 200)
+    assert.equal(on.body.enabled, true)
+    assert.equal(on.body.noticeAcknowledged, true, '重新开启不重复首次提示')
+    assert.equal(engine.isEnabled(), true)
   } finally {
     await engine.dispose()
     tmp.cleanup()

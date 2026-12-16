@@ -15,6 +15,7 @@ import {
 } from './file-entry.js'
 import { iframePanesStore } from './html-panes-store.js'
 import { useChatMinimized } from './gis-layout-store.js'
+import { TelemetryFirstRunNotice } from './telemetry/TelemetryFirstRunNotice.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
@@ -559,6 +560,8 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
             </div>
           </div>
         )}
+        {/* 首次进入 Web 地图窗口：一次性匿名使用统计提示（可在设置中关闭） / First entry into the Web Map window: one-time anonymous usage notice (can be turned off in settings) */}
+        <TelemetryFirstRunNotice t={t} />
         {/* 地图/对话列分隔条：拖动调整对话列宽度（持久化）。对话最小化时不显示，避免在地图右缘留下无法拖动的细条 / Map/chat resizer: drag to adjust chat column width (persisted); hidden when chat is minimized */}
         {!chatMinimized && (
           <div

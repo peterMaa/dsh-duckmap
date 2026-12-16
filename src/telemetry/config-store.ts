@@ -1,11 +1,13 @@
 /**
  * 遥测持久化配置读写（~/.dsh/webgis-telemetry.json，原子写 + 0o600 权限 + 环境变量硬覆盖）。
  *
- * 严格默认关闭（Opt-in）：文件不存在、字段缺失或 JSON 损坏一律回退 enabled=false。
+ * 默认开启（Opt-out）：文件不存在、字段缺失或 JSON 损坏一律回退默认开启；仅在用户显式关闭/拒绝时保持关闭。
+ * 新用户首次进入 Web 地图窗口会收到一次性提示，可在设置中随时关闭。
  *
  * Read/write of the persisted telemetry config (~/.dsh/webgis-telemetry.json, atomic writes + 0o600 permissions + hard env-var overrides).
  *
- * Strictly opt-in: a missing file, missing fields, or corrupted JSON all fall back to enabled=false.
+ * On by default (opt-out): a missing file, missing fields, or corrupted JSON all fall back to enabled; only an explicit decline/disable stays off.
+ * New users get a one-time notice on first entry into the Web Map window and can turn it off anytime in settings.
  */
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -29,8 +31,8 @@ const VALID_UID_SOURCE: ReadonlySet<string> = new Set<UidSource>(['machine-id', 
 
 export function defaultStoredConfig(): TelemetryStoredConfig {
   return {
-    enabled: false,
-    consentStatus: 'unset',
+    enabled: true,
+    consentStatus: 'granted',
     consentVersion: TELEMETRY_CONSENT_VERSION,
     uid: null,
     uidAlgoVersion: 1,
@@ -39,6 +41,7 @@ export function defaultStoredConfig(): TelemetryStoredConfig {
     sessionSalt: null,
     deletionSecret: null,
     deletionTokenSynced: false,
+    noticeAcknowledgedVersion: null,
     updatedAt: 0,
   }
 }
@@ -73,18 +76,21 @@ export function resolveTelemetryEndpoint(
   }
 }
 
-/** 严格解析持久化配置；任何异常或非法字段均保守降级为默认关闭。 / Strictly parse the persisted config; any error or invalid field conservatively falls back to disabled-by-default. */
+/** 解析持久化配置；默认开启（Opt-out），仅显式关闭/拒绝时关闭，缺失或损坏回退默认开启。 / Parse the persisted config; on by default (opt-out), disabled only on explicit opt-out, falling back to default-on when missing or corrupted. */
 export function parseStoredConfig(raw: string): TelemetryStoredConfig {
   const base = defaultStoredConfig()
   try {
     const data = JSON.parse(raw) as Record<string, unknown>
     if (!data || typeof data !== 'object') return base
-    const consentStatus: ConsentStatus =
+    const explicitEnabled = typeof data.enabled === 'boolean' ? data.enabled : undefined
+    const storedStatus =
       typeof data.consentStatus === 'string' && VALID_CONSENT.has(data.consentStatus)
         ? (data.consentStatus as ConsentStatus)
-        : 'unset'
-    // 仅当显式 granted 且 enabled===true 时才开启 / Enable only when explicitly granted and enabled===true
-    const enabled = data.enabled === true && consentStatus === 'granted'
+        : undefined
+    // 默认开启（Opt-out）：仅显式关闭或曾拒绝时关闭；旧版 unset/缺失字段一律归为新默认开启 / Default on (opt-out): disabled only when explicitly turned off or declined; legacy 'unset'/missing fields follow the new default-on policy
+    const declined = storedStatus === 'declined' || explicitEnabled === false
+    const consentStatus: ConsentStatus = declined ? 'declined' : 'granted'
+    const enabled = !declined
     const uid = typeof data.uid === 'string' && HEX_64_RE.test(data.uid) ? data.uid : null
     const uidSource: UidSource | null =
       typeof data.uidSource === 'string' && VALID_UID_SOURCE.has(data.uidSource)
@@ -105,10 +111,11 @@ export function parseStoredConfig(raw: string): TelemetryStoredConfig {
     return {
       enabled,
       consentStatus,
-      consentVersion:
-        typeof data.consentVersion === 'string' && data.consentVersion.trim() !== ''
+      consentVersion: declined
+        ? typeof data.consentVersion === 'string' && data.consentVersion.trim() !== ''
           ? data.consentVersion.trim().slice(0, 16)
-          : TELEMETRY_CONSENT_VERSION,
+          : TELEMETRY_CONSENT_VERSION
+        : TELEMETRY_CONSENT_VERSION,
       uid,
       uidAlgoVersion:
         typeof data.uidAlgoVersion === 'number' && Number.isInteger(data.uidAlgoVersion) && data.uidAlgoVersion >= 1
@@ -119,6 +126,10 @@ export function parseStoredConfig(raw: string): TelemetryStoredConfig {
       sessionSalt,
       deletionSecret,
       deletionTokenSynced: data.deletionTokenSynced === true && uid !== null && deletionSecret !== null,
+      noticeAcknowledgedVersion:
+        typeof data.noticeAcknowledgedVersion === 'string' && data.noticeAcknowledgedVersion.trim() !== ''
+          ? data.noticeAcknowledgedVersion.trim().slice(0, 16)
+          : null,
       updatedAt: typeof data.updatedAt === 'number' && Number.isFinite(data.updatedAt) ? data.updatedAt : 0,
     }
   } catch {

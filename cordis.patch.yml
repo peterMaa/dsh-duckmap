@@ -21,9 +21,9 @@
         # GUI-configured keys are stored in the DSH credential store (only first/last 4 chars shown); this field is a fallback.
         # Apply at: https://console.tianditu.gov.cn (create a "Browser" application). Disabled in UI when left blank.
         # tiandituKey: <你的天地图密钥 / Your Tianditu Token>
-        # （不再默认加载示例数据集 assets/sample.geojson；需要的话可取消注释下一行）
-        # (Sample dataset assets/sample.geojson is no longer loaded by default; uncomment below to enable)
-        # defaultDataset: assets/sample.geojson
+        # （不再默认加载示例数据集 assets/sample/citys-cn.geojson；需要的话可取消注释下一行）
+        # (Sample dataset assets/sample/citys-cn.geojson is no longer loaded by default; uncomment below to enable)
+        # defaultDataset: assets/sample/citys-cn.geojson
         # 视觉模型（看图委托）：主模型为文本模型时，webgis_get_pick 会委托此模型分析地图截图
         # 并返回文字分析。需先在 DSH 里配置好对应 provider 的 adapter 与 API key。
         # 留空 / 不写则纯文本模型只拿到坐标+要素+截图范围（不看图）。

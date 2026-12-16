@@ -18,13 +18,19 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
 | Item | Requirement |
 | --- | --- |
-| Plugin Version | `0.3.0` |
+| Plugin Version | `0.3.1` |
 | DSH | `0.3.0` line — built and verified against `0.3.0-rc.1` |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH Surface | Web profile (`webServer` service) |
 | DuckDB Runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
 
 The npm package is published to the public npm registry as **`dsh-duckmap`**; the plugin row id, browser module ids, and display name **DuckMap** all use the same identity.
+
+## What's New in 0.3.1
+
+- **Telemetry defaults to on (opt-out).** Minimal anonymous metrics are collected by default, with a one-time notice on first entry to Web Map mode and an instant opt-out in Settings.
+- **GIS Assistant workflow upgrade.** Adds the drone aerial imagery → orthomosaic → local tile publishing → DuckMap overlay SOP.
+- **Assets cleanup.** Sample data moved to `assets/sample/citys-cn.geojson`; redundant screenshots removed from the package.
 
 ## What's New in 0.3.0
 
@@ -160,7 +166,7 @@ Open **Settings → Plugins → DuckMap** (or configure `dsh-duckmap` in `cordis
 | `defaultDataset` | Optional dataset path or URL loaded on startup |
 | `postgis.*` / `datasources` | PostgreSQL/PostGIS and DuckDB data source profiles & row-count clustering thresholds |
 | `duckdb.*` | DuckDB memory limit and sampling thresholds |
-| `telemetry` | Strictly opt-in, anonymized minimal diagnostics ("Help Improve") with instant kill switch and privacy deletion |
+| `telemetry` | On by default (opt-out); minimally collects anonymous metrics such as tool-call success rates, shows a one-time notice on first Web Map entry, and supports instant opt-out and privacy deletion in settings |
 
 Sensitive credentials (`amapKey`, `tiandituKey`, 3D Tiles tokens, database passwords) are stored encrypted in DSH's credential store and masked in the UI.
 
@@ -170,7 +176,7 @@ Sensitive credentials (`amapKey`, `tiandituKey`, 3D Tiles tokens, database passw
 
 DuckMap uses a strict **6-bundle lazy-loading architecture** (`tsdown.config.ts`) so standard chat sessions incur minimal startup cost:
 
-- `lib/client.js` — lightweight shell (mode toggle/selector, global resource settings card, chat file drag/context entry, i18n dictionary, telemetry opt-in bridge).
+- `lib/client.js` — lightweight shell (mode toggle/selector, global resource settings card, chat file drag/context entry, i18n dictionary, telemetry bridge).
 - `assets/gis.js` — loaded on demand when entering **Web Map mode** (MapLibre GL, `MapView`, `LayerPanel`, `StyleDrawer`, selection/query modals, bottom attribute drawer, chart symbol renderer).
 - `assets/deck.js` — loaded only when a layer requires deck.gl GPU rendering (>100k GeoArrow layers or arc/trips/wall/radial layers).
 - `assets/tile3d.js` — loaded only when rendering OGC 3D Tilesets (`Tile3DLayer` + self-hosted Draco WASM decoder).
@@ -228,13 +234,19 @@ MIT — see [LICENSE](LICENSE).
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.3.0` |
+| 插件版本 | `0.3.1` |
 | DSH 宿主版本 | `0.3.0` 系列 — 基于 `0.3.0-rc.1` 构建与验证 |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本地原生编译） |
 
 npm 包以公开包 **`dsh-duckmap`** 发布到 npmjs 公共库；插件行 id、前端模块标识与界面显示名称 **DuckMap** 保持一致。
+
+## 0.3.1 更新内容
+
+- **匿名遥测默认开启（Opt-out）**：默认仅采集最小化匿名指标，首次进入 Web 地图模式提示一次，可在「设置」中随时关闭。
+- **GIS 小助手工作流升级**：新增无人机航拍影像 → 正射拼接 → 本地瓦片发布 → DuckMap 叠加的专项 SOP。
+- **示例资源整理**：示例数据移至 `assets/sample/citys-cn.geojson`，移除包内冗余截图。
 
 ## 0.3.0 更新内容
 
@@ -370,7 +382,7 @@ npm install dsh-duckmap
 | `defaultDataset` | 可选，启动时自动加载的数据集路径或 URL |
 | `postgis.*` / `datasources` | PostgreSQL/PostGIS 与 DuckDB 数据源连接及行数分档聚合阈值 |
 | `duckdb.*` | DuckDB 内存上限与采样阈值 |
-| `telemetry` | “帮助改进”开关：默认关闭，仅在用户显式开启后以匿名最小化方式帮助 DuckMap 改进，支持即时关闭与隐私数据删除 |
+| `telemetry` | “帮助改进”开关：默认开启（Opt-out），仅最小化采集工具调用成功率等匿名指标用于完善和迭代产品；首次进入 Web 地图窗口提示一次，支持在设置中随时关闭与隐私数据删除 |
 
 所有敏感凭据（`amapKey`、`tiandituKey`、3D Tiles 密钥、数据库密码）均加密存储于 DSH 凭据中心，界面仅做脱敏掩码回显。
 
