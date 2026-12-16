@@ -1,10 +1,8 @@
-# 发布 @petermaa/dsh-duckmap 到 GitHub Packages（npm 注册表）。
-# Publishes @petermaa/dsh-duckmap to the GitHub Packages npm registry.
+# 发布 dsh-duckmap 到 npmjs 公共库（零登录安装）。
+# Publishes dsh-duckmap to the public npmjs registry (anonymous installs).
 #
-# GitHub Packages 只支持作用域包名，且安装/发布都需要认证：
-# 本工作流用仓库内置的 GITHUB_TOKEN（packages: write）发布，无需个人 PAT。
-# GitHub Packages only accepts scoped package names and always requires authentication.
-# This workflow publishes with the repository's built-in GITHUB_TOKEN (packages: write), no personal PAT needed.
+# 用户安装无需任何认证：npm install dsh-duckmap
+# Installing requires no authentication: npm install dsh-duckmap
 name: Publish npm package
 
 on:
@@ -12,11 +10,11 @@ on:
 
 permissions:
   contents: read
-  packages: write
+  id-token: write
 
 jobs:
   publish:
-    name: Publish to GitHub Packages
+    name: Publish to npmjs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -26,15 +24,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      # 只给 @petermaa 作用域配注册表，避免把普通依赖也路由到 GitHub Packages。
-      # Map only the @petermaa scope so ordinary dependencies still come from npmjs.
-      - name: Configure GitHub Packages authentication
-        run: |
-          npm config set @petermaa:registry=https://npm.pkg.github.com
-          npm config set //npm.pkg.github.com/:_authToken="${NODE_AUTH_TOKEN}"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
         run: npm ci
@@ -42,11 +32,9 @@ jobs:
       # npm publish 的 prepublishOnly 会执行 `npm run build`（tsc + tsdown + assets）。
       # prepublishOnly runs `npm run build` (tsc + tsdown + assets) before packing.
       - name: Publish
-        run: npm publish
+        run: npm publish --access public --provenance
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Verify published version
-        run: npm view @petermaa/dsh-duckmap version
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm view dsh-duckmap version dist.tarball

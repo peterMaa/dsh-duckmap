@@ -24,7 +24,7 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 | DSH Surface | Web profile (`webServer` service) |
 | DuckDB Runtime | `@duckdb/node-api` with prebuilt platform bindings (no native compile step) |
 
-The npm package is published to GitHub Packages as **`@petermaa/dsh-duckmap`**; the plugin row id stays **`dsh-duckmap`** and the display name is **DuckMap**. Browser module ids follow the scoped package name.
+The npm package is published to the public npm registry as **`dsh-duckmap`**; the plugin row id, browser module ids, and display name **DuckMap** all use the same identity.
 
 ## What's New in 0.3.0
 
@@ -55,17 +55,13 @@ Then register it in DeepSeek Harness:
 >
 > When building against a different DSH release, align the `@deepseek-ai/dsh-*` versions in `devDependencies` before running `npm install`, while keeping `peerDependencies` (`^0.3.0-rc.1`) compatible with patch releases.
 
-### Install from GitHub Packages
-
-The package is also published to GitHub Packages as **`@petermaa/dsh-duckmap`**. GitHub Packages requires an authenticated npm client even for public packages, so configure a token with `read:packages` first:
+### Install from npm
 
 ```bash
-npm config set @petermaa:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken <YOUR_GITHUB_TOKEN>
-npm install @petermaa/dsh-duckmap
+npm install dsh-duckmap
 ```
 
-> Releases are published by the **Publish npm package** workflow in this repository (manual dispatch, uses the repository `GITHUB_TOKEN`; the first publication defaults to private visibility on GitHub).
+> Releases are published to the public npm registry by the **Publish npm package** GitHub Actions workflow in this repository (manual dispatch; requires the repository `NPM_TOKEN` secret). No authentication is needed to install.
 
 ---
 
@@ -238,7 +234,7 @@ MIT — see [LICENSE](LICENSE).
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本地原生编译） |
 
-npm 包以 **`@petermaa/dsh-duckmap`** 发布到 GitHub Packages；插件行 id 仍为 **`dsh-duckmap`**，界面显示名称为 **DuckMap**。前端模块标识随作用域包名。
+npm 包以公开包 **`dsh-duckmap`** 发布到 npmjs 公共库；插件行 id、前端模块标识与界面显示名称 **DuckMap** 保持一致。
 
 ## 0.3.0 更新内容
 
@@ -269,17 +265,13 @@ npm run build
 >
 > 若需针对其他 DSH 版本构建，请在 `npm install` 前对齐 `devDependencies` 中的 `@deepseek-ai/dsh-*` 版本号，并保持 `peerDependencies`（`^0.3.0-rc.1`）兼容补丁升级。
 
-### 从 GitHub Packages 安装
-
-npm 包同时发布到 GitHub Packages，包名为 **`@petermaa/dsh-duckmap`**。GitHub Packages 即使对公开包也要求 npm 客户端带认证，请先配置具备 `read:packages` 权限的令牌：
+### 从 npm 安装
 
 ```bash
-npm config set @petermaa:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken <你的_GITHUB_TOKEN>
-npm install @petermaa/dsh-duckmap
+npm install dsh-duckmap
 ```
 
-> 发版由本仓库的 **Publish npm package** 工作流手动触发（使用仓库内置 `GITHUB_TOKEN`；首次发布在 GitHub 上默认私有，需在包设置中改为 public）。
+> 发版由本仓库的 **Publish npm package** 工作流手动触发（需配置仓库 secret `NPM_TOKEN`）。安装端无需任何认证。
 
 ---
 

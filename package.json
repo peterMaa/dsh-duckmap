@@ -1,5 +1,5 @@
 {
-  "name": "@petermaa/dsh-duckmap",
+  "name": "dsh-duckmap",
   "version": "0.3.0",
   "description": "DuckMap — DeepSeek Harness (DSH) WebGIS plugin: map reading, map manipulation and 3D world comprehension.",
   "keywords": [
@@ -42,7 +42,8 @@
     "README.md"
   ],
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "dsh": {
     "bundle": {

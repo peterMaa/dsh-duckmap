@@ -2,7 +2,7 @@
 # dsh-duckmap bundle patch: inject the plugin entry into the DSH host composition
 - insert:
     - id: dsh-duckmap
-      name: '@petermaa/dsh-duckmap'
+      name: dsh-duckmap
       config:
         # 默认底图：高德标准电子地图瓦片（国内直连秒开，客户端自动处理 GCJ-02 ↔ WGS-84 双向坐标对齐）
         # Default basemap: AMap standard vector raster tiles (fast direct access in China; client handles bidirectional GCJ-02 <-> WGS-84 alignment automatically)
