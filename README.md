@@ -18,7 +18,7 @@ Author: Jason · Feedback: [myshow@outlook.com](mailto:myshow@outlook.com)
 
 | Item | Requirement |
 | --- | --- |
-| Plugin Version | `0.3.1` |
+| Plugin Version | `0.3.2` |
 | DSH | `0.3.0` line — built and verified against `0.3.0-rc.1` |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH Surface | Web profile (`webServer` service) |
@@ -31,6 +31,15 @@ The npm package is published to the public npm registry as **`dsh-duckmap`**; th
 - **Telemetry defaults to on (opt-out).** Minimal anonymous metrics are collected by default, with a one-time notice on first entry to Web Map mode and an instant opt-out in Settings.
 - **GIS Assistant workflow upgrade.** Adds the drone aerial imagery → orthomosaic → local tile publishing → DuckMap overlay SOP.
 - **Assets cleanup.** Sample data moved to `assets/sample/citys-cn.geojson`; redundant screenshots removed from the package.
+
+## What's New in 0.3.2
+
+- **SQL Studio workbench.** A full in-map SQL workspace with `.sql` query files, `.nb` notebooks (SQL + Markdown cells, result grids/charts, snapshot & export), and `.dash` dashboards; mount workspace CSV / TSV / Parquet / GeoParquet / JSON / NDJSON / XLSX / DuckDB files as read-only external tables; add online WMS/WMTS/OGC/ArcGIS services; and send SQL results to the map as live result layers.
+- **Layer Swipe Compare.** Pick any number of vector/raster layers for the left and right sides of a vertical swipe divider; configurable basemap visibility, automatic `raster → polygon → line → point` stacking, synchronized pan/zoom/rotate/pitch, and attribute picking on either side.
+- **Workspace file drag-to-map.** Drag CSV, GeoJSON, Shapefile and project files directly from the DSH right-sidebar workspace tree onto the map; host-path loading keeps Shapefile sidecars (`.dbf` / `.prj`) and enforces workspace-only path validation.
+- **More vector/tile formats & limits.** Added FlatGeobuf, GeoPackage (`.gpkg`), GPX, KML/KMZ, TopoJSON, GeoJSONL, GeoParquet input plus local MBTiles / PMTiles raster & vector tile layers, with multi-layer selection dialogs for multi-layer sources.
+- **Refined panel & toolbar menus.** Layer-panel header now exposes **Open / Add / Analysis / Save** (Analysis: Spatial Analysis, SQL Studio; Save: Save Project, Export Map); the map toolbar gained a **Selected Features** tool (Clear Selection / Export Features) and **Swipe Compare**; workspace paths preserve literal `%` and decode only `file://` URIs.
+- **Fixes.** Finder external file drags no longer leave DSH's drop overlay stuck after dropping onto the map; swipe-compare dual maps keep independent absolute positioning; right-side workspace tree drag and mask feedback were stabilized.
 
 ## What's New in 0.3.0
 
@@ -67,7 +76,7 @@ Then register it in DeepSeek Harness:
 npm install dsh-duckmap
 ```
 
-> Releases are published to the public npm registry by the **Publish npm package** GitHub Actions workflow in this repository (manual dispatch; requires the repository `NPM_TOKEN` secret). No authentication is needed to install.
+> Releases are published to the public npm registry by the **Publish npm package** GitHub Actions workflow in this repository (manual dispatch via npm Trusted Publishing / GitHub OIDC; no `NPM_TOKEN` secret required). No authentication is needed to install.
 
 ---
 
@@ -86,7 +95,9 @@ npm install dsh-duckmap
 
 - **Conversational GIS + Built-in GIS Assistant Skill** — inspect, geocode, filter, analyze, style, and export spatial data via natural dialogue (`skills/gis-assistant`).
 - **Global Resource Configuration Center** — manage **Basemap Schemes** (drag-and-drop combinations of 1–10 services), **Online Map Services** (AMap, Tianditu, Esri, Custom XYZ/WMS/WMTS), **Database Sources** (PostgreSQL/PostGIS & read-only DuckDB files with test-before-save validation), **3D Tiles Keys** (Cesium Ion & Google 3D Tiles), and **Vision Models** in one place.
-- **One-Tap File, Service & Database Ingestion** — drag files onto the map or right-click files in chat (**Open in GIS Window**); connect directly to PostGIS/DuckDB geometry tables, public S3/GeoParquet URLs, WMS/WMTS/XYZ services, Deck.gl `TripsLayer` JSON, and 3D Tilesets; auto-geocodes coordinate-free tables via offline administrative boundaries or optional AMap Web Service API.
+- **One-Tap File, Service & Database Ingestion** — drag files from chat, Finder, or the DSH right-sidebar workspace file tree onto the map, or right-click files in chat (**Open in GIS Window**); connect directly to PostGIS/DuckDB geometry tables, public S3/GeoParquet URLs, WMS/WMTS/XYZ services, Deck.gl `TripsLayer` JSON, and 3D Tilesets; load local MBTiles/PMTiles and multi-format vector sources (`FGB`, `GPKG`, `GPX`, `KML/KMZ`, `TopoJSON`, `GeoJSONL`); auto-geocodes coordinate-free tables via offline administrative boundaries or optional AMap Web Service API.
+- **SQL Studio Workbench** — built-in `.sql` / `.nb` notebook / `.dash` dashboard editors, workspace document tree, external table mounts (CSV / Parquet / GeoParquet / JSON / NDJSON / XLSX / DuckDB), online service probing, result grids/charts, and one-click result-to-map layers.
+- **Layer Swipe Compare** — multi-layer left/right split comparison with a draggable divider, optional basemap, geometry-type stacking, synchronized camera, and attribute picking on both sides.
 - **Interactive Symbology & Chart Overlays** — switch between **Single Symbol** (8 presets, borders, CJK/Latin labels, opacity, stroke width, custom colors), **Graduated Colors** (Jenks / Quantile / Equal Interval, 8 continuous ramps, reversal, per-class color overrides), and **HiDPI Pie / Bar Chart Overlays**.
 - **Collapsible Selection, Attribute Query & Measurement Suite** — persistent left toolbar for pan, point/rectangle/lasso spatial selection, SQL `WHERE` attribute selection (new / add / remove / subset), distance & area measurement with vertex snapping, and a unified bottom attribute table drawer.
 - **Split-Screen HTML & Multimedia Panes** — dock `.html` visual reports, images, or `.mp4` videos alongside the map (right or bottom dock, 1–3 visible sub-panes per page with instant pagination).
@@ -100,11 +111,10 @@ npm install dsh-duckmap
 ### 1. Layer Panel, Context Menu & Definition Queries
 
 - **Top Action Bar**:
-  - **Open**: **Spatial Project** (`.rgis` / `.rgisx` / `.rgispkg` and `.html`) and **Web HTML / Multimedia** (HTML dashboards, images, MP4 videos).
-  - **Add**: **Data File** (`CSV`, `SHP/ZIP`, `GeoJSON`, `Excel`, `Trips JSON`), **Online Service** (`URL`, `WMS/WMTS/XYZ`, public `S3/GeoParquet`, `3D Tiles`), **Database Source** (browse schemas/tables and load geometry tables with optional SQL `WHERE` filter), and **Graphic Layer** (interactive drawing via Terra Draw).
-  - **Export**: **Export Selected Features** (batch export selected features across layers to workspace `.geojson` and auto-load onto the map) and **Export Map** (publication layout dialog).
-  - **Save**: **Save** (one-click save to `<project>_duckmap/` in the active session workspace with `.rgis` + copied layer data) and **Save As** (download `.rgis` / `.rgispkg` compatible with RustGIS desktop).
-  - **Clear**: safely clear all layers after confirmation.
+  - **Open**: **Map File** (`.rgis` / `.rgisx` / `.rgispkg`), **Web / Media** (HTML dashboards, images, MP4 videos), and **Clear Map** (with confirmation).
+  - **Add**: **Data File** (`CSV`, `SHP/ZIP`, `GeoJSON`, `Excel`, `Trips JSON` and more), **Online Service** (`URL`, `WMS/WMTS/XYZ`, public `S3/GeoParquet`, `3D Tiles`), **Database Source** (browse schemas/tables and load geometry tables with optional SQL `WHERE` filter), **Graphic Layer** (interactive drawing via Terra Draw), and—separated at the end—**Load from Local Path**.
+  - **Analysis**: **Spatial Analysis** (prefills a spatial-analysis prompt for the DuckMap agent) and **SQL Studio** (opens the DuckDB SQL workbench). A standalone SQL Studio header button is no longer shown.
+  - **Save**: **Save Project** (one-click save to `<project>_duckmap/` in the active session workspace with `.rgis` + copied layer data, or Save As `.rgis` / `.rgispkg`) and **Export Map** (publication layout dialog).
 - **Layer Groups & Smart Status Badges**: organize layers into collapsible single-level groups (move up/down, toggle visibility, rename, ungroup), auto-number duplicate layer names, display filtered feature counts, and show status indicators for **Unselectable**, **Filtered**, and **Out of Zoom Range**.
 - **Layer Right-Click Context Menu**: **Zoom to Layer**, **Attribute Table** (opens the unified bottom drawer), **Symbology**, **Labels**, **Copy Layer** / **Paste Layer** (cross-session global clipboard), **Rename**, **Group**, **Export Features**, **Remove**, and **Properties**.
 - **Layer Properties Dialog (`General` / `Data` / `Query`)**:
@@ -127,7 +137,8 @@ npm install dsh-duckmap
   - **Spatial Selection**: single-click point pick, drag rectangle box selection, and freehand press-and-drag polygon lasso selection (`Shift` to add, `Ctrl/Cmd` to remove).
   - **Select by Attributes**: SQL `WHERE` builder with field pills, operators, whitelisted functions (`LOWER`, `UPPER`, `LENGTH`, `ABS`, `ROUND`, `TRIM`, `COALESCE`), unique sample values, and 4 set modes (*New*, *Add*, *Remove*, *Subset*).
   - **Measure**: interactive polyline distance and polygon perimeter/area measurement with vertex snapping.
-  - **Clear Selection**: clears all highlighted selections and resets cursor mode to pan.
+  - **Selected Features**: submenu with **Clear Selection** (clears all highlighted selections and resets cursor mode to pan) and **Export Features** (batch export selected features across layers to workspace `.geojson` and auto-load onto the map).
+  - **Swipe Compare**: opens the left/right multi-layer compare view with synchronized dual maps and draggable divider.
   - **Bottom Attribute Drawer**: unified tabbed table inspecting selected features or full layer attributes with row-click zoom/highlight.
 
 ### 4. Spatial Compute — Analysis by Dialogue
@@ -148,6 +159,19 @@ Ask natural questions in chat and the agent chains the built-in spatial toolset:
 
 - **Local CSV / GeoJSON / SHP / Excel (>100k rows → DuckDB)**: ingested once into an in-memory DuckDB table; served via zoom-tiered, viewport-cropped **GeoArrow IPC** streams and rendered on the GPU with **deck.gl** (`GeoArrowScatterplotLayer` / `GeoArrowPathLayer` / `GeoArrowPolygonLayer` + self-hosted earcut worker).
 - **PostgreSQL / PostGIS & Local DuckDB Files**: read-only connections with 30s statement timeouts, row-count tiering, spatial index detection, and automatic `ST_Transform` to `EPSG:4326`.
+
+### 6. SQL Studio, Notebooks & Dashboards
+
+- **Workspace documents** — `.sql` query files, `.nb` notebooks (SQL + Markdown cells, result snapshots, charts, run-all/stop, export to HTML/Markdown/IPynb), and `.dash` dashboards persisted in the session workspace with optimistic conflict checks and external-change notices.
+- **External table mounts** — mount workspace CSV / TSV / Parquet / GeoParquet / JSON / NDJSON / JSONL / XLSX / DuckDB files as read-only tables/views; browse workspace files in a built-in picker with strict workspace/realpath bounds.
+- **Catalog & online services** — layer tables + DuckDB tables/views catalog, plus WMS / WMTS / OGC Features / ArcGIS service probing, adding, removal and geometry loading.
+- **SQL to map** — send query results or notebook cell results onto the map as live result layers, with SQL guardrails for file paths/functions.
+
+### 7. Layer Swipe Compare & Workspace Drag
+
+- **Swipe Compare** — select one or more vector/raster layers per side (deck/3D/offline tile layers are excluded in the P0 scope); render only selected layers with `raster → polygon → line → point` stacking, optional basemap, draggable vertical divider (keyboard `←/→/Home/End`), synchronized camera, attribute picking by side, and real-time sync of style/visibility/deletion changes.
+- **Workspace tree drag** — drag supported spatial/tabular files from the DSH right-sidebar workspace tree onto the map or wake zone; host-path load avoids browser uploads and keeps Shapefile sidecars, with workspace-only realpath validation.
+- **More formats & local tiles** — FlatGeobuf, GeoPackage, GPX, KML/KMZ, TopoJSON, GeoJSONL, GeoParquet, local MBTiles/PMTiles raster and vector tiles, with multi-layer selection for multi-layer sources.
 
 ---
 
@@ -174,7 +198,7 @@ Sensitive credentials (`amapKey`, `tiandituKey`, 3D Tiles tokens, database passw
 
 ## Architecture & Lazy Loading
 
-DuckMap uses a strict **6-bundle lazy-loading architecture** (`tsdown.config.ts`) so standard chat sessions incur minimal startup cost:
+DuckMap uses a strict **8-bundle lazy-loading architecture** (`tsdown.config.ts`) so standard chat sessions incur minimal startup cost:
 
 - `lib/client.js` — lightweight shell (mode toggle/selector, global resource settings card, chat file drag/context entry, i18n dictionary, telemetry bridge).
 - `assets/gis.js` — loaded on demand when entering **Web Map mode** (MapLibre GL, `MapView`, `LayerPanel`, `StyleDrawer`, selection/query modals, bottom attribute drawer, chart symbol renderer).
@@ -182,6 +206,8 @@ DuckMap uses a strict **6-bundle lazy-loading architecture** (`tsdown.config.ts`
 - `assets/tile3d.js` — loaded only when rendering OGC 3D Tilesets (`Tile3DLayer` + self-hosted Draco WASM decoder).
 - `assets/draw.js` — loaded only when opening the graphic drawing toolbar (Terra Draw).
 - `assets/export.js` — loaded only when opening the map/feature export dialogs or triggered by `webgis_export_map`.
+- `assets/sqlstudio.js` — loaded only when opening SQL Studio / notebook / SQL file editor (CodeMirror SQL, catalog, result grid, services, mounts).
+- `assets/dash.js` — loaded only when opening the dashboard pane/editor (dashboard rendering and export).
 
 ---
 
@@ -190,8 +216,8 @@ DuckMap uses a strict **6-bundle lazy-loading architecture** (`tsdown.config.ts`
 ```bash
 npm install
 npm run typecheck   # host + client strict TypeScript checks
-npm run build       # tsc (host + client), 6 tsdown bundles, Draco/MapLibre/earcut asset copy
-npm test            # full build + 600+ unit & integration tests
+npm run build       # tsc (host + client), 8 tsdown bundles, Draco/MapLibre/earcut asset copy
+npm test            # full build + 850+ unit & integration tests
 ```
 
 Run targeted test suites directly without an external DSH runtime:
@@ -234,7 +260,7 @@ MIT — see [LICENSE](LICENSE).
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.3.1` |
+| 插件版本 | `0.3.2` |
 | DSH 宿主版本 | `0.3.0` 系列 — 基于 `0.3.0-rc.1` 构建与验证 |
 | Node.js | `^24.22.3 || >=26.13.1` |
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
@@ -247,6 +273,15 @@ npm 包以公开包 **`dsh-duckmap`** 发布到 npmjs 公共库；插件行 id�
 - **匿名遥测默认开启（Opt-out）**：默认仅采集最小化匿名指标，首次进入 Web 地图模式提示一次，可在「设置」中随时关闭。
 - **GIS 小助手工作流升级**：新增无人机航拍影像 → 正射拼接 → 本地瓦片发布 → DuckMap 叠加的专项 SOP。
 - **示例资源整理**：示例数据移至 `assets/sample/citys-cn.geojson`，移除包内冗余截图。
+
+## 0.3.2 更新内容
+
+- **SQL Studio 工作台**：新增地图内 SQL 工作区，支持 `.sql` 查询文件、`.nb` 笔记本（SQL + Markdown 单元格、结果网格/图表、快照与导出）和 `.dash` 看板；可把工作区 CSV / TSV / Parquet / GeoParquet / JSON / NDJSON / XLSX / DuckDB 文件挂载为只读外部表，接入 WMS/WMTS/OGC/ArcGIS 在线服务，并将 SQL 结果一键作为结果图层上图。
+- **图层卷帘对比**：左右两侧可各选多个普通矢量/栅格图层，竖向拉动条对比；支持底图开关、自动按 `栅格 → 面 → 线 → 点` 叠加、两图同步平移/缩放/旋转/俯仰，以及左右两侧属性点选。
+- **工作区文件树拖拽上图**：可从 DSH 右侧工作区文件树直接拖拽 CSV、GeoJSON、Shapefile 与工程文件到地图；走宿主机路径直读，保留 Shapefile 的 `.dbf/.prj` 附属文件，并做工作区路径安全校验。
+- **更多格式与本地瓦片**：新增 FlatGeobuf、GeoPackage（`.gpkg`）、GPX、KML/KMZ、TopoJSON、GeoJSONL、GeoParquet 等矢量格式，以及本地 MBTiles / PMTiles 栅格/矢量瓦片图层；多图层数据源提供选层弹窗。
+- **面板与工具栏菜单重构**：图层面板头部调整为 **打开 / 添加 / 分析 / 保存**（分析：空间分析、SQL Studio；保存：保存工程、导出地图）；地图工具栏新增 **所选要素**（清空选中 / 导出要素）与 **卷帘对比**；普通本地路径保留字面 `%`，仅对 `file://` URI 解码。
+- **问题修复**：修复 Finder 拖拽文件到地图后 DSH 拖拽蒙层卡死、卷帘对比双地图被 MapLibre 样式覆盖定位、工作区拖拽与路径校验边缘问题。
 
 ## 0.3.0 更新内容
 
@@ -283,7 +318,7 @@ npm run build
 npm install dsh-duckmap
 ```
 
-> 发版由本仓库的 **Publish npm package** 工作流手动触发（需配置仓库 secret `NPM_TOKEN`）。安装端无需任何认证。
+> 发版由本仓库的 **Publish npm package** 工作流手动触发（使用 npm Trusted Publishing / GitHub OIDC，无需 `NPM_TOKEN` secret）。安装端无需任何认证。
 
 ---
 
@@ -302,7 +337,9 @@ npm install dsh-duckmap
 
 - **对话式空间分析 + 内置 GIS 小助手技能** — 通过自然语言完成数据探查、地理编码、条件过滤、空间统计、专题配图与汇报出图（`skills/gis-assistant`）。
 - **全局资源配置中心** — 在插件设置中集中管理 **基础底图方案**（支持 1～10 个服务自由拖拽排序组合）、**在线地图服务**（高德、天地图、Esri、自定义发布源）、**数据库源**（PostgreSQL/PostGIS 与只读 DuckDB 文件，先测试连接成功后保存）、**3D Tiles 密钥**（Cesium Ion / Google 3D Tiles）与 **视觉模型**。
-- **多源文件、在线服务与数据库一键上图** — 支持拖拽上图或聊天文件右键 **用 GIS 窗口打开**；直连 PostGIS / DuckDB 空间表、公开 S3 / GeoParquet、WMS / WMTS / XYZ 服务、Deck.gl `TripsLayer` 轨迹 JSON 与 3D Tiles；无坐标表格自动通过离线中国省市区县边界或可选高德 Web 服务密钥完成地理编码。
+- **多源文件、在线服务与数据库一键上图** — 支持从聊天、Finder 或 DSH 右侧工作区文件树拖拽上图，或聊天文件右键 **用 GIS 窗口打开**；直连 PostGIS / DuckDB 空间表、公开 S3 / GeoParquet、WMS / WMTS / XYZ 服务、Deck.gl `TripsLayer` 轨迹 JSON 与 3D Tiles；支持本地 MBTiles/PMTiles 及 FlatGeobuf、GeoPackage、GPX、KML/KMZ、TopoJSON、GeoJSONL 等多格式矢量数据；无坐标表格自动通过离线中国省市区县边界或可选高德 Web 服务密钥完成地理编码。
+- **SQL Studio 工作台** — 内置 `.sql` / `.nb` 笔记本 / `.dash` 看板编辑与工作区文档树，支持外部表格挂载（CSV / Parquet / GeoParquet / JSON / NDJSON / XLSX / DuckDB）、在线服务探测、结果网格/图表与一键结果上图。
+- **图层卷帘对比** — 左右多图层分屏对比，支持竖向拉动条、可选底图、按点/线/面自动叠放、两图相机同步及左右属性点选。
 - **交互式符号系统与图表叠加** — 支持 **单一符号**（8 款精选预设、边界与中英地名标注、透明度、线宽与自定义配色）、**分级色彩**（自然间断点 / 分位数 / 等间距、8 条连续色带、色带反转、单级色块独立改色）以及 **2× 高清饼图 / 柱状图符号叠加**。
 - **折叠式选择、属性查询与测量工具条** — 地图左侧常驻可折叠工具栏，涵盖平移、单击点选 / 拉框选择 / 自由套索空间选择、SQL `WHERE` 按属性选择（新建 / 添加 / 移除 / 子集）、带顶点捕捉的距离与面积测量，以及统一的底部属性表抽屉。
 - **网页 HTML 与多媒体分屏面板** — 支持将 `.html` 可视化分析页面、图片或 `.mp4` 视频拖入地图分屏面板（支持右侧或底部停靠、单屏拼接 1～3 个子窗格及按页翻页卸载）。
@@ -316,11 +353,10 @@ npm install dsh-duckmap
 ### 1. 图层面板、右键菜单与定义查询
 
 - **顶栏操作菜单**：
-  - **打开**：**空间工程**（支持 `.rgis` / `.rgisx` / `.rgispkg` 与网页文件）与 **网页HTML/多媒体**（打开 HTML 看板、图片与 MP4 视频面板）。
-  - **添加**：**数据文件**（`CSV`、`SHP/ZIP`、`GeoJSON`、`Excel`、`Trips JSON`）、**在线服务**（`URL`、`WMS/WMTS/XYZ`、公开 `S3/GeoParquet`、`3D Tiles`）、**数据库源**（联动插件已配置的 PostgreSQL / DuckDB 数据源，浏览表与几何列并支持附带 WHERE 条件加载）与 **图形图层**（懒加载 Terra Draw 手绘空间要素）。
-  - **导出**：**导出要素**（汇总各图层已选要素，一键导出标准 WGS-84 `.geojson` 至当前会话工作区目录并自动上图）与 **出图**（出版级版式出图弹窗）。
-  - **保存**：**保存**（一键将 `.rgis` 工程与图层数据文件保存至当前会话工作区的 `<项目名>_duckmap/` 目录）与 **另存为**（导出可由 RustGIS / DuckMap 直接打开的 `.rgis` / `.rgispkg` 文件）。
-  - **清空**：二次确认后安全清空当前会话图层。
+  - **打开**：**地图文件**（`.rgis` / `.rgisx` / `.rgispkg`）、**网页/多媒体**（HTML 看板、图片与 MP4 视频面板）与 **清空地图**（二次确认后安全清空当前会话图层）。
+  - **添加**：**数据文件**（`CSV`、`SHP/ZIP`、`GeoJSON`、`Excel`、`Trips JSON` 等）、**在线服务**（`URL`、`WMS/WMTS/XYZ`、公开 `S3/GeoParquet`、`3D Tiles`）、**数据库源**（联动已配置的 PostgreSQL / DuckDB 数据源，浏览表与几何列并支持附带 WHERE 条件加载）、**图形图层**（懒加载 Terra Draw 手绘空间要素），以及末尾用分割线隔开的 **从本地路径加载**。
+  - **分析**：**空间分析**（向 DuckMap Agent 输入框预填空间分析指令）与 **SQL Studio**（打开 DuckDB SQL 工作台）；头部不再显示独立的 SQL Studio 一级按钮。
+  - **保存**：**保存工程**（将 `.rgis` 工程与图层数据文件保存至当前会话工作区的 `<项目名>_duckmap/` 目录，支持另存为 `.rgis` / `.rgispkg`）与 **导出地图**（出版级版式出图弹窗）。
 - **图层分组与状态标记**：支持单级可折叠图层分组（上移/下移、整组显隐、重命名、解散分组）、同名图层自动编号、实时显示过滤后要素数量，并直观标记 **不可选**、**已过滤** 与 **缩放范围** 状态。
 - **图层右键菜单**：**缩放至图层**、**属性表**（统一在底部抽屉打开）、**符号系统**、**标注**、**复制图层 / 粘贴图层**（跨会话全局剪贴板）、**重命名**、**分组**、**导出要素**、**移除** 与 **属性**。
 - **图层属性弹窗（常规 / 数据 / 查询 三页签）**：
@@ -343,7 +379,8 @@ npm install dsh-duckmap
   - **空间选择**：支持单击点选、拉框（四边形）选择、自由套索（按住左键拖拽多边形，松开立即触发选择并高亮；`Shift` 加选、`Ctrl/Cmd` 减选）。
   - **按属性选择**：对标桌面 GIS 的 SQL `WHERE` 查询器，支持字段胶囊、运算符胶囊、安全标量函数白名单（`LOWER`、`UPPER`、`LENGTH`、`ABS`、`ROUND`、`TRIM`、`COALESCE`）、字段前 100 个唯一值采样，以及 4 种集合模式（创建新选择 / 添加到当前选择 / 从当前选择移除 / 从当前选择筛选子集）。
   - **测量**：带顶点捕捉的折线测距与闭合多边形周长/面积量算。
-  - **清空选择**：一键清除全部选中高亮并恢复默认平移状态。
+  - **所选要素**：二级菜单包含 **清空选中**（清除全部选中高亮并恢复默认平移状态）与 **导出要素**（汇总各图层已选要素，一键导出标准 WGS-84 `.geojson` 至当前会话工作区目录并自动上图）。
+  - **卷帘对比**：进入左右多图层对比视图，双地图同步显示并支持竖向拉动条。
   - **底部属性表抽屉**：分图层页签展示已选要素或全表分页属性，点击行即可缩放定位并高亮对应要素。
 
 ### 4. 对话式空间计算工具链
@@ -364,6 +401,19 @@ npm install dsh-duckmap
 
 - **本地大文件（>10 万行自动走 DuckDB）**：单次灌入内存 DuckDB 表，按缩放级别与当前视窗裁剪输出 **GeoArrow IPC** 二进制列流，交由前端 **deck.gl** GPU 图层与自托管 `earcut` Web Worker 并行三角剖分渲染；全表 SQL 过滤与 LRU 自动淘汰确保内存受控。
 - **PostgreSQL / PostGIS 与本地 DuckDB 文件**：强制只读事务与 30 秒语句超时保护，自动探测空间索引并将非 4326 几何通过 `ST_Transform` 转换至 `EPSG:4326`。
+
+### 6. SQL Studio、笔记本与看板
+
+- **工作区文档** — `.sql` 查询文件、`.nb` 笔记本（SQL + Markdown 单元格、结果快照、图表、全部运行/停止、导出 HTML/Markdown/IPynb）与 `.dash` 看板，持久化在会话工作区，支持乐观冲突检测与外部变更提示。
+- **外部表格挂载** — 将工作区 CSV / TSV / Parquet / GeoParquet / JSON / NDJSON / JSONL / XLSX / DuckDB 文件挂载为只读表/视图；内置工作区文件浏览器并严格执行工作区/realpath 边界。
+- **目录与在线服务** — 图层表 + DuckDB 表/视图目录，以及 WMS / WMTS / OGC Features / ArcGIS 服务探测、添加、移除与几何加载。
+- **SQL 结果上图** — 查询结果/笔记本单元格结果可一键作为结果图层上图，SQL 守卫限制文件路径与函数调用范围。
+
+### 7. 图层卷帘对比与工作区拖拽
+
+- **卷帘对比** — 每侧可选一个或多个普通矢量/栅格图层（P0 暂不支持 deck 特效/3D Tiles/本地瓦片图层），仅渲染选中图层并按 `栅格 → 面 → 线 → 点` 叠加；支持可选底图、可拖动竖向分割条（键盘 `←/→/Home/End`）、双图相机同步、按左右侧属性点选，以及样式/显隐/删除实时同步。
+- **工作区文件树拖拽** — 从 DSH 右侧工作区文件树拖拽支持的空间/表格文件到地图或左侧唤醒热区；宿主机路径直读避免浏览器上传拷贝并保留 Shapefile sidecar，工作区 realpath 边界校验。
+- **更多格式与本地瓦片** — FlatGeobuf、GeoPackage、GPX、KML/KMZ、TopoJSON、GeoJSONL、GeoParquet、本地 MBTiles/PMTiles 栅格与矢量瓦片，多图层数据源提供选层弹窗。
 
 ---
 
@@ -390,7 +440,7 @@ npm install dsh-duckmap
 
 ## 架构与按需懒加载
 
-前端采用严格的 **6 分包按需懒加载架构**（见 `tsdown.config.ts`），确保普通对话会话几乎零额外启动开销：
+前端采用严格的 **8 分包按需懒加载架构**（见 `tsdown.config.ts`），确保普通对话会话几乎零额外启动开销：
 
 - `lib/client.js` — 轻量外壳（顶栏模式开关、模式选择器、全局资源设置面板、聊天文件拖拽/右键入口、多语种词典、遥测桥接）。
 - `assets/gis.js` — 进入 **Web地图模式** 时按需加载（MapLibre GL、`MapView`、`LayerPanel`、`StyleDrawer`、选择/查询弹窗、底部属性抽屉、图表符号渲染器）。
@@ -398,6 +448,8 @@ npm install dsh-duckmap
 - `assets/tile3d.js` — 仅在加载 OGC 3D Tiles 三维瓦片图层时按需加载（`Tile3DLayer` + 自托管 Draco WASM 解码器）。
 - `assets/draw.js` — 仅在打开图形图层手绘工具条时按需加载（Terra Draw）。
 - `assets/export.js` — 仅在打开导出/出图弹窗或由 `webgis_export_map` 触发时按需加载。
+- `assets/sqlstudio.js` — 仅在打开 SQL Studio、笔记本或 SQL 文件编辑器时按需加载（CodeMirror SQL、目录、结果网格、在线服务与外部挂载）。
+- `assets/dash.js` — 仅在打开看板面板/编辑器时按需加载（看板渲染与导出）。
 
 ---
 
@@ -406,8 +458,8 @@ npm install dsh-duckmap
 ```bash
 npm install
 npm run typecheck   # Host 与 Client 严格 TypeScript 类型检查
-npm run build       # 编译 tsc、打包 6 个 tsdown 分包并拷贝 Draco/MapLibre/earcut 静态资产
-npm test            # 完整构建并运行全部 600+ 项单元与集成测试
+npm run build       # 编译 tsc、打包 8 个 tsdown 分包并拷贝 Draco/MapLibre/earcut 静态资产
+npm test            # 完整构建并运行全部 850+ 项单元与集成测试
 ```
 
 无需外部 DSH 宿主环境即可单独运行指定单测套件：
