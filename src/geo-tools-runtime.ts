@@ -174,6 +174,7 @@ export const MODE_LABEL: Record<DisplayMode, string> = {
   radial: '辐射图',
   tile3d: '3D 瓦片',
   raster: '栅格服务',
+  tile: '离线瓦片',
 }
 /** 切换展示方式后要带给模型的提醒——让模型主动告知用户还有其他展示方式可选。 / Reminder to carry back to the model after switching display mode — so the model proactively tells the user that other display modes are available. */
 export const REMINDER = '请提醒用户：该图层还有其他展示方式（原始点 / 平面热力图 / 蜂窝热力图 / 弧线图 / 轨迹图 / 围墙图 / 辐射图），可随时要求我切换（如"切成轨迹图"）。'
@@ -189,6 +190,7 @@ export const MODE_GEOMETRY: Record<DisplayMode, string[] | null> = {
   radial: ['Point'],
   tile3d: ['3DTiles'],
   raster: ['Raster'],
+  tile: ['RasterTile', 'VectorTile'],
 }
 
 /** 共享的展示方式切换：校验几何兼容性后原地改 mode / modeParams，不 bump rev。返回错误消息或 null。 / Shared display-mode switching: validates geometry compatibility, then mutates mode / modeParams in place without bumping rev. Returns an error message or null. */

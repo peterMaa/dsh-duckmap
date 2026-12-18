@@ -36,7 +36,14 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
-      const fields = [...new Set(layer.geojson.features.flatMap((f) => Object.keys(f?.properties ?? {})))]
+      const fields = layer.mode === 'tile'
+        ? [...new Set((layer.tile?.sublayers ?? []).flatMap((sl) => sl.fields ?? []))]
+        : [...new Set(layer.geojson.features.flatMap((f) => Object.keys(f?.properties ?? {})))]
+      const tile = layer.mode === 'tile' ? layer.tile : undefined
+      const tileDesc = tile
+        ? `${tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'} 离线${tile.tileKind === 'vector' ? '矢量' : '栅格'}瓦片`
+          + `（z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 22}，${tile.sublayers?.length ?? 0} 个子图层）`
+        : ''
       return Promise.resolve({
         ok: true,
         layer: {
@@ -54,6 +61,8 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           source: layer.source,
           mode: layer.mode,
           fields,
+          ...(tile ? { tile } : {}),
+          ...(layer.sourceGroup ? { sourceGroup: layer.sourceGroup } : {}),
           // 查询条件：图层元数据，缺省值 1=1 表示全选 / Definition query metadata; defaults to 1=1 (select all)
           where: layer.where ?? DEFAULT_LAYER_WHERE,
           ...(layer.selectable === false ? { selectable: false } : {}),
@@ -61,11 +70,13 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),
           ...(layer.opacity != null ? { opacity: layer.opacity } : {}),
         } as unknown as JsonValue,
-        message: `${layer.id}：${layer.featureCount} 个要素，展示方式「${MODE_LABEL[layer.mode]}」，字段 ${fields.join(', ') || '无'}`
-          + (layer.materialized === false
-            ? `\n⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示其中 ${layer.featureCount} 行的抽样；筛选和字段统计工具会自动使用完整数据，返回的显示数可能仍是抽样。`
-            : '')
-          + (layer.where ? `\n🔒 定义查询已启用：${layer.where}（渲染、属性表、导出与统计均仅含匹配要素）` : ''),
+        message: tile
+          ? `${layer.id}：瓦片图层（${tileDesc}），字段 ${fields.join(', ') || '无'}`
+          : `${layer.id}：${layer.featureCount} 个要素，展示方式「${MODE_LABEL[layer.mode]}」，字段 ${fields.join(', ') || '无'}`
+            + (layer.materialized === false
+              ? `\n⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示其中 ${layer.featureCount} 行的抽样；筛选和字段统计工具会自动使用完整数据，返回的显示数可能仍是抽样。`
+              : '')
+            + (layer.where ? `\n🔒 定义查询已启用：${layer.where}（渲染、属性表、导出与统计均仅含匹配要素）` : ''),
       })
     },
   }))

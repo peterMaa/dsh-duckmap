@@ -20,7 +20,11 @@ import type { FeaturePayload } from './gis-types.js'
   */
 export function queryFeatures(map: MapLibreMap, point: Point): FeaturePayload[] {
   return map.queryRenderedFeatures(point)
-    .filter((f) => !isSelectionLayerId(f.layer.id))
+    .filter((f) =>
+      !isSelectionLayerId(f.layer.id)
+      && !/^gis-.+-vt-/.test(f.layer.id)
+      && !(typeof f.source === 'string' && f.source.endsWith('-tile-src')),
+    )
     .slice(0, 30)
     .map((f) => ({
       id: f.id ?? null,

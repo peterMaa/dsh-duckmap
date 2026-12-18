@@ -63,7 +63,7 @@ export function arrowCacheSet(sessionId: string, layerId: string, tier: number, 
   }
 }
 /** 图层移除：清掉该 layerId 在所有会话里的 Arrow 缓存（跨会话一删为净，宁可多清不可串数据）。 */
-function arrowCacheDropLayer(layerId: string): void {
+export function arrowCacheDropLayer(layerId: string): void {
   for (const [s, bySession] of arrowIpcCache) {
     const byLayer = bySession.get(layerId)
     if (!byLayer) continue

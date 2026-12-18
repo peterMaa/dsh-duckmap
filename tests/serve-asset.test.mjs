@@ -57,3 +57,14 @@ test('serveAsset: 白名单外的文件名一律 404（防路径穿越） / Retu
     assert.equal(res.status, 404, `${bad} 应被拒绝`)
   }
 })
+
+test('serveAsset: dash.js 与 sqlstudio.js 在静态资源白名单内 / dash.js and sqlstudio.js are allowed assets', async () => {
+  for (const file of ['dash.js', 'sqlstudio.js']) {
+    const res = fakeRes()
+    await serveAsset(fakeReq(), res, file)
+    assert.equal(res.status, 200, `${file} 应允许访问`)
+    assert.match(String(res.headers['cache-control']), /no-cache/)
+    assert.ok(res.headers.etag, `${file} 应带 ETag`)
+    assert.ok(res.body && res.body.byteLength > 0, `${file} 应返回内容`)
+  }
+})

@@ -1,0 +1,591 @@
+/* 看板停靠面板 / 卡片网格 / Markdown 共享样式（dash chunk 不含编辑器相关选择器）。 */
+
+.miniBtn {
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #334155;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.miniBtn:hover {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.4);
+  color: #1d4ed8;
+}
+
+.miniBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.statusSpacer {
+  flex: 1 1 auto;
+}
+
+/* Markdown */
+.mdView {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #1f2937;
+  word-break: break-word;
+}
+
+.mdView > :first-child {
+  margin-top: 0;
+}
+
+.mdView > :last-child {
+  margin-bottom: 0;
+}
+
+.mdP {
+  margin: 0 0 6px;
+}
+
+.mdH1,
+.mdH2,
+.mdH3,
+.mdH4,
+.mdH5,
+.mdH6 {
+  margin: 8px 0 4px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #0f172a;
+}
+
+.mdH1 {
+  font-size: 18px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  padding-bottom: 3px;
+}
+
+.mdH2 { font-size: 15.5px; }
+.mdH3 { font-size: 13.5px; }
+.mdH4 { font-size: 12.5px; }
+.mdH5,
+.mdH6 { font-size: 12px; color: #475569; }
+
+.mdCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: rgba(15, 23, 42, 0.07);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.mdPre {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 6px;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.mdPre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.mdQuote {
+  margin: 0 0 6px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid #cbd5e1;
+  color: #475569;
+}
+
+.mdList {
+  margin: 0 0 6px;
+  padding-left: 20px;
+}
+
+.mdList li { margin: 1px 0; }
+
+.mdTableWrap {
+  overflow-x: auto;
+  margin: 0 0 6px;
+}
+
+.mdTable {
+  border-collapse: collapse;
+  font-size: 11.5px;
+  width: auto;
+  max-width: 100%;
+}
+
+.mdTable th,
+.mdTable td {
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  padding: 3px 7px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.mdTable th {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.mdLink {
+  color: #2563eb;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.mdImage {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+.mdImageBlocked {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11px;
+  border: 1px solid rgba(217, 119, 6, 0.22);
+}
+
+.mdHr {
+  border: none;
+  border-top: 1px solid rgba(15, 23, 42, 0.14);
+  margin: 8px 0;
+}
+
+/* 图表 */
+.chartFigure {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+.chartEmpty {
+  padding: 20px 8px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 11.5px;
+  background: #f8fafc;
+  border-radius: 6px;
+}
+
+/* 看板网格 / 卡片 */
+.dashGrid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.dashGridCompact { gap: 6px; padding: 6px; }
+
+.dashCard {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.dashCardSelected {
+  border-color: rgba(37, 99, 235, 0.55);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+
+.dashCardCompact { padding: 7px 8px; gap: 4px; }
+
+.dashCardMarkdown {
+  background: transparent;
+  border-style: dashed;
+}
+
+.dashVariantCallout {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.3);
+  border-style: solid;
+}
+
+.dashVariantHeading {
+  background: transparent;
+  border-color: transparent;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.dashCardKpi { justify-content: center; }
+
+.dashCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dashCardTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashCardStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dashBadge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dashBadgeSnapshot {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.dashCardActions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.dashCardBtn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  border-radius: 4px;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.dashCardBtn:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #1d4ed8;
+}
+
+.dashCardBtnDanger:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.dashKpiBody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.dashKpiValue {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.dashCardCompact .dashKpiValue { font-size: 21px; }
+
+.dashKpiSub {
+  font-size: 11.5px;
+  color: #64748b;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.dashCardChart { min-height: 160px; }
+.dashCardTable { min-height: 120px; }
+
+.dashTableBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dashTableWrap {
+  overflow: auto;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 6px;
+  max-width: 100%;
+}
+
+.dashTable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 11.5px;
+}
+
+.dashTable th,
+.dashTable td {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+  padding: 3px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dashTable th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: #475569;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.dashTableRowClickable { cursor: pointer; }
+.dashTableRowClickable:hover { background: #eff6ff; }
+
+.dashTableCellNull {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.dashTableFooter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.dashPager {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.dashCardError {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  color: #991b1b;
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.dashUnrefreshed {
+  padding: 14px 8px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 11.5px;
+  background: repeating-linear-gradient(135deg, #f8fafc, #f8fafc 8px, #f1f5f9 8px, #f1f5f9 16px);
+  border-radius: 6px;
+}
+
+.dashCardFootNote {
+  font-size: 10px;
+  color: #92400e;
+  text-align: right;
+}
+
+.dashMarkdownBody { min-width: 0; }
+
+.dashVariantHeading .dashMarkdownBody .mdH1,
+.dashVariantHeading .dashMarkdownBody .mdH2,
+.dashVariantHeading .dashMarkdownBody .mdH3 {
+  margin: 0;
+  border-bottom: none;
+}
+
+.dashEmpty {
+  padding: 30px 16px;
+  text-align: center;
+  color: #64748b;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* 停靠面板看板容器 */
+.dashPaneRoot {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.dashPaneToolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  background: rgba(248, 250, 252, 0.96);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  flex: 0 0 auto;
+}
+
+.dashPaneTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e293b;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashPaneUpdated {
+  font-size: 10.5px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.dashPaneBtn {
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #334155;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dashPaneBtn:hover {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.4);
+  color: #1d4ed8;
+}
+
+.dashPaneBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dashPaneBtnActive {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.dashPaneBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dashSourceWrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.dashWarningBanner {
+  margin: 6px 8px 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.22);
+  color: #92400e;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dashPaneNotice {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-top: 1px solid rgba(37, 99, 235, 0.15);
+  flex: 0 0 auto;
+}
+
+.dashStateBox {
+  max-width: 520px;
+  margin: 24px auto;
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+}
+
+.dashStateTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.dashStateDesc {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.dashStateActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.dashStateErrors {
+  margin: 0;
+  padding-left: 18px;
+  text-align: left;
+  font-size: 11.5px;
+  color: #991b1b;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+}

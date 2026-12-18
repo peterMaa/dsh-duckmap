@@ -42,8 +42,14 @@ import {
 } from '../lib/datasources.js'
 import { createDataSourcesManager } from '../lib/datasources-manager.js'
 import { makeResultLayer } from '../lib/geo-processing.js'
-import { detectPaneMediaKind } from '../lib/html-panes.js'
+import {
+  detectPaneMediaKind,
+  openHtmlPaneInState,
+  removeHtmlPanesBySourcePath,
+  updateHtmlPanePathsInState,
+} from '../lib/html-panes.js'
 import { detectClientMediaKind } from '../lib/client/html-panes-store.js'
+import { emptyWebgisState } from '../lib/session-state.js'
 import { isWebgisRouteBlocked, setPluginEnabled } from '../lib/enabled.js'
 
 test('在线地图服务目录：内置 8 服务 + 自定义校验 + 旧叠加服务幂等迁移并留备份 / Online map service catalog: 8 built-in services, custom service validation, and idempotent legacy overlay migration with backup', async () => {
@@ -280,8 +286,13 @@ test('网页 HTML / 多媒体面板类型识别与停用态白名单 / Web HTML 
   assert.equal(detectPaneMediaKind('map.png'), 'image')
   assert.equal(detectPaneMediaKind('photo.JPEG'), 'image')
   assert.equal(detectPaneMediaKind('flythrough.mp4'), 'video')
+  assert.equal(detectPaneMediaKind('sales.dash'), 'dash')
+  assert.equal(detectPaneMediaKind('BOARD.DASH?rev=1'), 'dash')
+  assert.equal(detectPaneMediaKind('report.html?x=.dash'), 'html')
   assert.equal(detectClientMediaKind('demo.webp?t=1'), 'image')
   assert.equal(detectClientMediaKind('demo.mp4'), 'video')
+  assert.equal(detectClientMediaKind('sales.dash?t=1'), 'dash')
+  assert.equal(detectClientMediaKind('report.html'), 'html')
 
   setPluginEnabled(false)
   try {
@@ -375,6 +386,90 @@ test('大数据库图层渲染策略：preferRenderer=deck、截断标识与点�
     assert.equal(resSmall.rowCount, 2)
     assert.equal(resSmall.truncated, undefined)
     assert.equal(resSmall.cluster, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('看板窗格状态操作：无静态 token、sourcePath/sourceMtimeMs 同步、重命名/删除联动 / dash pane state helpers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-v031-dash-'))
+  try {
+    const dashPath = join(dir, 'sales.dash')
+    const valid = JSON.stringify({
+      format: 'duckmap-dashboard',
+      schemaVersion: 1,
+      meta: { title: '销售看板', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
+      cards: [],
+    })
+    writeFileSync(dashPath, valid)
+    const badPath = join(dir, 'bad.dash')
+    writeFileSync(badPath, '{ not json')
+
+    const state = emptyWebgisState()
+    // 注入一个普通 HTML 窗格，确保 dash 重命名/删除不误伤
+    state.htmlPanes = [{
+      id: 'pane_html', title: 'report.html', url: '/webgis/html-pane/abcdef0123456789/report.html',
+      mediaKind: 'html', sourcePath: join(dir, 'report.html'), createdAt: 1,
+    }]
+    state.htmlPaneFocusId = 'pane_html'
+    state.htmlPanesSeq = 1
+
+    // 首次打开：dash 不签发静态 token，url 为空，记录工作区相对路径与 mtime
+    const first = await openHtmlPaneInState(state, 'sess-dash', dashPath, undefined, {
+      mediaKind: 'dash', relPath: 'boards/sales.dash', sourceMtimeMs: 111, validated: true,
+    })
+    assert.equal(first.existed, false)
+    assert.equal(first.pane.mediaKind, 'dash')
+    assert.equal(first.pane.url, '', 'dash 窗格不得签发静态 token URL')
+    assert.equal(first.pane.sourcePath, 'boards/sales.dash')
+    assert.equal(first.pane.sourceMtimeMs, 111)
+    assert.equal(first.pane.title, 'sales')
+    assert.equal(state.htmlPaneFocusId, first.pane.id)
+    assert.equal(state.htmlPanesSeq, 2)
+    const dashId = first.pane.id
+
+    // 再次打开：按 sourcePath 聚焦并更新 mtime / 标题
+    const again = await openHtmlPaneInState(state, 'sess-dash', dashPath, '销售看板', {
+      mediaKind: 'dash', relPath: 'boards/sales.dash', sourceMtimeMs: 222, validated: true,
+    })
+    assert.equal(again.existed, true)
+    assert.equal(again.pane.id, dashId)
+    assert.equal(again.pane.title, '销售看板')
+    assert.equal(again.pane.sourceMtimeMs, 222)
+    assert.equal(state.htmlPanes.length, 2)
+    assert.equal(state.htmlPanesSeq, 3)
+
+    // 非法 dash 文件（未预校验路径）：拒绝且不新增窗格
+    await assert.rejects(
+      () => openHtmlPaneInState(state, 'sess-dash', badPath, undefined, { mediaKind: 'dash' }),
+      (e) => e.code === 'DOC_INVALID' && /看板文件校验失败/.test(e.message),
+    )
+    assert.equal(state.htmlPanes.length, 2)
+
+    // 重命名同步：sourcePath、标题（默认 basename 派生的标题）与 mtime 同步，普通 HTML 窗格不受影响
+    const defaultTitlePane = await openHtmlPaneInState(emptyWebgisState(), 'sess-dash2', dashPath, undefined, {
+      mediaKind: 'dash', relPath: 'boards/sales.dash', sourceMtimeMs: 111, validated: true,
+    })
+    assert.equal(defaultTitlePane.pane.title, 'sales')
+    const st2 = emptyWebgisState()
+    st2.htmlPanes = [defaultTitlePane.pane]
+    st2.htmlPaneFocusId = defaultTitlePane.pane.id
+    st2.htmlPanesSeq = 1
+    assert.equal(updateHtmlPanePathsInState(st2, 'boards/other.dash', 'boards/x.dash'), 0, '不匹配的路径不更新')
+    assert.equal(updateHtmlPanePathsInState(st2, 'boards/sales.dash', 'boards/renamed.dash', 333), 1)
+    assert.equal(st2.htmlPanes[0].sourcePath, 'boards/renamed.dash')
+    assert.equal(st2.htmlPanes[0].sourceMtimeMs, 333)
+    assert.equal(st2.htmlPanes[0].title, 'renamed')
+    assert.equal(st2.htmlPanesSeq, 2)
+
+    // 删除同步：移除 dash 窗格并回退焦点；HTML 窗格保持不动
+    assert.equal(removeHtmlPanesBySourcePath(state, 'boards/nope.dash'), 0)
+    const removed = removeHtmlPanesBySourcePath(state, 'boards/sales.dash')
+    assert.equal(removed, 1)
+    assert.equal(state.htmlPanes.length, 1)
+    assert.equal(state.htmlPanes[0].id, 'pane_html')
+    assert.equal(state.htmlPaneFocusId, 'pane_html')
+    assert.equal(state.htmlPanesSeq, 4)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { computeIframePageSlice } from '../lib/client/html-panes-store.js'
+import { computeIframePageSlice, iframePanesStore } from '../lib/client/html-panes-store.js'
 import { resolveTokenStaticFile } from '../lib/html-panes.js'
 import { tryParseDeckTripsJson } from '../lib/dataset-load.js'
 import { isTileset3DJson } from '../lib/tile3d.js'
@@ -158,4 +158,41 @@ test('Tile3D 密钥掩码与路由白名单/回环校验 / Tile3D secret key mas
   assert.equal(isLoopbackHost({ headers: { host: 'localhost:3000' } }), true)
   assert.equal(isLoopbackHost({ headers: { host: '[::1]:8080' } }), true)
   assert.equal(isLoopbackHost({ headers: { host: 'evil.example.com' } }), false)
+})
+
+test('iframe panes 客户端 store：dash 服务端窗格保留 sourcePath/sourceMtimeMs 与 mediaKind，不依赖 url 渲染 / dash server pane store fields', () => {
+  iframePanesStore.resetForSessionSwitch()
+  try {
+    const pane = {
+      id: 'pane_dash', title: '销售看板', url: '', mediaKind: 'dash',
+      sourcePath: 'boards/sales.dash', sourceMtimeMs: 12345, createdAt: 10,
+    }
+    iframePanesStore.addOrFocusServerPane(pane, { panes: [pane], seq: 3, focus: true })
+    const snap = iframePanesStore.getSnapshot()
+    assert.equal(snap.panelOpen, true)
+    assert.equal(snap.panes.length, 1)
+    assert.equal(snap.panes[0].mediaKind, 'dash')
+    assert.equal(snap.panes[0].url, '')
+    assert.equal(snap.panes[0].sourcePath, 'boards/sales.dash')
+    assert.equal(snap.panes[0].sourceMtimeMs, 12345)
+    assert.equal(snap.panes[0].origin, 'server')
+
+    // syncFromServer：缺少显式 mediaKind 时按 sourcePath 推断 dash，并保留 mtime
+    iframePanesStore.resetForSessionSwitch()
+    iframePanesStore.syncFromServer([
+      { id: 'pane_d2', title: 'kpi', url: '', sourcePath: 'boards/kpi.dash', sourceMtimeMs: 77, createdAt: 11 },
+    ], 4)
+    const snap2 = iframePanesStore.getSnapshot()
+    assert.equal(snap2.panes[0].mediaKind, 'dash')
+    assert.equal(snap2.panes[0].sourcePath, 'boards/kpi.dash')
+    assert.equal(snap2.panes[0].sourceMtimeMs, 77)
+    assert.equal(snap2.panelOpen, true)
+
+    // 翻页逻辑对 dash 窗格同样适用（仅按 id/顺序，不看 url）
+    const slice = computeIframePageSlice(snap2.panes, 0, 1, null)
+    assert.equal(slice.totalPages, 1)
+    assert.equal(slice.visible[0].id, 'pane_d2')
+  } finally {
+    iframePanesStore.resetForSessionSwitch()
+  }
 })

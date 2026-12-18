@@ -21,12 +21,13 @@ import { useSyncExternalStore } from 'react'
 
 export type IframeDockSide = 'right' | 'bottom'
 export type IframeMaxVisible = 1 | 2 | 3
-export type PaneMediaKind = 'html' | 'image' | 'video'
+export type PaneMediaKind = 'html' | 'image' | 'video' | 'dash'
 
 export function detectClientMediaKind(nameOrUrl: string): PaneMediaKind {
   const clean = nameOrUrl.split(/[?#]/)[0] ?? ''
   if (/\.mp4$/i.test(clean)) return 'video'
   if (/\.(png|jpe?g|gif|webp|svg)$/i.test(clean)) return 'image'
+  if (/\.dash$/i.test(clean)) return 'dash'
   return 'html'
 }
 
@@ -36,6 +37,7 @@ export interface ServerHtmlPaneEntry {
   url: string
   mediaKind?: PaneMediaKind
   sourcePath?: string
+  sourceMtimeMs?: number
   createdAt: number
 }
 
@@ -50,6 +52,7 @@ export interface ClientHtmlPane {
   blobUrl?: string
   mediaKind: PaneMediaKind
   sourcePath?: string
+  sourceMtimeMs?: number
   origin: 'server' | 'local'
   createdAt: number
 }
@@ -214,6 +217,7 @@ export const iframePanesStore = {
       url: p.url,
       mediaKind: p.mediaKind ?? detectClientMediaKind(p.sourcePath || p.title || p.url),
       sourcePath: p.sourcePath,
+      ...(p.sourceMtimeMs !== undefined ? { sourceMtimeMs: p.sourceMtimeMs } : {}),
       origin: 'server' as const,
       createdAt: p.createdAt,
     }))
@@ -221,6 +225,37 @@ export const iframePanesStore = {
     if (focusId && (seq > 0 || s.serverPanes.length > prevCount)) {
       focusPaneById(s, focusId)
     }
+    emit(s)
+  },
+  /** 新增/聚焦一个服务端窗格（POST /html-pane/open 响应直接回填，避免等待下一次 /webgis/state 轮询）。 */
+  addOrFocusServerPane(
+    pane: ServerHtmlPaneEntry,
+    opts: { panes?: ServerHtmlPaneEntry[]; seq?: number; focus?: boolean } = {},
+  ): void {
+    const s = getStore()
+    const toClient = (p: ServerHtmlPaneEntry): ClientHtmlPane => ({
+      id: p.id,
+      title: p.title,
+      url: p.url,
+      mediaKind: p.mediaKind ?? detectClientMediaKind(p.sourcePath || p.title || p.url),
+      sourcePath: p.sourcePath,
+      ...(p.sourceMtimeMs !== undefined ? { sourceMtimeMs: p.sourceMtimeMs } : {}),
+      origin: 'server' as const,
+      createdAt: p.createdAt,
+    })
+    if (opts.panes && Array.isArray(opts.panes)) {
+      s.serverPanes = opts.panes.map(toClient)
+    } else {
+      const idx = s.serverPanes.findIndex((p) => p.id === pane.id)
+      const cp = toClient(pane)
+      s.serverPanes = idx >= 0
+        ? s.serverPanes.map((p, i) => (i === idx ? { ...p, ...cp } : p))
+        : [...s.serverPanes, cp]
+    }
+    if (opts.seq !== undefined) s.lastServerSeq = Math.max(s.lastServerSeq, opts.seq)
+    s.panelOpen = true
+    s.collapsed = false
+    if (opts.focus !== false) focusPaneById(s, pane.id)
     emit(s)
   },
   /** 会话切换时清空当前视图并重置序号，等待新会话 /webgis/state 回填。 / On session switch, clear the current view and reset the sequence, then wait for the new session's /webgis/state. */

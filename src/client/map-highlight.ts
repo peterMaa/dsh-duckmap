@@ -30,6 +30,7 @@
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import { EMPTY_COLLECTION } from './map-style.js'
+import { bringSqlStudioHighlightToTop, isSqlStudioHighlightLayerId } from './sql-studio-highlight.js'
 
 export const SEL_SRC = 'gis-sel'
 /** 高亮配色：深蓝主线 + 蓝色填充（与底图对比强，且不会被误认成数据本身的配色）。 / Highlight colors: dark-blue main line + blue fill (strong contrast with basemaps, not mistakable for the data's own palette). */
@@ -86,7 +87,7 @@ const SEL_LAYERS: Array<{
  * must filter with this.
  */
 export function isSelectionLayerId(id: string | undefined): boolean {
-  return typeof id === 'string' && (id === SEL_SRC || id.startsWith(`${SEL_SRC}-`))
+  return typeof id === 'string' && (id === SEL_SRC || id.startsWith(`${SEL_SRC}-`) || isSqlStudioHighlightLayerId(id))
 }
 
 /** 确保高亮源/层存在（缺哪层补哪层），并把 paint 同步成当前配色（便于热更新/旧图层复用）。 / Ensure the highlight source/layers exist (adding any missing layer) and sync paint to the current palette (for hot reload / layer reuse). */
@@ -118,6 +119,7 @@ export function bringMapSelectionToTop(map: MapLibreMap): void {
       try { map.moveLayer(l.id) } catch { /* 样式未就绪：忽略 / Style not ready: ignore */ }
     }
   }
+  bringSqlStudioHighlightToTop(map)
 }
 
 /** 清除选中高亮（空源即可，层留着复用）。 / Clear the selection highlight (emptying the source suffices; layers are kept for reuse). */

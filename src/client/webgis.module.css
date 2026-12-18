@@ -203,6 +203,34 @@
   flex-direction: column;
 }
 
+/* SQL Studio 半屏打开时：地图在上、工作台在下（纵向布局） / SQL Studio half-screen: map on top, workbench below */
+.mapViewStudioHalf {
+  flex-direction: column;
+}
+
+.mapStageStudioHalf {
+  min-height: 140px;
+}
+
+.sqlStudioLoading {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: #1d4ed8;
+  font-size: 12px;
+  background: #f8fafc;
+  border-top: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.layerSqlStudioBtn {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+  border-color: #1d4ed8 !important;
+  font-weight: 600;
+}
+
 .mapStage {
   position: relative;
   flex: 1 1 0%;
@@ -5033,4 +5061,746 @@
 .addDbFnDesc {
   font-size: 10.5px;
   color: var(--dm-text-muted);
+}
+
+/* ============ 多图层/瓦片子层选择弹框 / Multi-layer & vector-tile sublayer selection dialog ============ */
+.multiLayerCard {
+  width: min(94%, 680px);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.multiLayerHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.multiLayerHead .projectModalTitle {
+  margin-bottom: 0;
+  word-break: break-all;
+}
+.multiLayerClose {
+  border: none;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.multiLayerClose:hover {
+  background: var(--dm-surface-subtle-hover);
+  color: var(--dm-text);
+}
+.multiLayerToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.multiLayerSearch {
+  flex: 1 1 200px;
+  min-width: 140px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-input-bg, var(--dm-panel-bg));
+  color: var(--dm-text);
+  font-size: 12.5px;
+  outline: none;
+}
+.multiLayerSearch:focus {
+  border-color: var(--dm-accent-bg);
+}
+.multiLayerToolbarBtns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.multiLayerDefaultNote {
+  font-size: 12px;
+  color: var(--dm-accent-text, var(--dm-text-secondary));
+}
+.multiLayerList {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  background: var(--dm-surface-subtle, var(--dm-panel-bg));
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.multiLayerEmpty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--dm-text-secondary);
+}
+.multiLayerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--dm-text);
+  cursor: pointer;
+  user-select: none;
+}
+.multiLayerRow:hover {
+  background: var(--dm-surface-subtle-hover);
+}
+.multiLayerRowChecked {
+  background: var(--dm-surface-subtle-hover);
+}
+.multiLayerRowDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.multiLayerCheck {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--dm-accent-bg);
+}
+.multiLayerName {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.multiLayerNameText {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multiLayerSubtitle {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multiLayerBadge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+.multiLayerBadgeMuted {
+  color: #b45309;
+  border-color: rgba(180, 83, 9, 0.4);
+}
+.multiLayerMeta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+.multiLayerWarn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+}
+.multiLayerWarnText {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text);
+}
+.multiLayerWarnActions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.multiLayerError {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #dc2626;
+  word-break: break-word;
+}
+.multiLayerCard .projectModalActions {
+  margin-top: 4px;
+}
+.projectModalBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* ============ 从本地路径加载弹窗 / Load-from-local-path dialog ============ */
+.localPathModal {
+  width: min(92%, 520px);
+}
+.localPathInput {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-input-bg, var(--dm-panel-bg));
+  color: var(--dm-text);
+  font-size: 12.5px;
+  outline: none;
+}
+.localPathInput:focus {
+  border-color: var(--dm-accent-bg);
+}
+
+/* ============ 图层属性：瓦片子层编辑 / Layer properties: vector-tile sublayers ============ */
+.tileSublayerList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.tileSublayerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface-subtle, transparent);
+  font-size: 12px;
+}
+.tileSublayerVisible {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.tileSublayerName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dm-text);
+}
+.tileSublayerColor {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+.tileSublayerColor input[type='color'] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--dm-border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.tileSublayerOpacity {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dm-text-secondary);
+}
+.tileSublayerOpacity input[type='range'] {
+  width: 64px;
+}
+/* ============ 图层卷帘对比（CompareView / CompareLayersModal） / Layer swipe compare ============ */
+.mapViewCanvasHidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.compareRoot {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  background: var(--dm-panel-bg-strong);
+}
+
+/* 用更高优先级压住 maplibre-gl.css 的 .maplibregl-map { position: relative }（异步 CSS 可能晚于本文件加载）。 / Outrank .maplibregl-map's relative positioning regardless of async CSS order. */
+.compareRoot > .compareMapLeft,
+.compareRoot > .compareMapRight {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100%;
+  height: 100%;
+}
+
+.compareMapLeft {
+  z-index: 1;
+}
+
+.compareMapRight {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.compareRoot .maplibregl-canvas {
+  outline: none;
+}
+
+.compareTopBar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.compareSideTag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 24vw;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  font-size: 12px;
+  line-height: 1.3;
+  pointer-events: none;
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareSideTag b {
+  flex: none;
+  color: var(--dm-accent);
+  font-weight: 600;
+}
+
+.compareSideTag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compareActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  font-size: 12px;
+  backdrop-filter: var(--dm-vibrancy);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.compareBasemapToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.compareBasemapToggle input {
+  margin: 0;
+}
+
+.compareBarBtn {
+  border: 1px solid var(--dm-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.compareBarBtn:hover {
+  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+}
+
+.compareBarBtnPrimary {
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
+  color: #fff;
+}
+
+.compareBarBtnPrimary:hover {
+  background: var(--dm-accent-bg-hover);
+}
+
+.compareEmptyHint {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  pointer-events: none;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-muted, var(--dm-text));
+  font-size: 12px;
+  box-shadow: var(--dm-shadow);
+}
+
+.compareEmptyLeft {
+  left: 25%;
+}
+
+.compareEmptyRight {
+  left: 75%;
+}
+
+.compareDivider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  margin-left: -12px;
+  z-index: 30;
+  cursor: ew-resize;
+  touch-action: none;
+  pointer-events: auto;
+  outline: none;
+}
+
+.compareDividerLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35), 0 0 8px rgba(15, 23, 42, 0.35);
+}
+
+.compareHandle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 44px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareHandle span {
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.compareDivider:focus-visible .compareHandle {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+
+.compareDragging {
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.comparePopup {
+  position: absolute;
+  z-index: 40;
+  transform: translate(-50%, calc(-100% - 14px));
+  min-width: 160px;
+  max-width: min(340px, 42vw);
+  max-height: 60%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dm-popup-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow-lg, var(--dm-shadow));
+  color: var(--dm-text);
+  pointer-events: auto;
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.comparePopupClose {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dm-text);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.comparePopupClose:hover {
+  opacity: 1;
+}
+
+.comparePopupBody {
+  min-width: 150px;
+}
+
+/* ---- 对比图层选择弹窗 / Compare layer selection modal ---- */
+.compareModalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.compareModalCard {
+  width: min(700px, 96%);
+  max-height: 88%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--dm-panel-bg-opaque);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-lg, var(--dm-shadow));
+  color: var(--dm-text);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareModalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compareModalTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.compareModalX {
+  border: none;
+  background: transparent;
+  color: var(--dm-text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.compareModalX:hover {
+  opacity: 1;
+}
+
+.compareModalDesc {
+  font-size: 12px;
+  color: var(--dm-text-muted, var(--dm-text));
+  line-height: 1.5;
+}
+
+.compareModalEmpty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dm-text-muted, var(--dm-text));
+}
+
+.compareModalColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.compareCol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  background: var(--dm-input-bg-alt);
+  overflow: hidden;
+}
+
+.compareColTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg);
+}
+
+.compareColCount {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dm-accent-bg);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.compareList {
+  overflow: auto;
+  padding: 4px;
+  max-height: 320px;
+}
+
+.compareRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compareRow:hover {
+  background: var(--dm-btn-bg);
+}
+
+.compareRowDisabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.compareRowDisabled:hover {
+  background: transparent;
+}
+
+.compareCheck {
+  margin: 0;
+  flex: none;
+}
+
+.compareSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.compareRowName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compareRowReason {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.compareModalOptions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.compareBasemapCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.compareModalError {
+  color: #ef4444;
+  font-size: 12px;
+}
+
+.compareModalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.compareBtn {
+  border: 1px solid var(--dm-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compareBtn:hover:not(:disabled) {
+  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+}
+
+.compareBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.compareBtnPrimary {
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
+  color: #fff;
+}
+
+.compareBtnPrimary:hover:not(:disabled) {
+  background: var(--dm-accent-bg-hover);
+}
+
+@media (max-width: 640px) {
+  .compareSideTag {
+    display: none;
+  }
+  .compareModalColumns {
+    grid-template-columns: 1fr;
+  }
+  .compareList {
+    max-height: 180px;
+  }
 }

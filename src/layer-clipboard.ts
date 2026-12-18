@@ -62,6 +62,8 @@ export interface LayerMetadataResponse {
   groupId?: string
   raster?: RasterLayerSpec
   tile3d?: GisLayer['tile3d']
+  tile?: GisLayer['tile']
+  sourceGroup?: GisLayer['sourceGroup']
   /** 符号系统摘要：后端按 thematic / chartSymbol / visualStyle / 单符号 归纳成一句话。 / One-line symbology summary derived from thematic / chartSymbol / visualStyle / single symbol. */
   symbologySummary: string
   /** 保存位置：内存 / DuckDB 表 / 本地文件 / PostGIS / 在线服务 等。 / Storage origin: in-memory / DuckDB table / local file / PostGIS / online service, etc. */
@@ -98,6 +100,9 @@ function deepClone<T>(v: T): T {
 export function copyLayerToClipboard(layer: GisLayer): LayerClipboardSummary {
   if (layer.mode === 'tile3d') {
     throw new Error('3D Tiles 图层暂不支持复制粘贴')
+  }
+  if (layer.mode === 'tile') {
+    throw new Error('瓦片图层暂不支持复制粘贴（令牌不可复制，请重新加载源文件）')
   }
   globalClipboard = {
     name: layer.name,
@@ -280,6 +285,14 @@ const PRESET_NAME_ZH: Record<string, string> = {
 
 /** 归纳图层的符号系统配置为一句可读摘要。 / Summarize a layer's symbology configuration into a single readable phrase. */
 function summarizeSymbology(layer: GisLayer): string {
+  if (layer.mode === 'tile' && layer.tile) {
+    if (layer.tile.tileKind === 'vector') {
+      const total = layer.tile.sublayers?.length ?? 0
+      const visible = layer.tile.sublayers?.filter((s) => s.visible !== false).length ?? 0
+      return `矢量瓦片 (${total} 个子图层，${visible} 个可见)`
+    }
+    return '栅格瓦片'
+  }
   if (layer.thematic) {
     const t = layer.thematic
     const methodLabel = CLASSIFY_METHOD_LABELS[t.method] ?? t.method
@@ -302,6 +315,12 @@ function summarizeSymbology(layer: GisLayer): string {
 
 /** 归纳图层的保存位置/数据来源为一句可读描述。 / Summarize a layer's storage location / data origin into a readable phrase. */
 function summarizeOrigin(layer: GisLayer): string {
+  if (layer.mode === 'tile' && layer.tile) {
+    const prov = layer.tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'
+    const kind = layer.tile.tileKind === 'vector' ? '矢量' : '栅格'
+    const src = layer.tile.sourcePath ?? layer.sourcePath
+    return `本地${kind}瓦片 (${prov}${src ? `: ${src}` : ''})`
+  }
   if (layer.mode === 'raster' && layer.raster) {
     return layer.source === 'online-raster' ? '在线栅格服务' : '栅格瓦片服务'
   }
@@ -367,13 +386,24 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     }
   }
   const fields: LayerFieldMeta[] = []
-  for (const [name, vals] of colValues.entries()) {
-    const firstNonNull = vals.find((v) => v != null && v !== '')
-    fields.push({
-      name,
-      type: inferFieldType(vals),
-      sample: formatSample(firstNonNull),
-    })
+  if (layer.mode === 'tile' && layer.tile) {
+    const seen = new Set<string>()
+    for (const sl of layer.tile.sublayers ?? []) {
+      for (const f of sl.fields ?? []) {
+        if (seen.has(f)) continue
+        seen.add(f)
+        fields.push({ name: f, type: 'String', sample: `子图层 ${sl.label ?? sl.id}` })
+      }
+    }
+  } else {
+    for (const [name, vals] of colValues.entries()) {
+      const firstNonNull = vals.find((v) => v != null && v !== '')
+      fields.push({
+        name,
+        type: inferFieldType(vals),
+        sample: formatSample(firstNonNull),
+      })
+    }
   }
   const bbox = layer.bbox && layer.bbox.length >= 4
     ? [layer.bbox[0], layer.bbox[1], layer.bbox[2], layer.bbox[3]] as [number, number, number, number]
@@ -392,6 +422,8 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     ...(layer.groupId ? { groupId: layer.groupId } : {}),
     ...(layer.raster ? { raster: layer.raster } : {}),
     ...(layer.tile3d ? { tile3d: layer.tile3d } : {}),
+    ...(layer.tile ? { tile: layer.tile } : {}),
+    ...(layer.sourceGroup ? { sourceGroup: layer.sourceGroup } : {}),
     symbologySummary: summarizeSymbology(layer),
     origin: summarizeOrigin(layer),
     selectable: layer.selectable !== false,
@@ -403,7 +435,9 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     ...(sourceNameOf(layer) ? { sourceName: sourceNameOf(layer) } : {}),
     ...(layer.sourcePath ? { sourcePath: layer.sourcePath } : {}),
     ...(layer.where && layer.where.trim() ? { filteredCount: computeFilteredCount(layer) } : {}),
-    ...(layer.mode !== 'raster' && layer.mode !== 'tile3d' ? { opacity: layer.opacity ?? 1 } : {}),
+    ...(layer.mode !== 'raster' && layer.mode !== 'tile3d'
+      ? { opacity: layer.opacity ?? layer.tile?.opacity ?? 1 }
+      : {}),
     fields,
   }
 }

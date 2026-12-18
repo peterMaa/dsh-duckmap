@@ -36,8 +36,14 @@ import { EMPTY_COLLECTION, applyBaseMap, baseStyle, fmtCoord, ensureDataLayers, 
 import { useMapMeasure } from './use-map-measure.js'
 import { createLayerSync, type LayerSync } from './layer-sync.js'
 import { SEL_SRC, ensureSelLayers, clearMapSelection, setMapSelection, setMapSelectionCollection, isSelectionLayerId } from './map-highlight.js'
+import { clearSqlStudioHighlight, setSqlStudioHighlight } from './sql-studio-highlight.js'
+import type { MapViewportSnapshot, SqlStudioBridge, SqlStudioProps, StudioOpenDocRequest, StudioViewport, WmsPickPayload } from './sql-studio/types.js'
+import { getStudioRuntime, type StudioMapBridge, type StudioPaneBridge } from './sql-studio/runtime.js'
 import { useMapSelection, computeSelectionBbox, type LayerSelection, type MapInteractionMode } from './use-map-selection.js'
 import { SelectionToolbar, type SpatialDragResult } from './SelectionToolbar.js'
+import { CompareLayersModal, type CompareSelectionValue } from './CompareLayersModal.js'
+import { CompareView, type CompareInitialView } from './CompareView.js'
+import { pruneCompareIds } from './compare-logic.js'
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { SelectionBottomDrawer } from './SelectionBottomDrawer.js'
 import { extractBasemapFeatures } from './basemap-extract.js'
@@ -127,6 +133,79 @@ interface ExportDialogProps {
   onSentToAgent?: () => void
 }
 
+interface CompareState {
+  leftIds: string[]
+  rightIds: string[]
+  showBasemap: boolean
+  initialView: CompareInitialView
+}
+
+const WEBMERCATOR_HALF = 20037508.342789244
+
+/** 经纬度 → EPSG:3857（Web Mercator）。 */
+function lngLatTo3857(lng: number, lat: number): [number, number] {
+  const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat))
+  const x = (lng * WEBMERCATOR_HALF) / 180
+  const y = (Math.log(Math.tan(((90 + clampedLat) * Math.PI) / 360)) * WEBMERCATOR_HALF) / Math.PI
+  return [x, y]
+}
+
+/** 计算地图当前视口（WGS84 包络 + EPSG:3857 包络；GCJ-02 底图自动反算为 WGS84）。 */
+function mapViewportSnapshot(map: MapLibreMap, gcj02: boolean): MapViewportSnapshot {
+  const bounds = map.getBounds()
+  let w = bounds.getWest()
+  let e = bounds.getEast()
+  let s = bounds.getSouth()
+  let n = bounds.getNorth()
+  if (gcj02) {
+    ;[w, s] = gcj02ToWgs84(w, s)
+    ;[e, n] = gcj02ToWgs84(e, n)
+  }
+  w = Math.max(-180, Math.min(180, w))
+  e = Math.max(-180, Math.min(180, e))
+  s = Math.max(-90, Math.min(90, s))
+  n = Math.max(-90, Math.min(90, n))
+  if (w > e) {
+    // 跨日期变更线：退化取全球经度范围，保证 bbox 合法 / Antimeridian crossing: fall back to full longitude range for a valid bbox
+    w = -180
+    e = 180
+  }
+  if (s > n) {
+    const t = s
+    s = n
+    n = t
+  }
+  const [minx, miny] = lngLatTo3857(w, s)
+  const [maxx, maxy] = lngLatTo3857(e, n)
+  const container = map.getContainer()
+  return {
+    bboxWgs84: [w, s, e, n],
+    bbox3857: [minx, miny, maxx, maxy],
+    zoom: map.getZoom(),
+    sizePx: { width: container.clientWidth || 1, height: container.clientHeight || 1 },
+  }
+}
+
+/** WMS 点查载荷（当前视口 3857 包络 + 点击像素）。 */
+function wmsPickPayload(map: MapLibreMap, gcj02: boolean, pixel: { x: number; y: number }): WmsPickPayload {
+  const snap = mapViewportSnapshot(map, gcj02)
+  return {
+    bbox3857: snap.bbox3857,
+    width: snap.sizePx.width,
+    height: snap.sizePx.height,
+    pixel: { x: pixel.x, y: pixel.y },
+  }
+}
+
+/** 将任意 GeoJSON 对象归一化为 FeatureCollection（地图高亮桥只渲染面/线/点要素集合）。 */
+function toFeatureCollection(input: unknown): FeatureCollection | null {
+  if (!input || typeof input !== 'object') return null
+  const g = input as { type?: unknown; features?: unknown }
+  if (g.type === 'FeatureCollection' && Array.isArray(g.features)) return input as FeatureCollection
+  if (g.type === 'Feature') return { type: 'FeatureCollection', features: [input as Feature] }
+  return null
+}
+
 /** 全帧 WebGIS 地图（GIS 模式下填满对话页主区域）。 / Full-frame WebGIS map (fills the conversation main area in GIS mode). */
 export function MapView({
   sessionId,
@@ -174,6 +253,23 @@ export function MapView({
   const [bottomOpenSeq, setBottomOpenSeq] = useState(0)
   const [exportFeaturesOpen, setExportFeaturesOpen] = useState(false)
   const [ExportFeaturesDialogComp, setExportFeaturesDialogComp] = useState<ComponentType<ExportFeaturesDialogProps> | null>(null)
+  /** SQL Studio 工作台：closed / half（地图下方半屏） / full（覆盖整个地图视图）。 / SQL Studio workbench mode. */
+  const [sqlStudioMode, setSqlStudioMode] = useState<'closed' | 'half' | 'full'>('closed')
+  /** sqlstudio 懒 chunk 加载完成的工作台组件（打开时才拉取编辑器等代码）。 / Workbench component loaded from the sqlstudio lazy chunk on demand. */
+  const [SqlStudioComp, setSqlStudioComp] = useState<ComponentType<SqlStudioProps> | null>(null)
+  const [sqlStudioHeight, setSqlStudioHeight] = useState(360)
+  const [sqlStudioInitialQuery, setSqlStudioInitialQuery] = useState<string | undefined>(undefined)
+  const [sqlStudioFocus, setSqlStudioFocus] = useState<string | undefined>(undefined)
+  /** 外部（停靠面板「在 SQL Studio 编辑」等）请求 Studio 打开的文档与递增序号。 */
+  const [openDocRequest, setOpenDocRequest] = useState<StudioOpenDocRequest | null>(null)
+  const openDocSeqRef = useRef(0)
+  /** 高亮来源登记（多来源按 source 记录/清除；底图切换重建后恢复最后显示的要素）。 */
+  const highlightBySourceRef = useRef<Map<string, FeatureCollection>>(new Map())
+  const highlightSourceRef = useRef<string>('sql-studio')
+  /** WMS 点查拾取回调（激活时地图点击优先交给 SQL Studio）。 / WMS point-query pick callback (takes precedence over other map click handling while active). */
+  const wmsPickRef = useRef<((payload: WmsPickPayload) => void) | null>(null)
+  /** 最近一次 SQL Studio 高亮（WGS84，底图样式重建后重挂）。 / Latest SQL Studio highlight (WGS84; re-applied after style rebuild). */
+  const sqlHighlightRef = useRef<FeatureCollection | null>(null)
   /** 立即触发一次 /webgis/state 轮询的钩子（导出新图层后秒级回显）。 / Hook to trigger a /webgis/state poll immediately (so newly exported layers appear within a second). */
   const pollNowRef = useRef<(() => Promise<void>) | null>(null)
   /** 最近一次已应用的工程底图还原序号（防止重复切换）。 / Sequence number of the last applied project basemap restore (prevents repeated switching). */
@@ -271,6 +367,11 @@ export function MapView({
   const [layerGroups, setLayerGroups] = useState<LayerGroup[]>([])
   const [mapName, setMapName] = useState<string | null>(null)
   const [layerClipboard, setLayerClipboard] = useState<{ hasItem: boolean; name?: string; mode?: DisplayMode }>({ hasItem: false })
+  /** 卷帘对比状态：非空即进入对比；弹窗控制左右图层选择。 / Swipe compare state: non-null means active; modal edits the selection. */
+  const [compareState, setCompareState] = useState<CompareState | null>(null)
+  const [compareModalOpen, setCompareModalOpen] = useState(false)
+  const compareActiveRef = useRef(false)
+  compareActiveRef.current = compareState !== null
   const [rightDrawer, setRightDrawer] = useState<{ kind: 'style'; layerId: string } | null>(null)
   const activeDrawerLayer = rightDrawer
     ? (layers.find((l) => l.id === rightDrawer.layerId) ?? null)
@@ -361,6 +462,10 @@ export function MapView({
   const [ExportDialogComp, setExportDialogComp] = useState<ComponentType<ExportDialogProps> | null>(null)
   /** 打开出图弹窗（手点「出图」与 AI webgis_export_map 同一入口）：先确保 export chunk 已加载，再开弹窗。 / Open the export dialog (same entry for manual "Export" and AI webgis_export_map): ensure the export chunk is loaded, then open. */
   const openExport = (prefill: ExportPrefill | null): void => {
+    if (compareActiveRef.current) {
+      showFileEntryToast('fail', tRef.current('compare.exportBlocked'), 4500)
+      return
+    }
     setExportPrefill(prefill)
     setExportOpen(true)
     void ensure('export')
@@ -372,6 +477,10 @@ export function MapView({
   }
   /** 打开「导出要素」弹窗（与出图共用 export 懒 chunk）。 / Open the "Export features" dialog (shares the export lazy chunk with map export). */
   const openExportFeatures = (): void => {
+    if (compareActiveRef.current) {
+      showFileEntryToast('fail', tRef.current('compare.exportBlocked'), 4500)
+      return
+    }
     setExportFeaturesOpen(true)
     void ensure('export')
       .then((m) => {
@@ -408,6 +517,201 @@ export function MapView({
   const layerSyncRef = useRef<LayerSync | null>(null)
   /** 最新 /webgis/state 的图层摘要与 baseTileUrl（样式重建 / 底图切换用）。 / Latest /webgis/state layer summaries and baseTileUrl (used for style rebuilds and basemap switches). */
   const lastLayersRef = useRef<LayerSummary[]>([])
+  const applyMapHighlight = (
+    fc: FeatureCollection | null,
+    opts?: { fit?: boolean; source?: string },
+  ): void => {
+    const source = opts?.source ?? 'sql-studio'
+    const m = mapRef.current
+    if (!fc || fc.features.length === 0) {
+      highlightBySourceRef.current.delete(source)
+      if (highlightSourceRef.current !== source) return
+      const entries = Array.from(highlightBySourceRef.current.entries())
+      if (entries.length > 0) {
+        const [nextSource, nextFc] = entries[entries.length - 1]!
+        highlightSourceRef.current = nextSource
+        sqlHighlightRef.current = nextFc
+        if (!m) return
+        const displayed = isGcj02Ref.current ? transformGeoJsonCoords(nextFc, wgs84ToGcj02) : nextFc
+        try { setSqlStudioHighlight(m, displayed) } catch { /* 样式未就绪：忽略 */ }
+        return
+      }
+      highlightSourceRef.current = 'sql-studio'
+      sqlHighlightRef.current = null
+      if (!m) return
+      try { setSqlStudioHighlight(m, null) } catch { /* 样式未就绪：忽略 */ }
+      return
+    }
+    highlightBySourceRef.current.set(source, fc)
+    highlightSourceRef.current = source
+    sqlHighlightRef.current = fc
+    if (!m) return
+    const displayed = isGcj02Ref.current ? transformGeoJsonCoords(fc, wgs84ToGcj02) : fc
+    try { setSqlStudioHighlight(m, displayed) } catch { /* 样式未就绪：忽略 */ }
+    if (opts?.fit) {
+      try { fitToGeoJSON(m, displayed) } catch { /* 忽略 */ }
+    }
+  }
+  /** 注入 SQL Studio 的地图桥接：视口、高亮、WMS 点查拾取、状态刷新（GCJ-02 转换在此处理）。 / Bridge injected into SQL Studio (viewport, highlight, WMS pick, state refresh; GCJ-02 transforms live here). */
+  const [sqlStudioBridge] = useState<SqlStudioBridge>(() => ({
+    getViewport: () => {
+      const m = mapRef.current
+      if (!m) {
+        return {
+          bboxWgs84: [-180, -85, 180, 85],
+          bbox3857: [-WEBMERCATOR_HALF, -WEBMERCATOR_HALF, WEBMERCATOR_HALF, WEBMERCATOR_HALF],
+          zoom: 2,
+          sizePx: { width: 1024, height: 768 },
+        }
+      }
+      return mapViewportSnapshot(m, isGcj02Ref.current)
+    },
+    highlight: (fc, opts) => {
+      const source = opts?.source ?? 'sql-studio'
+      applyMapHighlight(fc && fc.features.length > 0 ? fc : null, { ...(opts ?? {}), source })
+    },
+    startWmsPick: (onPick) => {
+      wmsPickRef.current = onPick
+      const m = mapRef.current
+      if (m) {
+        try { m.getCanvas().style.cursor = 'crosshair' } catch { /* 忽略 */ }
+      }
+    },
+    cancelWmsPick: () => {
+      wmsPickRef.current = null
+      const m = mapRef.current
+      if (m) {
+        try { m.getCanvas().style.cursor = '' } catch { /* 忽略 */ }
+      }
+    },
+    refreshState: () => {
+      pollFpRef.current = ''
+      void pollNowRef.current?.()
+    },
+    isGcj02: () => isGcj02Ref.current,
+  }))
+  const openSqlStudio = (opts?: { sql?: string; focusSqlName?: string }, keepDocRequest = false): void => {
+    if (!keepDocRequest) setOpenDocRequest(null)
+    setSqlStudioInitialQuery(opts?.sql)
+    setSqlStudioFocus(opts?.focusSqlName)
+    setSqlStudioMode((prev) => (prev === 'closed' ? 'half' : prev))
+    if (!SqlStudioComp) {
+      void ensure('sqlstudio')
+        .then((m) => {
+          const C = m.SqlStudio as ComponentType<SqlStudioProps> | undefined
+          if (C) setSqlStudioComp(() => C)
+        })
+        .catch((err: unknown) => {
+          console.warn('[webgis] sqlstudio chunk 加载失败', err)
+          setSqlStudioMode('closed')
+          showFileEntryToast('fail', `${tRef.current('studio.loadFailed')}: ${err instanceof Error ? err.message : String(err)}`, 5000)
+        })
+    }
+  }
+  const openSqlStudioRef = useRef<((opts?: { sql?: string; focusSqlName?: string }, keepDocRequest?: boolean) => void) | null>(null)
+  openSqlStudioRef.current = openSqlStudio
+  const closeSqlStudio = (): void => {
+    setSqlStudioMode('closed')
+    setOpenDocRequest(null)
+    wmsPickRef.current = null
+    sqlHighlightRef.current = null
+    highlightBySourceRef.current.clear()
+    highlightSourceRef.current = 'sql-studio'
+    const m = mapRef.current
+    if (m) {
+      try { m.getCanvas().style.cursor = '' } catch { /* 忽略 */ }
+      try { clearSqlStudioHighlight(m) } catch { /* 忽略 */ }
+    }
+  }
+  // 注册跨 chunk 运行时桥（dash 停靠看板 / Studio 工作区文件操作共用）
+  useEffect(() => {
+    const rt = getStudioRuntime()
+    const prevMap = rt.mapBridge
+    const prevPane = rt.paneBridge
+    const mapBridge: StudioMapBridge = {
+      highlight: (geojson, opts) => {
+        const fc = toFeatureCollection(geojson)
+        applyMapHighlight(fc, opts ?? { source: 'sql-studio' })
+      },
+      fit: (geojson) => {
+        const fc = toFeatureCollection(geojson)
+        const m = mapRef.current
+        if (!fc || !m) return
+        const displayed = isGcj02Ref.current ? transformGeoJsonCoords(fc, wgs84ToGcj02) : fc
+        try { fitToGeoJSON(m, displayed) } catch { /* 忽略 */ }
+      },
+      openStudioDoc: (req) => {
+        openDocSeqRef.current += 1
+        const seq = Math.max(openDocSeqRef.current, req.seq > 0 ? req.seq : 0)
+        openDocSeqRef.current = seq
+        setOpenDocRequest({ ...req, seq })
+        openSqlStudioRef.current?.(undefined, true)
+      },
+      getViewport: (): StudioViewport | undefined => {
+        const m = mapRef.current
+        if (!m) return undefined
+        const snap = mapViewportSnapshot(m, isGcj02Ref.current)
+        return { bbox: snap.bboxWgs84, zoom: snap.zoom, sizePx: snap.sizePx }
+      },
+    }
+    const paneBridge: StudioPaneBridge = {
+      openDashboardPane: (filePath, opts) => {
+        void (async () => {
+          try {
+            const res = await fetch(sessionUrl(sessionRef.current, '/webgis/html-pane/open'), {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                path: filePath,
+                ...(opts?.title ? { title: opts.title } : {}),
+                ...(sessionCwd ? { clientCwd: sessionCwd } : {}),
+                workspaceOnly: true,
+              }),
+            })
+            const body = (await res.json().catch(() => ({}))) as {
+              ok?: boolean
+              message?: string
+              pane?: ServerHtmlPaneEntry
+              panes?: ServerHtmlPaneEntry[]
+              focusId?: string | null
+              seq?: number
+            }
+            if (!res.ok || body.ok === false) {
+              throw new Error(typeof body.message === 'string' ? body.message : `HTTP ${res.status}`)
+            }
+            const panes = Array.isArray(body.panes) ? body.panes : undefined
+            if (body.pane) {
+              iframePanesStore.addOrFocusServerPane(body.pane, {
+                ...(panes ? { panes } : {}),
+                ...(typeof body.seq === 'number' ? { seq: body.seq } : {}),
+                focus: true,
+              })
+            } else if (panes) {
+              iframePanesStore.syncFromServer(panes, typeof body.seq === 'number' ? body.seq : Date.now(), body.focusId ?? null)
+            }
+            iframePanesStore.openPanel()
+          } catch (err) {
+            showFileEntryToast(
+              'fail',
+              tRef.current('studio.panePushFailed').replace('{msg}', err instanceof Error ? err.message : String(err)),
+              4500,
+            )
+          }
+        })()
+      },
+      refreshPaneByPath: (filePath) => {
+        getStudioRuntime().bus.emit('doc:externalChanged', { filePath })
+      },
+    }
+    rt.mapBridge = mapBridge
+    rt.paneBridge = paneBridge
+    return () => {
+      if (rt.mapBridge === mapBridge) rt.mapBridge = prevMap
+      if (rt.paneBridge === paneBridge) rt.paneBridge = prevPane
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, sessionCwd])
+
   const stBaseTileUrlRef = useRef('')
   /** 天地图密钥（/webgis/state 下发）：底图切换填 {tk}、切换器决定天地图条目可用性。 / Tianditu key (pushed by /webgis/state): fills {tk} for basemap switching and determines Tianditu entry availability. */
   const stTiandituKeyRef = useRef('')
@@ -615,6 +919,18 @@ export function MapView({
     //   空点击   → 落图钉标记关注点 + 记录 pick（供 AI 引用坐标） / empty click -> drop a pin marking the point of interest + record pick (for AI to reference the coordinate)
     // 截图红点 = 关注位置（点击处或图框中心），始终合成在截图里（与 DOM 图钉无关）。 / Screenshot red dot = focus location (click point or map-frame center), always composited into the screenshot (independent of DOM pins).
     map.on('click', (e) => {
+      // SQL Studio WMS 点查激活：本次点击只作为拾取点，不弹属性/不落图钉。 / SQL Studio WMS pick active: consume click as pick only.
+      const wmsPick = wmsPickRef.current
+      if (wmsPick) {
+        wmsPickRef.current = null
+        try { map.getCanvas().style.cursor = '' } catch { /* 忽略 */ }
+        try {
+          wmsPick(wmsPickPayload(map, isGcj02Ref.current, e.point))
+        } catch (err) {
+          console.warn('[MapView] WMS 点查拾取失败', err)
+        }
+        return
+      }
       // 测量激活：左键加点/点回起点闭合（细节见 use-map-measure）。 / Measure active: left-click adds vertices / clicking the start closes the ring (details in use-map-measure).
       if (measure.onMapClick(map, e)) return
       // 绘图工具条激活时（点/线/面/贝塞尔/选择）：点击让位给 terradraw，不做属性查询/落图钉/pick。 / While the drawing toolbar is active (point/line/polygon/bezier/select): clicks go to terradraw; no attribute query, pin, or pick.
@@ -837,10 +1153,74 @@ export function MapView({
       let topPayload: FeaturePayload | null = null
       let topGeometry: unknown = null
       const payloads: FeaturePayload[] = []
+      // 本地矢量瓦片拾取：识别 gis-*-vt-* 渲染层，按 sourceLayer + id（无 id 时属性摘要）去重，
+      // 弹属性浮窗 + 高亮 + recordPick 上报（selectable === false 跳过）。
+      // Local vector-tile picking: match gis-*-vt-* render layers, dedupe by sourceLayer + id (or property digest fallback),
+      // show popup + highlight + recordPick (skipped when selectable === false).
+      {
+        const vtLayerRe = /^gis-(.+)-vt-/
+        const isVtHit = (f: MapGeoJSONFeature): boolean => {
+          const lid = vtLayerRe.exec(f.layer.id)?.[1]
+          if (!lid || isSelectionLayerId(f.layer.id)) return false
+          const summary = lastLayersRef.current.find((l) => l.id === lid)
+          if (!summary || summary.mode !== 'tile' || summary.tile?.tileKind !== 'vector' || summary.selectable === false) return false
+          const slId = typeof (f as MapGeoJSONFeature & { sourceLayer?: string }).sourceLayer === 'string'
+            ? (f as MapGeoJSONFeature & { sourceLayer?: string }).sourceLayer!
+            : (typeof f.properties?.__sourceLayer === 'string' ? String(f.properties.__sourceLayer) : '')
+          const sl = (summary.tile.sublayers ?? []).find((x) => x.id === slId)
+          if (sl && sl.visible === false) return false
+          return true
+        }
+        let vtHits = map.queryRenderedFeatures(e.point).filter(isVtHit)
+        if (vtHits.length === 0) {
+          const tol = PICK_TOLERANCE_PX
+          vtHits = map.queryRenderedFeatures([
+            [e.point.x - tol, e.point.y - tol],
+            [e.point.x + tol, e.point.y + tol],
+          ]).filter(isVtHit)
+        }
+        if (vtHits.length > 0) {
+          const seenVt = new Set<string>()
+          const vtPayloads: FeaturePayload[] = []
+          let topFeature: MapGeoJSONFeature | null = null
+          for (const f of vtHits.slice(0, 30)) {
+            const lid = vtLayerRe.exec(f.layer.id)?.[1]
+            if (!lid) continue
+            const summary = lastLayersRef.current.find((l) => l.id === lid)
+            if (!summary || !summary.tile) continue
+            const sourceLayer = typeof (f as MapGeoJSONFeature & { sourceLayer?: string }).sourceLayer === 'string'
+              ? (f as MapGeoJSONFeature & { sourceLayer?: string }).sourceLayer!
+              : (typeof f.properties?.__sourceLayer === 'string' ? String(f.properties.__sourceLayer) : '')
+            const props: Record<string, unknown> = { ...(f.properties ?? {}) }
+            if (sourceLayer) props.__sourceLayer = sourceLayer
+            const dedupeKey = `${sourceLayer}:${f.id ?? JSON.stringify(props)}`
+            if (seenVt.has(dedupeKey)) continue
+            seenVt.add(dedupeKey)
+            const payload: FeaturePayload = {
+              id: f.id ?? null,
+              layer: sourceLayer || summary.name || lid,
+              source: summary.tile.provider,
+              geometryType: f.geometry?.type ?? null,
+              properties: props,
+            }
+            vtPayloads.push(payload)
+            if (!topFeature) topFeature = f
+          }
+          if (vtPayloads.length > 0 && topFeature) {
+            markerRef.current?.remove()
+            markerRef.current = null
+            closePopup()
+            showFeaturePopup(vtPayloads[0]!, e.lngLat)
+            setMapSelection(map, topFeature.geometry ?? null)
+            recordPick(map, wgsLng, wgsLat, vtPayloads, undefined, sessionRef.current, true, [lng, lat])
+            return
+          }
+        }
+      }
       // 可拾取：排除聚合圈自身（聚合已在上面处理）与点击高亮层（它被置顶且 properties 为空， / Pickable: exclude cluster circles (handled above) and the click-highlight layer (it is on top with empty properties,
       // 会抢走 topPayload → 表现为「同一要素第二次点选提示无属性字段」）。 / so it would steal topPayload -> manifesting as "second click on the same feature reports no attribute fields").
       const usable = (f: MapGeoJSONFeature): boolean =>
-        f.properties?.cluster_id == null && !isSelectionLayerId(f.layer.id)
+        f.properties?.cluster_id == null && !isSelectionLayerId(f.layer.id) && !/^gis-.+-vt-/.test(f.layer.id) && !(typeof f.source === 'string' && f.source.endsWith('-tile-src'))
       // 先精确命中（保持"取最上层"的常规语义）；落空再扩成一个方框重查。 / Exact hit first (preserving the usual topmost semantics); on miss, expand to a box and retry.
       // maplibre 的 queryRenderedFeatures(point) 是逐像素命中：1px 宽的线、半径 2px 的圆点 / MapLibre queryRenderedFeatures(point) is per-pixel: 1px-wide lines and 2px-radius points
       // 几乎点不上 —— 这不是用户手抖，是没有容差。 / are nearly impossible to click — not user error, there is simply no tolerance.
@@ -1020,6 +1400,8 @@ export function MapView({
     setTripsSnap(null)
     setRightDrawer(null)
     setBottomDrawerOpen(false)
+    setCompareState(null)
+    setCompareModalOpen(false)
     clearMapSelState({ resetMode: true })
     const m = mapRef.current
     if (m) {
@@ -1028,6 +1410,75 @@ export function MapView({
     deckRef.current?.clearSelection()
     void pollNowRef.current?.()
   }, [sessionId, clearMapSelState])
+
+  // 卷帘对比期间图层被删除/变为不支持类型：实时从对比集合移除并提示 / Prune removed or unsupported compare layers in real time
+  useEffect(() => {
+    if (!compareState) return
+    const leftIds = pruneCompareIds(layers, compareState.leftIds)
+    const rightIds = pruneCompareIds(layers, compareState.rightIds)
+    if (leftIds.length === compareState.leftIds.length && rightIds.length === compareState.rightIds.length) return
+    if (leftIds.length === 0 && rightIds.length === 0) {
+      setCompareState(null)
+      setCompareModalOpen(false)
+      showFileEntryToast('fail', tRef.current('compare.bothEmpty'), 5000)
+      return
+    }
+    setCompareState({ ...compareState, leftIds, rightIds })
+    showFileEntryToast('ok', tRef.current('compare.layerRemoved'), 4500)
+  }, [layers, compareState])
+
+  /** 应用卷帘对比选择：首次进入时清理会与对比冲突的交互态并记录当前相机。 / Apply compare selection; entering clears conflicting tools and snapshots camera. */
+  const applyCompareSelection = (value: CompareSelectionValue): void => {
+    const leftIds = pruneCompareIds(layers, value.leftIds)
+    const rightIds = pruneCompareIds(layers, value.rightIds)
+    if (leftIds.length === 0 || rightIds.length === 0) return
+    setCompareModalOpen(false)
+    if (!compareState) {
+      if (measure.measuring) measure.toggle()
+      mapSel.setMode('pan')
+      setBottomDrawerOpen(false)
+      setAttrSelectOpen(false)
+      popupRef.current?.remove()
+      popupRef.current = null
+      markerRef.current?.remove()
+      markerRef.current = null
+      mapSel.clearSelection({ resetMode: true })
+      const map = mapRef.current
+      if (map) {
+        try { clearMapSelection(map) } catch { /* ignore */ }
+      }
+      deckRef.current?.clearSelection()
+      const c = map?.getCenter()
+      const initialView: CompareInitialView = {
+        center: c ? [c.lng, c.lat] : [0, 0],
+        zoom: map?.getZoom() ?? 2,
+        bearing: map?.getBearing() ?? 0,
+        pitch: map?.getPitch() ?? 0,
+      }
+      setCompareState({ leftIds, rightIds, showBasemap: value.showBasemap, initialView })
+    } else {
+      setCompareState({ ...compareState, leftIds, rightIds, showBasemap: value.showBasemap })
+    }
+  }
+
+  const exitCompare = (): void => {
+    setCompareState(null)
+    setCompareModalOpen(false)
+    const map = mapRef.current
+    if (map) {
+      window.requestAnimationFrame(() => {
+        try { map.resize(); map.triggerRepaint() } catch { /* ignore */ }
+      })
+    }
+  }
+
+  const syncMainMapCamera = useCallback((view: CompareInitialView): void => {
+    const map = mapRef.current
+    if (!map) return
+    try {
+      map.jumpTo({ center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch })
+    } catch { /* ignore */ }
+  }, [])
 
   /** 把当前持久选中集同步渲染到 MapLibre（gis-sel-*）与 Deck.gl（gis-sel-polygon/line/point）。 / Render the current persistent selection on MapLibre (gis-sel-*) and Deck.gl (gis-sel-polygon/line/point). */
   const syncSelectionHighlight = useCallback((): void => {
@@ -1126,6 +1577,7 @@ export function MapView({
     const prevGcj = isGcj02Ref.current
     const nextGcj = isGcj02Basemap(def, stBaseTileUrlRef.current)
     isGcj02Ref.current = nextGcj
+    if (!nextGcj) warnedTile3dGcjRef.current = false
     ;(window as unknown as Record<string, unknown>).__webgisBasemapCrs = nextGcj ? 'GCJ02' : 'WGS84'
     setBaseMap(def)
     if (opts?.syncToServer) {
@@ -1306,6 +1758,9 @@ export function MapView({
     // 2) MapLibre 渲染层拾取（仅限用户数据层，过滤底图矢量要素、聚合圈与高亮层） / 2) MapLibre render-layer picking (user data layers only; filters out basemap vector features, cluster circles, and highlight layers)
     const resolveLayerAndRow = (f: MapGeoJSONFeature): { layerId: string; rowIndex: number } | null => {
       if (f.properties?.cluster_id != null || isSelectionLayerId(f.layer.id)) return null
+      // 本地瓦片层（矢量瓦片渲染层 / 瓦片 source）没有全局要素行号，不参与点选 / Tile layers (vt render layers / tile sources) have no global row ids; exclude from point selection
+      if (/^gis-.+-vt-/.test(f.layer.id)) return null
+      if (typeof f.source === 'string' && f.source.endsWith('-tile-src')) return null
       const propLayer = typeof f.properties?.[RENDER_LAYER_KEY] === 'string' ? (f.properties[RENDER_LAYER_KEY] as string) : null
       const srcLayer = f.source === 'data'
         ? 'dataset'
@@ -1393,7 +1848,7 @@ export function MapView({
   const handleSpatialDragEnd = async (result: SpatialDragResult): Promise<void> => {
     const map = mapRef.current
     if (!map) return
-    const visibleLayers = lastLayersRef.current.filter((l) => l.visible)
+    const visibleLayers = lastLayersRef.current.filter((l) => l.visible && l.mode !== 'tile')
     if (visibleLayers.length === 0) return
 
     // 将地图当前坐标系下的选择多边形统一归一到 WGS-84 / Normalize the selection polygon from the map's current CRS to WGS-84
@@ -1416,6 +1871,8 @@ export function MapView({
       const rendered = map.queryRenderedFeatures(result.screenBbox)
       for (const f of rendered) {
         if (f.properties?.cluster_id != null || isSelectionLayerId(f.layer.id)) continue
+        if (/^gis-.+-vt-/.test(f.layer.id)) continue
+        if (typeof f.source === 'string' && f.source.endsWith('-tile-src')) continue
         const propLayer = typeof f.properties?.[RENDER_LAYER_KEY] === 'string' ? (f.properties[RENDER_LAYER_KEY] as string) : null
         const srcLayer = f.source === 'data'
           ? 'dataset'
@@ -1714,7 +2171,18 @@ export function MapView({
 
     // 换底图（setStyle）后：样式 load 时把数据图层补挂回来——data-points、叠加服务、结果图层。 / After a basemap switch (setStyle): on style load, reattach data layers — data-points, overlay services, and result layers.
     const mountMap = mapRef.current
-    if (mountMap) mountMap.on('style.load', () => { void rebuildAfterStyleLoad(mountMap) })
+    if (mountMap) {
+      mountMap.on('style.load', () => {
+        void rebuildAfterStyleLoad(mountMap).then(() => {
+          const hl = sqlHighlightRef.current
+          if (!hl) return
+          try {
+            const displayed = isGcj02Ref.current ? transformGeoJsonCoords(hl, wgs84ToGcj02) : hl
+            setSqlStudioHighlight(mountMap, displayed)
+          } catch { /* 样式未就绪：忽略 */ }
+        })
+      })
+    }
     // ⚠️ 底图切换的 setStyle 已统一带 { diff: false } 强制整样式重建（见 applyBaseMap），会触发 style.load。 / ⚠️ Basemap switch setStyle always uses { diff: false } to force a full style rebuild (see applyBaseMap), which fires style.load.
     // 兜底：万一有别的路径以 diff 方式换样式（diff 不触发 style.load 且可能丢自定义层/源）， / Fallback: if some other path switches styles with diff (diff does not fire style.load and may drop custom layers/sources),
     // styledata 触发时若我们的 data-points 层被清掉且本地还有图层记录，强制重建。 / then on styledata, if our data-points layer was removed and local layer records remain, force a rebuild.
@@ -1891,16 +2359,17 @@ export function MapView({
           await syncLayers(map, st.layers)
           // 按需加载与同步 Tile3DLayer（仅存在 tile3d 图层时才拉取 assets/tile3d.js） / Lazily load and sync Tile3DLayer (fetch assets/tile3d.js only when a tile3d layer exists)
           const hasTile3D = st.layers.some((l) => l.mode === 'tile3d')
+          const hasLocalTile = st.layers.some((l) => l.mode === 'tile')
           if (hasTile3D) {
             const ctrl = await ensureTile3DForMap(map)
             ctrl?.setKeys(tile3dKeysRef.current)
             ctrl?.sync(st.layers)
-            if (isGcj02Ref.current && !warnedTile3dGcjRef.current) {
-              warnedTile3dGcjRef.current = true
-              showFileEntryToast('ok', tRef.current('tile3d.gcj02Warn'), 6500)
-            }
           } else if (tile3dRef.current) {
             tile3dRef.current.sync([])
+          }
+          if (isGcj02Ref.current && (hasTile3D || hasLocalTile) && !warnedTile3dGcjRef.current) {
+            warnedTile3dGcjRef.current = true
+            showFileEntryToast('ok', tRef.current('tile3d.gcj02Warn'), 6500)
           }
           lastLayersRef.current = st.layers
           setLayers(st.layers)
@@ -2032,12 +2501,33 @@ export function MapView({
   const hasIframeDock = hasIframePanel && !iframeSnap.collapsed
   const mapViewClass = `${styles.mapView} ${
     iframeSnap.dock === 'bottom' ? styles.mapViewSplitBottom : styles.mapViewSplitRight
-  }`
+  }${sqlStudioMode === 'half' ? ` ${styles.mapViewStudioHalf ?? ''}` : ''}`
 
   return (
     <div className={mapViewClass}>
-      <div className={styles.mapStage}>
-      <div ref={containerRef} className={styles.mapViewCanvas} />
+      <div className={`${styles.mapStage}${sqlStudioMode === 'half' ? ` ${styles.mapStageStudioHalf ?? ''}` : ''}`}>
+      <div
+        ref={containerRef}
+        className={`${styles.mapViewCanvas}${compareState ? ` ${styles.mapViewCanvasHidden}` : ''}`}
+      />
+      {compareState && (
+        <CompareView
+          sessionId={sessionId}
+          layers={layers}
+          leftIds={compareState.leftIds}
+          rightIds={compareState.rightIds}
+          showBasemap={compareState.showBasemap}
+          baseMap={baseMap}
+          baseTileUrl={hostBaseTileUrl}
+          tiandituKey={tiandituKey}
+          initialView={compareState.initialView}
+          t={t}
+          onEditSelection={() => setCompareModalOpen(true)}
+          onExit={exitCompare}
+          onToggleBasemap={(show) => setCompareState((prev) => (prev ? { ...prev, showBasemap: show } : prev))}
+          onCameraSync={syncMainMapCamera}
+        />
+      )}
       <div
         className={styles.mapBottomLeft}
         style={bottomDrawerOpen ? { bottom: 248, transition: 'bottom 0.16s ease' } : { transition: 'bottom 0.16s ease' }}
@@ -2072,6 +2562,8 @@ export function MapView({
           setAttrSelectLayerId(bottomLayerId)
           setAttrSelectOpen(true)
         }}
+        onOpenCompare={() => setCompareModalOpen(true)}
+        onExportSelected={openExportFeatures}
         onToggleMeasure={() => {
           if (!measure.measuring) mapSel.setMode('pan')
           measure.toggle()
@@ -2134,7 +2626,7 @@ export function MapView({
           </div>
         )
       )}
-      {viewInfo && (viewEditor || mapSize.w === 0 || mapSize.w >= 420) && (viewEditor ? (
+      {!compareState && viewInfo && (viewEditor || mapSize.w === 0 || mapSize.w >= 420) && (viewEditor ? (
         <div
           className={styles.mapViewportInfo}
           style={bottomDrawerOpen ? { bottom: 242, transition: 'bottom 0.16s ease' } : { transition: 'bottom 0.16s ease' }}
@@ -2229,13 +2721,13 @@ export function MapView({
           if (active) mapSel.setMode('pan')
         }}
         onExportMap={() => openExport(null)}
-        onExportFeatures={openExportFeatures}
         onAskProjectImportMode={onAskProjectImportMode}
         onZoomToTile3D={handleZoomToTile3D}
         onRefreshState={() => {
           pollFpRef.current = ''
           void pollNowRef.current?.()
         }}
+        onOpenSqlStudio={(layerId) => openSqlStudio(layerId ? { focusSqlName: layerId } : undefined)}
       />
       {tripsSnap && (
         <TripsPlaybackBar
@@ -2260,6 +2752,16 @@ export function MapView({
         t={t}
         onClose={() => setAttrSelectOpen(false)}
         onApplied={handleAttrSelectApplied}
+      />
+      <CompareLayersModal
+        open={compareModalOpen}
+        layers={layers}
+        initialLeftIds={compareState?.leftIds}
+        initialRightIds={compareState?.rightIds}
+        initialShowBasemap={compareState?.showBasemap ?? true}
+        t={t}
+        onClose={() => setCompareModalOpen(false)}
+        onApply={applyCompareSelection}
       />
       <SelectionBottomDrawer
         open={bottomDrawerOpen}
@@ -2330,6 +2832,35 @@ export function MapView({
         <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />
       )}
       </div>
+      {sqlStudioMode !== 'closed' && (
+        SqlStudioComp ? (
+          <SqlStudioComp
+            sessionId={sessionId}
+            t={t}
+            mode={sqlStudioMode}
+            bridge={sqlStudioBridge}
+            heightPx={sqlStudioHeight}
+            onHeightChange={(px) => {
+              const total = (mapSize.h || 0) + sqlStudioHeight
+              const max = Math.max(220, total - 150)
+              setSqlStudioHeight(Math.max(200, Math.min(px, max)))
+            }}
+            onToggleFull={() => setSqlStudioMode((m) => (m === 'full' ? 'half' : 'full'))}
+            onClose={closeSqlStudio}
+            initialQuery={sqlStudioInitialQuery}
+            focusSqlName={sqlStudioFocus}
+            openDocRequest={openDocRequest}
+            sessionCwd={sessionCwd}
+          />
+        ) : (
+          <div
+            className={styles.sqlStudioLoading ?? ''}
+            style={sqlStudioMode === 'full' ? undefined : { height: sqlStudioHeight }}
+          >
+            {t('studio.loading')}
+          </div>
+        )
+      )}
       {hasIframeDock && (
         <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />
       )}

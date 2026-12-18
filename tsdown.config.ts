@@ -369,6 +369,24 @@ const configs: UserConfig[] = [
     outFile: 'export.js',
     id: `${PLUGIN_ID}/export`,
   }),
+  // SQL Studio 懒 chunk（含 CodeMirror 6 编辑器，完整内联，绝不进入 shell lib/client.js）
+  // SQL Studio lazy chunk (includes CodeMirror 6 editor, fully inlined, never in shell lib/client.js)
+  makeClientConfig({
+    name: `${PLUGIN_ID}/sqlstudio`,
+    entry: { sqlstudio: 'lib/client/chunks/sqlstudio.js' },
+    outDir: 'assets',
+    outFile: 'sqlstudio.js',
+    id: `${PLUGIN_ID}/sqlstudio`,
+  }),
+  // 看板懒 chunk（停靠面板看板：纯 React + studio-docs，不含 CodeMirror；源码编辑按需 ensure('sqlstudio')）
+  // Dashboard lazy chunk (dock dashboard pane: pure React + studio-docs, no CodeMirror; source mode lazy-loads sqlstudio)
+  makeClientConfig({
+    name: `${PLUGIN_ID}/dash`,
+    entry: { dash: 'lib/client/chunks/dash.js' },
+    outDir: 'assets',
+    outFile: 'dash.js',
+    id: `${PLUGIN_ID}/dash`,
+  }),
 ]
 
 export default configs

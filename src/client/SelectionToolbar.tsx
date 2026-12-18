@@ -61,6 +61,8 @@ export interface SelectionToolbarProps {
   onSpatialDragEnd: (result: SpatialDragResult) => void
   onOpenAttrSelect: () => void
   onToggleMeasure?: () => void
+  onOpenCompare?: () => void
+  onExportSelected?: () => void
   onClearSelection: () => void
   onZoomToSelection: () => void
   onToggleBottomDrawer?: () => void
@@ -172,12 +174,44 @@ function MeasureIcon(): JSX.Element {
   )
 }
 
+/** 卷帘对比图标：左右分割对比 / Swipe compare icon: split sides */
+function CompareIcon(): JSX.Element {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4.5" width="18" height="15" rx="2" fill="rgba(59,130,246,0.14)" />
+      <path d="M12 3v18" strokeDasharray="2.5 2" />
+      <path d="m8.2 10 2 2-2 2M15.8 10l-2 2 2 2" />
+    </svg>
+  )
+}
+
 function ClearSelectIcon(): JSX.Element {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <rect x="3.5" y="4" width="13.5" height="13.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2.2" />
       <circle cx="17.2" cy="17.2" r="4.6" fill="#ef4444" />
       <path d="m15.4 15.4 3.6 3.6m0-3.6-3.6 3.6" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 「所选要素」工具图标（虚线框 + 勾选） / "Selected features" tool icon (dashed box with check) */
+function SelectedFeaturesIcon(): JSX.Element {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3.5" y="4" width="17" height="16" rx="2.5" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2" fill="rgba(59,130,246,0.14)" />
+      <path d="m8 12.2 2.6 2.6L16.2 9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 导出要素小图标（下载箭头） / Export features mini icon (download arrow) */
+function ExportSmallIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 4v10" />
+      <path d="m8 10.5 4 4 4-4" />
+      <path d="M5 19h14" />
     </svg>
   )
 }
@@ -231,6 +265,8 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     onSpatialDragEnd,
     onOpenAttrSelect,
     onToggleMeasure,
+    onOpenCompare,
+    onExportSelected,
     onClearSelection,
     onZoomToSelection,
     onToggleBottomDrawer,
@@ -243,6 +279,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
   /** 展开动画完成后开启 overflow:visible，防止右侧空间选择子菜单被裁切。 / Enable overflow:visible after expand animation finishes so right spatial flyout is not clipped. */
   const [overflowVisible, setOverflowVisible] = useState(false)
   const [flyoutOpen, setFlyoutOpen] = useState(false)
+  const [selectedFlyoutOpen, setSelectedFlyoutOpen] = useState(false)
   const [drag, setDrag] = useState<DragState | null>(null)
   const [tipNaturalW, setTipNaturalW] = useState(0)
   const [tipPeekOpen, setTipPeekOpen] = useState(false)
@@ -263,6 +300,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     setExpanded(false)
     setOverflowVisible(false)
     setFlyoutOpen(false)
+    setSelectedFlyoutOpen(false)
   }, [sessionId])
 
   // 展开动画结束后才允许子菜单溢出，收起瞬间立刻切回 overflow:hidden 并关子菜单 / Allow flyout overflow only after expand animation finishes; revert to overflow:hidden immediately on collapse
@@ -270,6 +308,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
     if (!expanded) {
       setOverflowVisible(false)
       setFlyoutOpen(false)
+      setSelectedFlyoutOpen(false)
       return
     }
     const timer = window.setTimeout(() => setOverflowVisible(true), 240)
@@ -487,6 +526,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
 
   const openFlyout = (): void => {
     if (!expanded) return
+    setSelectedFlyoutOpen(false)
     if (flyoutTimerRef.current != null) {
       window.clearTimeout(flyoutTimerRef.current)
       flyoutTimerRef.current = null
@@ -604,6 +644,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           tabIndex={expanded ? 0 : -1}
           onClick={() => {
             setFlyoutOpen(false)
+            setSelectedFlyoutOpen(false)
             if (measuring) onToggleMeasure?.()
             onModeChange('pan')
           }}
@@ -626,6 +667,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
             aria-label={isEn ? 'Spatial Select' : '空间选择'}
             tabIndex={expanded ? 0 : -1}
             onClick={() => {
+              setSelectedFlyoutOpen(false)
               if (!isSpatialActive) {
                 onModeChange(lastSpatialMode)
               } else {
@@ -668,6 +710,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           tabIndex={expanded ? 0 : -1}
           onClick={() => {
             setFlyoutOpen(false)
+            setSelectedFlyoutOpen(false)
             onOpenAttrSelect()
           }}
         >
@@ -684,6 +727,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
             tabIndex={expanded ? 0 : -1}
             onClick={() => {
               setFlyoutOpen(false)
+              setSelectedFlyoutOpen(false)
               onToggleMeasure()
             }}
           >
@@ -691,27 +735,88 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           </button>
         )}
 
+        {/* 卷帘对比（左右分屏对比两个/多组图层） / Swipe compare (split-compare two/multiple layer sets) */}
+        {onOpenCompare && (
+          <button
+            type="button"
+            className={styles.ctrlBtn}
+            title={t?.('compare.toolbarTip') ?? (isEn ? 'Swipe compare: choose left and right layers' : '卷帘对比：选择左右图层并排查看')}
+            aria-label={t?.('compare.title') ?? (isEn ? 'Swipe Compare' : '卷帘对比')}
+            tabIndex={expanded ? 0 : -1}
+            onClick={() => {
+              setFlyoutOpen(false)
+              setSelectedFlyoutOpen(false)
+              setExpanded(false)
+              onOpenCompare()
+            }}
+          >
+            <CompareIcon />
+          </button>
+        )}
+
         <div className={styles.ctrlDivider} />
 
-        {/* 清空选择（清空所有选中要素并复位为默认平移） / Clear Selection (clears all selected features and returns to default pan) */}
-        <button
-          type="button"
-          className={`${styles.ctrlBtn} ${styles.ctrlBtnDanger}`}
-          title={isEn
-            ? 'Clear Selection & Return to Pan'
-            : (totalSelected > 0
-              ? `清空选择（当前已选 ${totalSelected} 项，清空后恢复平移）`
-              : '清空选择并恢复平移')}
-          aria-label={isEn ? 'Clear Selection' : '清空选择'}
-          tabIndex={expanded ? 0 : -1}
-          onClick={() => {
-            setFlyoutOpen(false)
-            onClearSelection()
-          }}
+        {/* 所选要素（点击展开二级菜单：清空选中 / 导出要素） / Selected features (click opens submenu: Clear selection / Export features) */}
+        <div
+          className={styles.spatialAnchor}
+          onMouseLeave={() => setSelectedFlyoutOpen(false)}
         >
-          <ClearSelectIcon />
-          {totalSelected > 0 && <span className={styles.ctrlBadge}>{badgeText}</span>}
-        </button>
+          <button
+            type="button"
+            className={`${styles.ctrlBtn}${selectedFlyoutOpen || totalSelected > 0 ? ` ${styles.ctrlBtnActive}` : ''}`}
+            title={t?.('toolbar.selectedFeaturesTip') ?? (isEn ? 'Selected features: clear selection or export features' : '所选要素：清空选中或导出要素')}
+            aria-label={t?.('toolbar.selectedFeatures') ?? (isEn ? 'Selected Features' : '所选要素')}
+            aria-haspopup="menu"
+            aria-expanded={selectedFlyoutOpen}
+            tabIndex={expanded ? 0 : -1}
+            onClick={() => {
+              setFlyoutOpen(false)
+              setSelectedFlyoutOpen((v) => !v)
+            }}
+          >
+            <SelectedFeaturesIcon />
+            <span className={styles.ctrlCornerArrow} aria-hidden="true" />
+            {totalSelected > 0 && <span className={styles.ctrlBadge}>{badgeText}</span>}
+          </button>
+          {expanded && selectedFlyoutOpen && (
+            <div className={styles.spatialFlyout} role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.spatialFlyoutItem}
+                title={isEn ? 'Clear selection and return to pan' : '清空所有选中要素并恢复平移'}
+                onClick={() => {
+                  setSelectedFlyoutOpen(false)
+                  onClearSelection()
+                }}
+              >
+                <ClearSelectIcon />
+                <span>{t?.('toolbar.clearSelection') ?? (isEn ? 'Clear Selection' : '清空选中')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.spatialFlyoutItem}
+                disabled={(totalSelected ?? 0) === 0}
+                style={{
+                  opacity: (totalSelected ?? 0) === 0 ? 0.45 : 1,
+                  cursor: (totalSelected ?? 0) === 0 ? 'default' : 'pointer',
+                }}
+                title={(totalSelected ?? 0) === 0
+                  ? (t?.('layer.exportFeaturesEmpty') ?? (isEn ? 'Select features on the map first' : '请先在地图中选择要素'))
+                  : (t?.('toolbar.exportSelection') ?? (isEn ? 'Export Features' : '导出要素'))}
+                onClick={() => {
+                  if ((totalSelected ?? 0) === 0) return
+                  setSelectedFlyoutOpen(false)
+                  onExportSelected?.()
+                }}
+              >
+                <ExportSmallIcon />
+                <span>{t?.('toolbar.exportSelection') ?? (isEn ? 'Export Features' : '导出要素')}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* 缩放至选中 / Zoom to Selection */}
         <button
@@ -723,6 +828,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
           tabIndex={expanded ? 0 : -1}
           onClick={() => {
             setFlyoutOpen(false)
+            setSelectedFlyoutOpen(false)
             onZoomToSelection()
           }}
         >
@@ -740,6 +846,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
             tabIndex={expanded ? 0 : -1}
             onClick={() => {
               setFlyoutOpen(false)
+              setSelectedFlyoutOpen(false)
               onToggleBottomDrawer()
             }}
           >

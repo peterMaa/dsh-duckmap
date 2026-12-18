@@ -4,9 +4,9 @@
  * DuckDB host engine (lazy `:memory:` initialization + connection/table creation/query/Arrow IPC/sampling).
  * Split from `src/duckdb.ts`; see `./types.js` for types and `./geometry.js` for geometry & row conversion.
  */
-import type { DuckColumn, DuckDbOptions, DuckDbRow, VectorTableInfo } from './types.js'
+import type { DuckColumn, DuckDbOptions, DuckDbRow, VectorMetaInfo, VectorTableInfo } from './types.js'
 import { DUCK_RID, detectGeomColumn, detectGeomFormat, quoteIdent, type SourceCrsInfo } from './geometry.js'
-import { DuckDBInstance, type DuckDBConnection } from '@duckdb/node-api'
+import { DuckDBInstance, DuckDBBlobValue, type DuckDBConnection } from '@duckdb/node-api'
 
 /**
  * DuckDB host 引擎：本地 CSV 的秒级加载 / 筛选 / 列式分析（方案见 D:\dsh webgis\DuckDB实现方案.md）。
@@ -35,17 +35,36 @@ interface TableRef {
 
 /** 大表建表/灌表（read_csv/ST_Read/子集 CTAS）的内部超时：千万级 × 几十列可能远超 30s 默认，放宽到 5 分钟。 / Internal timeout for large table ingestion (`read_csv`/`ST_Read`/subset CTAS): tens of millions of rows x dozens of columns can exceed the 30s default, relaxed to 5 minutes. */
 const INGEST_TIMEOUT_MS = 300_000
+/** spatial 加载失败后的重试间隔：5 分钟。 / Retry interval after a spatial load failure: 5 minutes. */
+export const SPATIAL_RETRY_MS = 5 * 60_000
+/** WKB 表批量插入的列类型。 / Column types for WKB batch tables. */
+export type WkbColumnType = 'VARCHAR' | 'DOUBLE' | 'BIGINT' | 'BOOLEAN'
+/** WKB 表列定义。 / Column definition for WKB batch tables. */
+export interface WkbColumn {
+  name: string
+  type: WkbColumnType
+}
+/** WKB 批量插入行：rid + WKB 字节 + 与列定义顺序一致的值。 / Row for WKB batch insert: rid + WKB bytes + values ordered like the column definitions. */
+export interface WkbBatchRow {
+  rid: number
+  wkb: Uint8Array | null
+  values: unknown[]
+}
 
 export class DuckDbEngine {
   private db: DuckDBInstance | null = null
   private conn: DuckDBConnection | null = null
   private initPromise: Promise<void> | null = null
   private readonly tables = new Map<string, TableRef>()
+  /** SQL Studio 等长生命周期引用方对内存表的 pin（防止 LRU 驱逐）。 / Pins from long-lived holders (e.g. SQL Studio) preventing LRU eviction. */
+  private readonly pins = new Map<string, Set<string>>()
   private seq = 0
   private ingestSeq = 0
-  private readonly opts: Required<DuckDbOptions>
+  private readonly opts: Required<Omit<DuckDbOptions, 'extensionDirectory' | 'spatialExtensionPath'>>
+  private readonly extensionDirectory?: string
+  private readonly spatialExtensionPath?: string
   private spatialLoaded = false
-  private spatialTried = false
+  private spatialFailedAt = 0
   /** Node Neo 尚未提供 Arrow IPC 导出；调用方会回退到 JS 行路径。 / Node Neo does not yet expose Arrow IPC export; callers fall back to the JS row path. */
   private arrowLoaded = false
   private arrowTried = false
@@ -57,6 +76,12 @@ export class DuckDbEngine {
       memoryLimit: opts.memoryLimit ?? '2GB',
       timeoutMs: opts.timeoutMs ?? 30_000,
     }
+    this.extensionDirectory = typeof opts.extensionDirectory === 'string' && opts.extensionDirectory.trim()
+      ? opts.extensionDirectory.trim()
+      : undefined
+    this.spatialExtensionPath = typeof opts.spatialExtensionPath === 'string' && opts.spatialExtensionPath.trim()
+      ? opts.spatialExtensionPath.trim()
+      : undefined
   }
 
   /** 小文件「常规加载」阈值（工具用它决定是否保留内存表）。 / Small-file "standard load" threshold (used by tools to decide whether to retain an in-memory table). */
@@ -93,24 +118,61 @@ export class DuckDbEngine {
     try { await this.conn.run(`SET temp_directory='${tmpDir}'`) } catch { /* 使用 DuckDB 默认目录 / Use DuckDB default directory */ }
     // 内存兜底防 OOM；失败不影响后续（继续尝试真实查询）。 / Memory cap to guard against OOM; ignore failure and proceed with queries.
     try { await this.conn.run(`SET memory_limit='${this.opts.memoryLimit.replace(/'/g, '')}'`) } catch { /* 使用 DuckDB 默认限制 / Use DuckDB default limit */ }
+    // 关闭 DuckDB 的 GeoParquet 自动转换：统一把 WKB 列当 BLOB 读取，既避免 GEOMETRY 类型破坏 wkx 解码，
+    // 也容忍部分工具写出的非 PROJJSON 字符串 CRS（DuckDB 默认会直接拒绝读取）。
+    // Disable DuckDB's automatic GeoParquet conversion so WKB columns stay BLOB (decoded via wkx) and non-PROJJSON CRS strings don't make the file unreadable.
+    try { await this.conn.run('SET enable_geoparquet_conversion = false') } catch { /* 老版本无此设置则忽略 / Ignore on older versions */ }
+    // 可选离线扩展目录：配置后优先从该目录加载扩展（企业离线包）。 / Optional offline extension directory (enterprise offline bundle).
+    if (this.extensionDirectory) {
+      const dir = this.extensionDirectory.replace(/\\/g, '/').replace(/'/g, "''")
+      try { await this.conn.run(`SET extension_directory='${dir}'`) } catch { /* 忽略 / ignore */ }
+    }
   }
 
   /**
-   * 惰性加载 spatial 扩展（`INSTALL spatial` 首次需联网下载，之后本地缓存）。
-   * 离线失败不抛（hasSpatial=false），由调用方决定降级；只试一次。
-   * Lazily load the `spatial` extension (`INSTALL spatial` downloads once online and caches locally thereafter).
-   * Does not throw when offline (`hasSpatial=false`), letting callers degrade gracefully; tried at most once.
+   * 惰性加载 spatial 扩展（离线加固版）：
+   * 1) 配置了 spatialExtensionPath 时 `LOAD 'path'` 优先；
+   * 2) `LOAD spatial`（命中本地缓存，完全离线可用）；
+   * 3) 失败再 `INSTALL spatial; LOAD spatial`（首次联网下载）；
+   * 失败记录时间戳并在 5 分钟内快速返回 false（到期自动重试，不再永久降级）。
+   * Lazily load the `spatial` extension (offline-hardened):
+   * 1) explicit `spatialExtensionPath` via `LOAD 'path'`;
+   * 2) `LOAD spatial` (local cache; works fully offline);
+   * 3) fall back to `INSTALL spatial; LOAD spatial`.
+   * On failure a timestamp is recorded and `false` is returned quickly for 5 minutes (retries after expiry instead of permanent degradation).
    */
   async ensureSpatial(): Promise<boolean> {
     if (this.spatialLoaded) return true
-    if (this.spatialTried) return false
-    this.spatialTried = true
+    if (this.spatialFailedAt && Date.now() - this.spatialFailedAt < SPATIAL_RETRY_MS) return false
+    // 兼容旧版测试/调用方设置的 spatialTried 标志（无时间戳时视为不可用；带失败时间戳时按 5 分钟窗口重试）
+    if ((this as unknown as { spatialTried?: boolean }).spatialTried === true && !this.spatialFailedAt) return false
+    await this.init()
+    if (this.spatialExtensionPath) {
+      const p = this.spatialExtensionPath.replace(/\\/g, '/').replace(/'/g, "''")
+      for (const stmt of [`LOAD '${p}'`, `LOAD spatial FROM '${p.replace(/\/[^/]*$/, '')}'`]) {
+        try {
+          await this.exec(stmt)
+          this.spatialLoaded = true
+          this.spatialFailedAt = 0
+          return true
+        } catch { /* 继续回退 / fall through */ }
+      }
+    }
+    try {
+      await this.exec('LOAD spatial')
+      this.spatialLoaded = true
+      this.spatialFailedAt = 0
+      return true
+    } catch { /* 本地缓存未命中，尝试联网安装 / not cached locally; try installing */ }
     try {
       await this.exec('INSTALL spatial')
       await this.exec('LOAD spatial')
       this.spatialLoaded = true
+      this.spatialFailedAt = 0
       return true
     } catch {
+      this.spatialFailedAt = Date.now()
+      ;(this as unknown as { spatialTried?: boolean }).spatialTried = true
       return false
     }
   }
@@ -143,6 +205,67 @@ export class DuckDbEngine {
   /** 下一个表名（进程内递增，跨会话全局唯一）。 / Generate the next table name (monotonically increasing per process, globally unique across sessions). */
   nextTableName(): string {
     return `duckdb_${++this.seq}`
+  }
+
+  /**
+   * 为 SQL Studio 会话开启独立 `DuckDBConnection`（共享同一 `:memory:` 实例；TEMP 对象随连接隔离并自动清理）。
+   * Open an independent `DuckDBConnection` for a SQL Studio session (shares the same `:memory:` instance; TEMP objects are connection-isolated and auto-cleaned).
+   */
+  async connect(): Promise<DuckDBConnection> {
+    await this.init()
+    return this.db!.connect()
+  }
+
+  /** 当前引擎是否已初始化且存活。 / Whether the engine is initialized and alive. */
+  isRunning(): boolean {
+    return !!this.db && !!this.conn
+  }
+
+  /**
+   * pin 内存表，阻止 LRU 驱逐（SQL Studio 图层引用表时使用）；owner 用于批量解绑。
+   * Pin an in-memory table to prevent LRU eviction (used when SQL Studio layer views reference it); `owner` enables bulk unpin.
+   */
+  pinTable(name: string, owner = 'sql-studio'): void {
+    let owners = this.pins.get(name)
+    if (!owners) {
+      owners = new Set()
+      this.pins.set(name, owners)
+    }
+    owners.add(owner)
+  }
+
+  /** 解除某个 owner（省略则解除全部）对表的 pin；返回该表是否仍被其他 owner pin。 / Release pin(s) for an owner (or all); returns whether the table remains pinned by any other owner. */
+  unpinTable(name: string, owner?: string): boolean {
+    const owners = this.pins.get(name)
+    if (!owners) return false
+    if (owner === undefined) {
+      this.pins.delete(name)
+      return false
+    }
+    owners.delete(owner)
+    if (owners.size === 0) {
+      this.pins.delete(name)
+      return false
+    }
+    return true
+  }
+
+  /** 解除某个 owner 名下的全部 pin（会话销毁时调用）。 / Release all pins held by an owner (called on session disposal). */
+  unpinOwner(owner: string): void {
+    for (const [name, owners] of [...this.pins.entries()]) {
+      owners.delete(owner)
+      if (owners.size === 0) this.pins.delete(name)
+    }
+  }
+
+  /** 表是否被任意 owner pin。 / Whether the table is pinned by any owner. */
+  isPinned(name: string): boolean {
+    return (this.pins.get(name)?.size ?? 0) > 0
+  }
+
+  /** 当前所有被 pin 的表名（诊断/测试用）。 / All currently pinned table names (diagnostics/tests). */
+  pinnedTableNames(): string[] {
+    return [...this.pins.keys()]
   }
 
   /** 当前引擎里还活着的表名（诊断/测试用）。 / List active table names currently tracked by the engine (for diagnostics/tests). */
@@ -315,6 +438,151 @@ export class DuckDbEngine {
   }
 
   /**
+   * 从 Parquet 文件建内存表（DuckDB 内建 read_parquet，不需要 spatial 扩展）。
+   * Create an in-memory table from a Parquet file (DuckDB built-in read_parquet; no spatial needed).
+   */
+  async createTableFromParquet(table: string, path: string): Promise<{ count: number; columns: string[] }> {
+    await this.execTimed(
+      `CREATE TABLE ${table} AS SELECT row_number() OVER () - 1 AS ${DUCK_RID}, * FROM read_parquet(${sqlString(path)})`,
+      INGEST_TIMEOUT_MS,
+    )
+    const info = await this.tableInfo(table)
+    this.tables.set(table, { rows: info.count, lastUsed: Date.now() })
+    await this.evictLru()
+    return info
+  }
+
+  /**
+   * 建一张 WKB 几何 BLOB 表（无 spatial 依赖）：__rid BIGINT + __wkb BLOB + 属性列。
+   * 供 JS 解析器（KML/GPX/TopoJSON/GeoJSONL/FGB/GPKG 回退）大批量流式入库；配合 insertWkbBatch 分批写入。
+   * Create a WKB-blob table (no spatial dependency): `__rid BIGINT + __wkb BLOB + attribute columns`.
+   * Used by JS fallback parsers for large streaming ingestion; fill with `insertWkbBatch`.
+   */
+  async createTableFromWkbRows(table: string, columns: WkbColumn[]): Promise<void> {
+    const defs = [
+      `${DUCK_RID} BIGINT`,
+      '__wkb BLOB',
+      ...columns.map((c) => `${quoteIdent(c.name)} ${c.type}`),
+    ].join(', ')
+    await this.execTimed(`CREATE TABLE ${table} (${defs})`, INGEST_TIMEOUT_MS)
+    this.tables.set(table, { rows: 0, lastUsed: Date.now() })
+    await this.evictLru()
+  }
+
+  /** 向 WKB 表批量插入行（参数化多行 INSERT，每批控制在 4000 个占位符内）。 / Batch-insert rows into a WKB table (parameterized multi-row INSERT capped at 4000 placeholders per batch). */
+  async insertWkbBatch(table: string, columns: WkbColumn[], rows: WkbBatchRow[]): Promise<void> {
+    if (rows.length === 0) return
+    await this.init()
+    const conn = this.conn as DuckDBConnection
+    const width = columns.length + 2
+    const perBatch = Math.max(1, Math.floor(4000 / width))
+    const colSql = [quoteIdent(DUCK_RID), quoteIdent('__wkb'), ...columns.map((c) => quoteIdent(c.name))].join(', ')
+    for (let start = 0; start < rows.length; start += perBatch) {
+      const chunk = rows.slice(start, start + perBatch)
+      const placeholders = chunk.map(() => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ')
+      const sql = `INSERT INTO ${table} (${colSql}) VALUES ${placeholders}`
+      const values: Array<unknown> = []
+      for (const r of chunk) {
+        values.push(r.rid)
+        values.push(r.wkb ? new DuckDBBlobValue(r.wkb) : null)
+        for (let i = 0; i < columns.length; i++) {
+          const v = r.values[i]
+          values.push(v === undefined ? null : v)
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        let done = false
+        const timer = setTimeout(() => {
+          if (done) return
+          done = true
+          reject(new Error(`DuckDB 批量插入超时（>${INGEST_TIMEOUT_MS}ms）：${table}`))
+        }, INGEST_TIMEOUT_MS)
+        void conn.run(sql, values as never).then(() => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve()
+        }, (err: unknown) => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          reject(err)
+        })
+      })
+    }
+    const ref = this.tables.get(table)
+    if (ref) {
+      ref.rows += rows.length
+      ref.lastUsed = Date.now()
+      this.tables.set(table, ref)
+    }
+    await this.evictLru()
+  }
+
+  /**
+   * 用 DuckDB spatial `ST_Read_Meta(path)` 枚举数据源内部图层（driver + layers[name/featureCount/geometryType/fields/crs]）。
+   * spatial 不可用或调用失败返回 null，由调用方走 JS 枚举兜底。
+   * Enumerate layers via spatial `ST_Read_Meta(path)`. Returns null when spatial is unavailable or the call fails, letting callers fall back to JS enumeration.
+   */
+  async inspectVectorLayers(path: string): Promise<VectorMetaInfo | null> {
+    try {
+      if (!(await this.ensureSpatial())) return null
+      const rows = await this.run(`SELECT * FROM ST_Read_Meta(${sqlString(path)})`)
+      const row = rows[0]
+      if (!row) return null
+      const driver = String(row.driver_short_name ?? row.driver_long_name ?? '')
+      const rawLayers = row.layers
+      const list = Array.isArray(rawLayers) ? rawLayers : []
+      const layers: VectorMetaInfo['layers'] = []
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        const o = item as Record<string, unknown>
+        const name = o.name == null ? '' : String(o.name)
+        if (!name) continue
+        const fcRaw = o.feature_count
+        const featureCount = typeof fcRaw === 'number' && Number.isFinite(fcRaw)
+          ? fcRaw
+          : typeof fcRaw === 'bigint'
+            ? Number(fcRaw)
+            : undefined
+        const fieldsRaw = Array.isArray(o.fields) ? o.fields : []
+        const fields = fieldsRaw
+          .map((f) => (typeof f === 'string' ? f : f && typeof f === 'object' ? String((f as Record<string, unknown>).name ?? '') : ''))
+          .filter((s) => s.length > 0)
+        const geoFieldsRaw = Array.isArray(o.geometry_fields) ? o.geometry_fields : []
+        const gf0 = geoFieldsRaw[0] && typeof geoFieldsRaw[0] === 'object' ? geoFieldsRaw[0] as Record<string, unknown> : undefined
+        let geometryType: string | undefined
+        if (gf0) {
+          const gt = gf0.geometry_type ?? gf0.type
+          if (typeof gt === 'string' && gt) geometryType = gt
+        }
+        let crs: string | undefined
+        if (gf0) {
+          const c = gf0.crs
+          if (c && typeof c === 'object') {
+            const co = c as Record<string, unknown>
+            const auth = co.auth_name ?? co.authority
+            const code = co.auth_code ?? co.code
+            if (typeof auth === 'string' && auth.toUpperCase() === 'EPSG' && code != null) crs = `EPSG:${String(code)}`
+            else if (typeof co.name === 'string' && /wgs.*84|4326/i.test(co.name)) crs = 'EPSG:4326'
+            else if (typeof auth === 'string' && auth && code != null) crs = `${auth}:${String(code)}`
+          }
+        }
+        layers.push({
+          name,
+          ...(featureCount !== undefined ? { featureCount } : {}),
+          ...(geometryType ? { geometryType } : {}),
+          ...(fields.length > 0 ? { fields } : {}),
+          ...(crs ? { crs } : {}),
+        })
+      }
+      return { driver, layers }
+    } catch {
+      return null
+    }
+  }
+
+  /**
    * 从本地矢量文件（.shp/.gdb/.gpkg/.kml/.tab/.mif，GDAL 支持）直接建内存表：spatial `ST_Read` 一次扫描，
    * 之后查询走内存表。不再先经 shpjs 把全量要素物化成 JS geojson（超大 .shp 优化路径）。
    * opts.layer：GDB/GPKG 等多图层源可选 GDAL 图层名（duckdb ≥1.4 命名参数 `layer =>`）；找不到该图层抛中文错误。
@@ -484,6 +752,7 @@ export class DuckDbEngine {
   /** 删除表并释放内存。表不存在时静默。 / Drop table and free memory; no-op if the table does not exist. */
   async dropTable(table: string): Promise<void> {
     this.tables.delete(table)
+    this.pins.delete(table)
     if (!this.conn) return
     try {
       await this.exec(`DROP TABLE IF EXISTS ${table}`)
@@ -495,6 +764,7 @@ export class DuckDbEngine {
   /** 关闭引擎（插件卸载/进程退出）。 / Close engine (on plugin unload or process exit). */
   async close(): Promise<void> {
     this.tables.clear()
+    this.pins.clear()
     const conn = this.conn
     const db = this.db
     this.conn = null
@@ -512,6 +782,8 @@ export class DuckDbEngine {
     const order = [...this.tables.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)
     for (const [name, ref] of order) {
       if (total <= this.opts.maxTotalRows) break
+      // 被 pin 的表（如 SQL Studio 正在查询的图层表）不参与 LRU 驱逐 / Pinned tables (e.g. referenced by SQL Studio) are exempt from LRU eviction
+      if (this.isPinned(name)) continue
       await this.dropTable(name)
       total -= ref.rows
     }

@@ -8,7 +8,9 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { BBox, FeatureCollection } from 'geojson'
 import type { Context } from '@deepseek-ai/cordis'
 import type { GisLayer } from '../geo-processing.js'
-import { appendLayer, makeResultLayer, requireLayer } from '../geo-processing.js'
+import { appendLayer, makeResultLayer, requireLayer, summarize, type LayerSummary } from '../geo-processing.js'
+import type { LoadedLayerResult } from '../formats/registry.js'
+import type { TileLayerSpec } from '../tiles/types.js'
 import { duckGeomFamiliesOf } from './sampling.js'
 import { geojsonToWkt } from './filters.js'
 import { duckTableFullBBox, pointLonLatExprOf } from './geometry.js'
@@ -98,6 +100,8 @@ export interface DuckToolsState {
 export interface DuckDbToolsOptions {
   duckdb?: DuckDbOptions
   engine?: DuckDbEngine
+  /** 多图层自动加载阈值（默认 10，范围 1..100）。 / Multi-layer auto-load threshold (default 10, range 1..100). */
+  multiLayerThreshold?: number
   /** 获取当前生效的高德开放平台 Web 服务 Key（供 Excel/CSV 无坐标表格自动地理编码）。 / Get the active Amap Web Service API key (for auto-geocoding coordinate-less Excel/CSV tables). */
   getAmapKey?: () => string
   /** 图层生成后通知客户端自动展开左侧 GIS 窗口。 / Notify the client to expand the left GIS panel after pushing a new layer. */
@@ -109,6 +113,7 @@ const CSV_COLOR = '#10b981'
 
 /** 结果图层 id 递增计数器（进程内）。 / Process-wide monotonic counter for result layer IDs. */
 let csvSeq = 0
+let tileSeq = 0
 
 /** pushResult 的额外句柄（duck 表/坐标列/几何列/真实行数/几何族）。 / Extra metadata handles for `pushResult` (DuckDB table, coord/geom columns, total row count, geometry families). */
 export interface PushExtra {
@@ -151,6 +156,8 @@ export interface SessionApi {
   layers: () => GisLayer[]
   resolve: (id: unknown) => GisLayer | string
   pushResult: (name: string, fc: FeatureCollection, extra?: PushExtra) => Promise<PushResult>
+  /** 把统一格式管道加载结果写入会话图层（矢量 ds_N / 瓦片 tile_N；含 sourceGroup 与令牌引用计数）。 / Append a unified-format load result to the session layers. */
+  pushFormatLayer: (result: LoadedLayerResult, opts?: { sourcePath?: string }) => Promise<{ push: PushResult; layer: GisLayer; summary: LayerSummary }>
 }
 
 /** 会话解析器：按 exec.agent.id 取该会话的图层注册表操作闭包。 / Session resolver: returns layer-registry operations scoped to `exec.agent.id`. */
@@ -163,6 +170,12 @@ export interface DuckToolDeps {
   sess: SessionResolver
   getAmapKey?: () => string
   onLayerPushed?: (sessionId?: string) => void
+  multiLayerThreshold?: number
+}
+
+/** 把瓦片图层追加到会话状态（与 addTile3DLayerToState 同构的轻量 helper）。 / Append a tile layer to session state (mirrors addTile3DLayerToState). */
+export function appendTileLayerToState(st: DuckToolsState, layer: GisLayer): void {
+  st.layers = appendLayer(st.layers, layer)
 }
 
 /** 构造会话解析器（结果是 source=csv 的新图层，id 前缀 csv_<n>）。 / Create a session resolver (pushes new layers with `csv_<n>` / `ds_<n>` IDs). */
@@ -216,6 +229,33 @@ export function makeSessionResolver(
         message: `生成图层 ${id}（${layer.featureCount} 个要素）`,
       }
     }
-    return { st, layers, resolve, pushResult }
+    const pushFormatLayer = async (
+      result: LoadedLayerResult,
+      opts: { sourcePath?: string } = {},
+    ): Promise<{ push: PushResult; layer: GisLayer; summary: LayerSummary }> => {
+      const { buildLayerFromLoadResult } = await import('../format-layer-builder.js')
+      const isTile = result.kind === 'tile'
+      const id = `${isTile ? 'tile' : 'ds'}_${isTile ? ++tileSeq : ++csvSeq}`
+      const layer = buildLayerFromLoadResult({
+        id,
+        result,
+        source: 'dataset',
+        color: isTile ? undefined : CSV_COLOR,
+        ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
+      })
+      if (isTile) appendTileLayerToState(st, layer)
+      else st.layers = appendLayer(layers(), layer)
+      onLayerPushed?.(exec.agent?.id)
+      const push: PushResult = {
+        ok: true,
+        layerId: id,
+        name: layer.name,
+        featureCount: layer.featureCount,
+        bbox: layer.bbox,
+        message: isTile ? `生成瓦片图层 ${id}` : `生成图层 ${id}（${layer.featureCount} 个要素）`,
+      }
+      return { push, layer, summary: summarize(layer) }
+    }
+    return { st, layers, resolve, pushResult, pushFormatLayer }
   }
 }

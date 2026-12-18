@@ -17,7 +17,45 @@ export type {
 } from '../map-style-presets.js'
 
 /** 与 host 端 geo-processing 的 DisplayMode 一致。points/plane/hex=maplibre；arc/trips/wall/radial/tile3d=deck.gl。 / Matches host-side geo-processing's DisplayMode. points/plane/hex = maplibre; arc/trips/wall/radial/tile3d = deck.gl. */
-export type DisplayMode = 'points' | 'plane' | 'hex' | 'arc' | 'trips' | 'wall' | 'radial' | 'tile3d' | 'raster'
+export type DisplayMode = 'points' | 'plane' | 'hex' | 'arc' | 'trips' | 'wall' | 'radial' | 'tile3d' | 'raster' | 'tile'
+
+export type TileProvider = 'mbtiles' | 'pmtiles'
+export type TileFormat = 'png' | 'jpg' | 'webp' | 'pbf'
+export type TileKind = 'raster' | 'vector'
+export type VectorTileGeometryKind = 'point' | 'line' | 'polygon' | 'mixed' | 'unknown'
+
+export interface VectorTileSublayer {
+  id: string
+  label?: string
+  geometryType: VectorTileGeometryKind
+  fields?: string[]
+  visible: boolean
+  color?: string
+  opacity?: number
+  minzoom?: number
+  maxzoom?: number
+}
+
+/** 与 host 端 tiles/types.ts 的 TileLayerSpec 一致（手写镜像）。 / Mirrors host-side TileLayerSpec in tiles/types.ts. */
+export interface TileLayerSpec {
+  provider: TileProvider
+  tileKind: TileKind
+  archiveId: string
+  token: string
+  urlTemplate: string
+  format: TileFormat
+  tileSize: number
+  bounds?: [number, number, number, number]
+  minzoom?: number
+  maxzoom?: number
+  scheme: 'tms' | 'xyz'
+  title?: string
+  attribution?: string
+  description?: string
+  opacity?: number
+  sublayers?: VectorTileSublayer[]
+  sourcePath?: string
+}
 
 export interface RasterLayerSpec {
   kind: 'xyz' | 'wmts' | 'wms'
@@ -124,6 +162,10 @@ export interface LayerSummary {
   tile3d?: Tile3DSpec
   /** 在线栅格服务图层配置（仅 mode === 'raster'）。 / Online raster service layer config (only when mode === 'raster'). */
   raster?: RasterLayerSpec
+  /** 本地离线瓦片图层配置（仅 mode === 'tile'：MBTiles/PMTiles）。 / Local offline tile layer config (only when mode === 'tile': MBTiles/PMTiles). */
+  tile?: TileLayerSpec
+  /** 多图层来源分组（同一文件加载出的多个图层共享）。 / Source group shared by multiple layers loaded from one file. */
+  sourceGroup?: { id: string; fileName: string; format: string }
   /** 所属分组文件夹 id（可选）。 / Parent group folder id (optional). */
   groupId?: string
   /** 是否可选（参与点击查询/框选）；缺省 true。 / Whether selectable (participates in click queries/box selection); defaults to true. */

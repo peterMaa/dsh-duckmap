@@ -124,6 +124,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
     parameters: {
       layer: LAYER_PARAM,
       visible: { type: 'boolean', required: true, description: 'true=显示，false=隐藏' },
+      sublayer: { type: 'string', description: '可选：矢量瓦片子图层 id（仅 mode=tile 的矢量瓦片图层；指定后只切换该子图层显隐）' },
     },
     output: {
       schema: {
@@ -143,7 +144,21 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
-      layer.visible = args.visible === true
+      const visible = args.visible === true
+      const subId = typeof args.sublayer === 'string' && args.sublayer ? args.sublayer : ''
+      if (subId) {
+        if (layer.mode !== 'tile' || !layer.tile?.sublayers) {
+          return Promise.resolve({ ok: false, message: '仅矢量瓦片图层支持按 sublayer 切换子图层显隐' })
+        }
+        const target = layer.tile.sublayers.find((s) => s.id === subId)
+        if (!target) return Promise.resolve({ ok: false, message: `图层 ${layer.id} 不存在子图层 ${subId}` })
+        layer.tile = {
+          ...layer.tile,
+          sublayers: layer.tile.sublayers.map((s) => (s.id === subId ? { ...s, visible } : s)),
+        }
+        return Promise.resolve({ ok: true, layerId: layer.id, visible, message: `瓦片子图层 ${subId} ${visible ? '已显示' : '已隐藏'}` })
+      }
+      layer.visible = visible
       return Promise.resolve({
         ok: true,
         layerId: layer.id,

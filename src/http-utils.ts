@@ -6,6 +6,9 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import {
+  MAX_BROWSER_UPLOAD_BYTES, MAX_IMPORT_BODY_BYTES, MAX_LAYER_ACTION_BODY_BYTES,
+} from './upload-limits.js'
 
 /**
  * 安全 JSON 序列化：
@@ -56,12 +59,32 @@ export function json(res: import('node:http').ServerResponse, body: unknown): vo
   res.end(payload)
 }
 
-export function jsonError(res: import('node:http').ServerResponse, status: number, message: string): void {
+export function jsonError(res: import('node:http').ServerResponse, status: number, message: string, code?: string): void {
   if (res.headersSent || res.writableEnded) {
     if (!res.writableEnded) res.end()
     return
   }
-  const payload = safeJsonStringify({ ok: false, message })
+  const payload = safeJsonStringify(code ? { ok: false, message, code } : { ok: false, message })
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(payload)
+}
+
+/** 带结构化 details 的错误响应（校验错误列表、当前冲突版本等）。 / Error response with structured details (validation errors, current conflict version). */
+export function jsonErrorWithDetails(
+  res: import('node:http').ServerResponse,
+  status: number,
+  message: string,
+  code?: string,
+  details?: unknown,
+): void {
+  if (res.headersSent || res.writableEnded) {
+    if (!res.writableEnded) res.end()
+    return
+  }
+  const body: Record<string, unknown> = { ok: false, message }
+  if (code) body.code = code
+  if (details !== undefined) body.details = details
+  const payload = safeJsonStringify(body)
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   res.end(payload)
 }
@@ -69,12 +92,12 @@ export function jsonError(res: import('node:http').ServerResponse, status: numbe
 /** pick 上报请求体上限：坐标 + 要素 + base64 截图（1024px PNG 通常 < 2MB，留足余量）。 / Max body size for pick reports: coords + features + base64 screenshot (1024px PNG is usually < 2MB, with generous headroom). */
 export const MAX_PICK_BODY = 16 * 1024 * 1024
 
-/** 图层面板操作请求体上限。 / Max body size for layer panel action requests. */
-export const MAX_LAYER_ACTION_BODY = 64 * 1024
+/** 图层面板操作请求体上限（见 upload-limits）。 / Max body size for layer panel action requests (see upload-limits). */
+export const MAX_LAYER_ACTION_BODY = MAX_LAYER_ACTION_BODY_BYTES
 /** 导入请求体上限：base64 膨胀 4/3，解码后字节数另按 MAX_IMPORT_BYTES 限。 / Max import request body size: accounts for 4/3 base64 expansion; decoded bytes are capped separately by MAX_IMPORT_BYTES. */
-export const MAX_IMPORT_BODY = 48 * 1024 * 1024
+export const MAX_IMPORT_BODY = MAX_IMPORT_BODY_BYTES
 /** 导入文件解码后的字节上限（与 loadShapefile / readDatasetText 一致）。 / Max decoded byte size for imported files (aligned with loadShapefile / readDatasetText). */
-export const MAX_IMPORT_BYTES = 32 * 1024 * 1024
+export const MAX_IMPORT_BYTES = MAX_BROWSER_UPLOAD_BYTES
 
 /** 附件下载文件名：Content-Disposition 需要 ASCII 兜底 + UTF-8 编码名。 / Attachment download filenames: Content-Disposition requires an ASCII fallback plus a UTF-8 encoded filename. */
 export function exportName(name: string, ext: string): { ascii: string; utf8enc: string; sanitized: string; asciiBase: string } {
@@ -212,7 +235,8 @@ export async function serveAsset(
 ): Promise<void> {
   if (file !== 'maplibre-gl.css' && file !== 'maplibre-gl-csp-worker.js' && file !== 'earcut-worker.min.js'
     && file !== 'gis.js' && file !== 'deck.js' && file !== 'tile3d.js' && file !== 'draw.js' && file !== 'export.js'
-    && file !== 'draco_decoder.wasm' && file !== 'draco_wasm_wrapper.js') {
+    && file !== 'draco_decoder.wasm' && file !== 'draco_wasm_wrapper.js'
+    && file !== 'sqlstudio.js' && file !== 'dash.js') {
     return notFound(res, 'forbidden asset')
   }
   const path = fileURLToPath(new URL(`../assets/${file}`, import.meta.url))

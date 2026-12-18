@@ -31,6 +31,8 @@ import {
   type ChartSymbolSpec, type LayerVisualStyle,
 } from './map-style-presets.js'
 import { MAX_REGULAR_GRID_CELLS } from './geo-limits.js'
+import type { TileLayerSpec } from './tiles/types.js'
+import type { FormatId } from './formats/types.js'
 import { layerWherePredicate } from './where-expr.js'
 import { AUTO_DETECT_MAX_FEATURES, coincidentStatsOf, DEFAULT_CLUSTER_TOLERANCE_M, isPurePointCollection } from './coincident-cluster.js'
 import { bbox as turfBbox } from '@turf/bbox'
@@ -67,7 +69,7 @@ export const RESULT_COLORS = [
  * points=raw points; plane=flat heatmap; hex=hexagonal heatmap (native maplibre);
  * arc=arc diagram, trips=trajectory, wall=extrusion wall, radial=radial, tile3d=3D Tiles (rendered by deck.gl).
  */
-export type DisplayMode = 'points' | 'plane' | 'hex' | 'arc' | 'trips' | 'wall' | 'radial' | 'tile3d' | 'raster'
+export type DisplayMode = 'points' | 'plane' | 'hex' | 'arc' | 'trips' | 'wall' | 'radial' | 'tile3d' | 'raster' | 'tile'
 
 /** 会话级在线栅格服务图层配置（WMS / WMTS / XYZ，按地图按需叠加）。 / Session-level online raster service layer config (WMS / WMTS / XYZ, overlaid per map on demand). */
 export interface RasterLayerSpec {
@@ -228,6 +230,10 @@ export interface GisLayer extends GeoInput {
   reload?: LayerReloadSource
   /** 按宿主机路径加载本地文件时的文件路径（仅用于在图层属性里指明加载路径）。 / File path when loading a local file from a host path (used only to show the load path in layer properties). */
   sourcePath?: string
+  /** 本地离线瓦片图层配置（仅 mode === 'tile' 时存在：MBTiles / PMTiles）。 / Local offline tile layer spec (present only when mode === 'tile': MBTiles / PMTiles). */
+  tile?: TileLayerSpec
+  /** 多图层文件来源分组（同一 GPKG/GPX/TopoJSON 等加载出的多层共享）。 / Source group for multi-layer files (shared by layers loaded from one GPKG/GPX/TopoJSON etc.). */
+  sourceGroup?: { id: string; fileName: string; format: FormatId }
 }
 
 /** 数据库源图层的重载来源：按 sourceId 在本机数据库源配置里找到连接方式。 / Reload source of a database-source layer: resolves the connection via sourceId in the local database-source config. */
@@ -281,6 +287,9 @@ export interface LayerSummary {
   /** 查询条件过滤后的要素数（仅有查询条件且统计完成时下发）。 / Feature count after the query-condition filter (sent only when a query condition exists and counting has finished). */
   filteredCount?: number
   opacity?: number
+  /** 本地离线瓦片图层（mode === 'tile'；sublayers.fields 在摘要中截断 ≤20）。 / Offline tile layer (mode === 'tile'; sublayers.fields truncated to <= 20 in the summary). */
+  tile?: TileLayerSpec
+  sourceGroup?: { id: string; fileName: string; format: FormatId }
 }
 
 const EMPTY_FC: FeatureCollection = fc([])
@@ -471,6 +480,43 @@ export function makeResultLayer(opts: {
   }
 }
 
+/** 构造本地离线瓦片图层（mode='tile'，geojson 为空集合，bbox 取归档 bounds）。 / Build a local offline tile layer (mode='tile', empty geojson, bbox from archive bounds). */
+export function makeTileLayer(opts: {
+  id: string
+  name: string
+  tile: TileLayerSpec
+  sourceGroup?: { id: string; fileName: string; format: FormatId }
+  rev?: number
+  visible?: boolean
+}): GisLayer {
+  const { tile } = opts
+  const isVector = tile.tileKind === 'vector'
+  const bounds = tile.bounds && tile.bounds.length === 4 && tile.bounds.every((n) => Number.isFinite(n))
+    ? ([tile.bounds[0], tile.bounds[1], tile.bounds[2], tile.bounds[3]] as BBox)
+    : null
+  const firstColor = tile.sublayers?.find((s) => s.color)?.color ?? '#3b82f6'
+  return {
+    id: opts.id,
+    name: opts.name,
+    geojson: EMPTY_FC,
+    featureCount: 0,
+    bbox: bounds,
+    visible: opts.visible ?? true,
+    color: firstColor,
+    rev: opts.rev ?? 0,
+    source: `tile:${tile.provider}`,
+    geometryTypes: [isVector ? 'VectorTile' : 'RasterTile'],
+    cluster: false,
+    mode: 'tile',
+    materialized: true,
+    renderer: 'maplibre',
+    dataFormat: 'geojson',
+    totalCount: 0,
+    tile,
+    ...(opts.sourceGroup ? { sourceGroup: opts.sourceGroup } : {}),
+  }
+}
+
 /**
  * 查询条件过滤后的要素数缓存（按图层对象，键含图层版本、条件、本地要素数与总行数；任一变化即重新统计）。
  * 未物化的 DuckDB 大图层本地只有抽样，需在全表上异步统计：统计完成前不下发，完成后由下一次轮询带出。
@@ -519,6 +565,17 @@ function refreshFilteredCount(layer: GisLayer): number | undefined {
 /** 摘掉 geojson 得到下发给客户端的摘要（duckTable/duckCoords/duckGeom 是 host 内部句柄，不下发）。 / Strips geojson to produce the summary sent to the client (duckTable/duckCoords/duckGeom are host-internal handles and are not sent). */
 export function summarize(layer: GisLayer): LayerSummary {
   const { geojson, duckTable: _duckTable, duckCoords: _duckCoords, duckGeom: _duckGeom, ...rest } = layer
+  if (rest.tile) {
+    const t = rest.tile
+    const tile: TileLayerSpec = {
+      ...t,
+      ...(t.sublayers
+        ? { sublayers: t.sublayers.map((sl) => ({ ...sl, ...(sl.fields ? { fields: sl.fields.slice(0, 20) } : {}) })) }
+        : {}),
+    }
+    const filteredCount = refreshFilteredCount(layer)
+    return { ...rest, tile, ...(filteredCount !== undefined ? { filteredCount } : {}) }
+  }
   const filteredCount = refreshFilteredCount(layer)
   if ((!rest.labelFields || !rest.numericFields) && geojson?.features?.length) {
     const sampleProps = geojson.features.slice(0, 120).map((f) => f?.properties as Record<string, unknown> | null | undefined)

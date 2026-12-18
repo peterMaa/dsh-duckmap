@@ -173,6 +173,7 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
   if (!layer) return void notFound(res, 'unknown gis layer')
+  if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不支持属性表')
   // 定义查询过滤：仅匹配要素参与属性表 / Definition-query filtering: only matching features participate in the attribute table
   const { filtered: feats, total, whereError } = filterFeaturesByWhere(
     (layer.geojson?.features ?? []) as Feature[], layer.where,
@@ -224,6 +225,7 @@ export const handleLayerRender: RouteHandler = (_req, res, url, _pathname, _sess
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
   if (!layer) return void notFound(res, 'unknown gis layer')
+  if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不提供 GeoJSON 渲染数据接口')
 
   const projFields = new Set<string>()
   const addField = (raw: string | undefined): void => {

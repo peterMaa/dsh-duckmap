@@ -53,8 +53,10 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-session'
 import { awaitBasemapExtraction, awaitCurrentViewCapture, awaitExportCompletion, text } from './wait-utils.js'
 export { awaitCurrentViewCapture, awaitExportCompletion } from './wait-utils.js'
-import { arrowCacheClearSession, dropLayerResources } from './arrow-cache.js'
-export { dropLayerResources } from './arrow-cache.js'
+import { arrowCacheClearSession } from './arrow-cache.js'
+import { releaseLayerResources } from './layer-resources.js'
+export { releaseLayerResources } from './layer-resources.js'
+export { dropLayerResources } from './layer-resources.js'
 import { headerString, isLoopbackHost, isTrustedLocalRequest, jsonError, notFound } from './http-utils.js'
 import {
   digestLine, layerDigest, modelSupportsImage, rememberScreenshot, screenshotMeta,
@@ -76,13 +78,18 @@ export {
 } from './map-style-presets.js'
 import { registerRgisProjectTools } from './rgis-tools.js'
 import type { RouteApi, RouteDef } from './route-shared.js'
+import { sqlStudioRouteDefs } from './routes-sqlstudio.js'
+import { createSqlStudioManager } from './sql-studio/manager.js'
+import { resolveSessionWorkDirDetailed } from './host-workdir.js'
 import { route } from './route-shared.js'
 import { handlePick } from './routes-pick.js'
 import {
   handleArrow, handleArrowAttr, handleArrowRid, handleDataset, handleGisResult,
   handleLayerAttrs, handleLayerRender, handleLayerRow, handlePluginConfig, handleState, handleStatus,
 } from './routes-state.js'
-import { handleExport, handleExportLayer, handleImport, handleLayerAction, handleLayerMeta, handleLoadLocal, handleProjectExport, handleProjectSave } from './routes-layers.js'
+import { handleExport, handleExportLayer, handleImport, handleInspectFile, handleLayerAction, handleLayerMeta, handleLoadLocal, handleProjectExport, handleProjectSave } from './routes-layers.js'
+import { handleTileAsset, isTileTokenStaticRead } from './routes-tiles.js'
+import { closeAllTiles } from './tiles/archive-manager.js'
 import { handleAttachment, handleExportImage } from './routes-export.js'
 import { handleBasemapExtract } from './routes-basemap.js'
 import {
@@ -171,6 +178,8 @@ export interface Config {
   postgis?: PostgisConfig
   /** DuckDB 本地 CSV 引擎（大文件秒级加载/筛选）。字段说明见 DuckDbOptions。 / DuckDB local CSV engine (loads/filters large files in seconds). See DuckDbOptions for field docs. */
   duckdb?: DuckDbOptions
+  /** 多图层文件自动加载阈值（默认 10，范围 1..100）：有效空间图层数超过该值时不自动加载，由前端弹窗/AI 显式选层。 / Multi-layer auto-load threshold (default 10, range 1..100). */
+  multiLayerThreshold?: number
   /** 匿名遥测与用户反馈配置（默认开启 Opt-out；首次进入 Web 地图窗口提示一次，可在设置卡片随时关闭）。 / Anonymous telemetry and user feedback config (on by default / opt-out; one-time notice on first Web Map entry, can be turned off anytime in the settings card). */
   telemetry?: TelemetryPluginConfig
 }
@@ -180,6 +189,7 @@ export const Config: z<Config> = z.object({
   tiandituKey: z.string().default(''),
   defaultDataset: z.string().default(''),
   referenceOnImport: z.boolean().default(true),
+  multiLayerThreshold: z.number().default(10),
   vision: z.object({
     provider: z.string().required(false),
     model: z.string().required(false),
@@ -203,6 +213,8 @@ export const Config: z<Config> = z.object({
     maxTotalRows: z.number().required(false),
     memoryLimit: z.string().required(false),
     timeoutMs: z.number().required(false),
+    extensionDirectory: z.string().required(false),
+    spatialExtensionPath: z.string().required(false),
   }).required(false),
   telemetry: z.object({
     disabled: z.boolean().required(false),
@@ -241,6 +253,8 @@ export function apply(ctx: Context, config: Config): void {
   // 重几何/统计任务运行在独立 worker；插件停用或宿主关闭时强制终止，避免遗留忙等 Node 线程。 / Heavy geometry/statistics tasks run in a separate worker; forcibly terminate when the plugin is disabled or the host shuts down to avoid leaking busy Node threads.
   const geoJobs = new GeoJobRunner()
   ctx.effect(() => () => { void geoJobs.dispose() }, 'webgis: geo job cleanup')
+  // 插件卸载：吊销全部本地瓦片令牌、关闭 SQLite/PMTiles 句柄并清理归属临时文件 / Plugin unload: revoke tile tokens, close handles, clean owned temp files
+  ctx.effect(() => () => { void closeAllTiles() }, 'webgis: tiles cleanup')
   // ---- 会话状态存储：所有地图状态（dataset/navigate/pick/图层）按 session id 隔离 / Session state storage: all map state (dataset/navigate/pick/layers) is isolated by session id ----
   // 工具侧 exec.agent?.id 与客户端 ?session=<会话 id> 共用同一键，互不串扰、销毁即回收。 / Tool-side exec.agent?.id and client-side ?session=<session id> share the same key, so they never interfere and are reclaimed on destroy.
   let defaultDataset: DatasetInfo | null = null
@@ -325,8 +339,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const dropLayerWithTokens = (layer: import('./geo-processing.js').GisLayer): void => {
-    dropLayerResources(layer)
-    revokeTile3dTokenForLayer(layer)
+    releaseLayerResources(layer)
   }
 
   ctx.on('session/disposed', (session: { id: string }) => {
@@ -336,6 +349,8 @@ export function apply(ctx: Context, config: Config): void {
     revokeHtmlPaneTokensForSession(session.id)
     revokeTile3dTokensForSession(session.id)
     arrowCacheClearSession(session.id)
+    // SQL Studio：释放会话连接/临时表/挂载 ATTACH 引用/临时目录 / SQL Studio: release session connection, temp objects, mount ATTACH refs and temp dir
+    void sqlStudio.disposeSession(session.id).catch(() => { /* 清理失败不影响会话回收 / cleanup failure must not block session disposal */ })
     // 关掉该会话挂着的 SSE 长连接（session 没了，客户端该重开或走 1s 轮询） / Close the SSE long connection attached to this session (session is gone; the client should reconnect or fall back to 1s polling)
     const subs = sseClients.get(session.id)
     if (subs) {
@@ -358,7 +373,7 @@ export function apply(ctx: Context, config: Config): void {
     */
   function seedDataset(st: WebgisState, ds: DatasetInfo, big: IngestBigResult | null = null): void {
     const oldDs = st.layers.find((l) => l.id === 'dataset')
-    if (oldDs) dropLayerResources(oldDs) // 换 dataset 先释放旧基础层的 DuckDB 内存表/arrow 缓存 / When switching dataset, first release the old base layer's DuckDB in-memory table/arrow cache
+    if (oldDs) releaseLayerResources(oldDs) // 换 dataset 先释放旧基础层的 DuckDB 内存表/arrow 缓存 / When switching dataset, first release the old base layer's DuckDB in-memory table/arrow cache
     const geojson = (big?.geojson ?? ds.geojson) as GeoJson
     st.dataset = { name: ds.name, geojson, featureCount: big?.totalCount ?? ds.featureCount }
     const layer = makeResultLayer({
@@ -619,6 +634,15 @@ export function apply(ctx: Context, config: Config): void {
     }),
   })
 
+  // ---- SQL Studio：每会话独立 DuckDB 连接 + 目录/挂载/在线服务/结果上图管理 / SQL Studio: per-session DuckDB connection + catalog/mounts/services/result-layer manager ----
+  const sqlStudio = createSqlStudioManager({
+    engine: getDuckDb(config.duckdb),
+    stateFor: (sid) => stateFor(sid),
+    sessionWorkDir: (sid, hint) => resolveSessionWorkDirDetailed(ctx, sid, hint),
+    ...(config.duckdb?.timeoutMs ? { queryTimeoutMs: config.duckdb.timeoutMs } : {}),
+  })
+  ctx.effect(() => () => { void sqlStudio.disposeAll() }, 'webgis: sql studio cleanup')
+
   // ---- HTTP 路由：表驱动分发（各路由 handler 见 routes-*.ts；index.ts 只组装分发表） / HTTP routes: table-driven dispatch (route handlers live in routes-*.ts; index.ts only assembles the dispatch table) ----
   const routeApi: RouteApi = {
     ctx,
@@ -655,6 +679,7 @@ export function apply(ctx: Context, config: Config): void {
     sseClients,
     sseStateHash,
     stateFingerprint,
+    sqlStudio,
   }
   const routeDefs: RouteDef[] = [
     route('POST', '/webgis/pick', handlePick),
@@ -674,6 +699,8 @@ export function apply(ctx: Context, config: Config): void {
     route('POST', '/webgis/export-layer', handleExportLayer),
     route('POST', '/webgis/import', handleImport),
     route('POST', '/webgis/load-local', handleLoadLocal),
+    route('POST', '/webgis/inspect-file', handleInspectFile),
+    { match: (p) => p.startsWith('/webgis/tiles/'), h: handleTileAsset },
     route(null, '/webgis/export', handleExport),
     route('GET', '/webgis/project-export', handleProjectExport),
     route('POST', '/webgis/project-save', handleProjectSave),
@@ -729,8 +756,9 @@ export function apply(ctx: Context, config: Config): void {
     route('POST', '/webgis/telemetry/feedback', (req, res, _u, _p, sid) => telemetry.routes.handleFeedback(req, res, sid)),
     { match: (p) => p === '/webgis/maplibre-gl.css' || p === '/webgis/maplibre-gl-csp-worker.js' || p === '/webgis/earcut-worker.js'
       || p === '/webgis/gis.js' || p === '/webgis/deck.js' || p === '/webgis/tile3d.js' || p === '/webgis/draw.js' || p === '/webgis/export.js'
-      || p === '/webgis/draco_decoder.wasm' || p === '/webgis/draco_wasm_wrapper.js', h: handleStaticAsset },
+      || p === '/webgis/draco_decoder.wasm' || p === '/webgis/draco_wasm_wrapper.js' || p === '/webgis/sqlstudio.js' || p === '/webgis/dash.js', h: handleStaticAsset },
     route(null, '/webgis/events', handleEvents),
+    ...sqlStudioRouteDefs(),
   ]
 
   // ---- HTTP 路由 / HTTP routes ----
@@ -748,9 +776,11 @@ export function apply(ctx: Context, config: Config): void {
       // ---- 访问边界（信任围栏）：参照 DSH /api 的浏览器信任围栏 / Access boundary (trust fence): mirrors the browser trust fence of DSH /api ----
       // 令牌化只读静态资产（沙箱 iframe HTML 与本地 3D Tiles 目录）允许 opaque Origin（Origin: null）， / Tokenized read-only static assets (sandboxed iframe HTML and local 3D Tiles directories) allow an opaque Origin (Origin: null),
       // 仍强制 Host 为回环地址（防 DNS rebinding），且仅接受 GET/HEAD/OPTIONS；其余所有路由严格执行同源信任围栏。 / but still require a loopback Host (anti-DNS-rebinding) and accept only GET/HEAD/OPTIONS; all other routes enforce the strict same-origin trust fence.
+      const reqMethod = (req.method ?? 'GET').toUpperCase()
       const isTokenStaticRead =
         (pathname.startsWith('/webgis/html-pane/') && pathname !== '/webgis/html-pane/open' && pathname !== '/webgis/html-pane/close')
         || pathname.startsWith('/webgis/tiles3d/')
+        || isTileTokenStaticRead(reqMethod, pathname)
       if (isTokenStaticRead) {
         if (!isLoopbackHost(req)) {
           return void jsonError(res, 403, 'forbidden')
@@ -1128,7 +1158,7 @@ export function apply(ctx: Context, config: Config): void {
   // 状态按会话隔离：工具 execute 内以 exec.agent?.id 解析到该会话自己的注册表。 / State is isolated per session: inside tool execute, exec.agent?.id resolves to that session's own registry.
   // onRemoveLayer 联动释放图层引用的外部资源（DuckDB 内存表 DROP，见 src/duckdb.ts）。 / onRemoveLayer releases external resources referenced by the layer (DROP DuckDB in-memory table, see src/duckdb.ts).
   registerGeoTools(ctx, stateFor, {
-    onRemoveLayer: dropLayerResources,
+    onRemoveLayer: releaseLayerResources,
     // 「导出当前视野的底图数据」：置请求 → 等客户端按当前视窗从矢量瓦片提取并回传。 / "Export basemap data in the current view": set a request -> wait for the client to extract from vector tiles for the current viewport and post it back.
     // 提取必须在浏览器做 —— 瓦片已由 maplibre 解码成带经纬度的 GeoJSON 存在内存里，host 拿不到。 / Extraction must happen in the browser — tiles are already decoded by MapLibre into GeoJSON with lng/lat in memory, which the host cannot access.
     exportBasemapFeatures: async (sessionId, params) => {
@@ -1155,6 +1185,7 @@ export function apply(ctx: Context, config: Config): void {
   // ---- DuckDB 本地 CSV / Excel 工具：大文件建表 → 上图（source: 'csv'），小文件与无坐标表自动空间化 / DuckDB local CSV / Excel tools: build tables from large files -> map (source: 'csv'); small files and coordless tables are spatialized automatically ----
   registerDuckDbTools(ctx, stateFor, {
     duckdb: config.duckdb,
+    multiLayerThreshold: config.multiLayerThreshold,
     getAmapKey: () => effectiveAmap().key,
     onLayerPushed: bumpActivateGis,
   })
@@ -1163,7 +1194,7 @@ export function apply(ctx: Context, config: Config): void {
   registerRgisProjectTools(ctx, {
     stateFor,
     seqs,
-    dropLayerResources,
+    dropLayerResources: releaseLayerResources,
     servicesFile,
     getAmapKey: () => effectiveAmap().key,
     referenceOnImport: () => config.referenceOnImport !== false,

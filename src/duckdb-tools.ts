@@ -32,6 +32,7 @@ import {
   makeSessionResolver, type DuckDbToolsOptions, type DuckToolDeps, type DuckToolsState,
 } from './duckdb/tools-shared.js'
 import { registerLoadDatasetTool } from './duckdb/tools/load-dataset.js'
+import { registerListDatasetLayersTool } from './duckdb/tools/list-dataset-layers.js'
 import { registerLayerFilterTools } from './duckdb/tools/filter.js'
 import { registerSqlTools } from './duckdb/tools/sql.js'
 import { registerSpatialFilterTool } from './duckdb/tools/spatial-filter.js'
@@ -41,7 +42,7 @@ export type {
   DuckDbToolsOptions, DuckToolDeps, DuckToolsState,
   PushExtra, PushResult, SessionApi, SessionResolver,
 } from './duckdb/tools-shared.js'
-export { makeSessionResolver } from './duckdb/tools-shared.js'
+export { makeSessionResolver, appendTileLayerToState } from './duckdb/tools-shared.js'
 export { geomFamiliesOf, geomFamiliesOfWkb } from './duckdb/sampling.js'
 // 加载器与相关类型在 duckdb/ingestion.js；这里再导出，保持 index.ts / routes-layers.ts / 单测的既有导入路径不变。 / Loaders and related types live in duckdb/ingestion.js; re-exported here to preserve existing import paths in index.ts / routes-layers.ts / unit tests.
 export { ingestBigGeojson, loadCsvSourceData, loadVectorSourceData, VECTOR_SOURCE_EXTS } from './duckdb/ingestion.js'
@@ -60,7 +61,8 @@ export function registerDuckDbTools(
 ): void {
   const engine = opts.engine ?? getDuckDb(opts.duckdb)
   const sess = makeSessionResolver(engine, stateFor, opts.onLayerPushed)
-  const deps: DuckToolDeps = { ctx, engine, sess, getAmapKey: opts.getAmapKey, onLayerPushed: opts.onLayerPushed }
+  const deps: DuckToolDeps = { ctx, engine, sess, getAmapKey: opts.getAmapKey, onLayerPushed: opts.onLayerPushed, multiLayerThreshold: opts.multiLayerThreshold }
+  registerListDatasetLayersTool(ctx, deps)
   registerLoadDatasetTool(ctx, deps)
   registerLayerFilterTools(ctx, deps)
   registerSqlTools(ctx, deps)

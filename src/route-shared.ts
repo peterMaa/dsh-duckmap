@@ -20,6 +20,7 @@ import type { WebgisState } from './session-state.js'
 import type { CustomMapService } from './map-services-catalog.js'
 import type { BasemapSchemesState } from './basemap-schemes.js'
 import type { DataSourcesManager } from './datasources-manager.js'
+import type { SqlStudioManager } from './sql-studio/manager.js'
 
 /** 出图/导入/点选/导航的自增序号（路由与工具共用同一对象，保持原递增语义）。 / Monotonic sequence counters for export/import/pick/navigate (shared between routes and tools). */
 export interface Seqs {
@@ -74,6 +75,8 @@ export interface RouteApi {
   sseClients: Map<string, Set<ServerResponse>>
   sseStateHash: Map<string, string>
   stateFingerprint: (st: WebgisState) => string
+  /** SQL Studio 会话管理器。 / SQL Studio session manager. */
+  sqlStudio: SqlStudioManager
 }
 
 /** 单条路由 handler：命中后负责写完整响应（返回 void/Promise<void>）。 / Single route handler: writes the full HTTP response when matched (returns void | Promise<void>). */

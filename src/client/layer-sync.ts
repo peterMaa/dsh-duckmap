@@ -39,6 +39,7 @@ import { thematicPaint, type RenderKind, type RenderStyle } from './map-render-s
 import { clearChartOverlay, syncChartOverlay } from './chart-symbols.js'
 import { pickDefaultLabelField } from '../map-style-presets.js'
 import { showFileEntryToast } from './file-entry.js'
+import { buildTileMapSpec, tileRasterLayerId, tileSourceId, vectorTileLayerId } from './tile-layer-style.js'
 
 function isValidWgsBbox(b: unknown): b is [number, number, number, number] {
   if (!Array.isArray(b) || b.length < 4) return false
@@ -78,7 +79,7 @@ export interface LayerSyncHost {
 }
 
 export interface LayerSync {
-  syncLayers: (map: MapLibreMap, summaries: LayerSummary[], force?: boolean) => Promise<void>
+  syncLayers: (map: MapLibreMap, summaries: LayerSummary[], force?: boolean, options?: { noFit?: boolean }) => Promise<void>
   rebuildAfterStyleLoad: (map: MapLibreMap) => Promise<void>
 }
 
@@ -153,7 +154,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
 
       // 同步图层注册表：移除消失的层、按 rev 变更拉全量并 addSource/addLayer、 / Sync the layer registry: remove vanished layers, fetch full data on rev changes and addSource/addLayer,
       // 纯可见性切换走 setLayoutProperty（不重拉数据）。dataset 层由现有 data-points 处理。 / visibility-only changes use setLayoutProperty (no refetch). Dataset layers are handled by the existing data-points.
-      const syncLayers = async (map: MapLibreMap, summaries: LayerSummary[], force = false): Promise<void> => {
+      const syncLayers = async (map: MapLibreMap, summaries: LayerSummary[], force = false, options?: { noFit?: boolean }): Promise<void> => {
         const seen = gisSeen.current
         const current = new Set(summaries.map((s) => s.id))
         try {
@@ -166,6 +167,19 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
             }
             if (map.getLayer(`gis-${id}-raster`)) map.removeLayer(`gis-${id}-raster`)
             if (map.getSource(`gis-${id}-raster-src`)) map.removeSource(`gis-${id}-raster-src`)
+            // 本地离线瓦片层：清理 gis-${id}-tile-src 与全部 gis-${id}-vt-* 渲染层 / Local tile layers: clean gis-${id}-tile-src and every gis-${id}-vt-* render layer
+            {
+              const tileLayers = ((map.getStyle()?.layers ?? []) as Array<{ id: string }>)
+                .map((l) => l.id)
+                .filter((lid) => lid === tileRasterLayerId(id) || lid.startsWith(`gis-${id}-vt-`))
+              for (const lid of tileLayers) {
+                try { if (map.getLayer(lid)) map.removeLayer(lid) } catch { /* ignore */ }
+              }
+              const tsrc = tileSourceId(id)
+              if (map.getSource(tsrc)) {
+                try { map.removeSource(tsrc) } catch { /* ignore */ }
+              }
+            }
             if (map.getSource(SRC(id))) map.removeSource(SRC(id))
             if (map.getSource(SRC_HEX(id))) map.removeSource(SRC_HEX(id))
             clearChartOverlay(map, id)
@@ -215,6 +229,146 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               } else if (prevR.visible !== s.visible) {
                 map.setLayoutProperty(layId, 'visibility', s.visible ? 'visible' : 'none')
                 seen[s.id] = { ...prevR, visible: s.visible }
+              }
+              continue
+            }
+            // 本地离线瓦片图层（MBTiles / PMTiles，栅格或矢量）：直接挂 MapLibre source/layers，
+            // 不拉 /webgis/layer-render；子层透明度/颜色/显隐原地 setPaintProperty/setLayoutProperty 更新，不重建 source。
+            // Local offline tile layers (MBTiles / PMTiles, raster or vector): attach MapLibre source/layers directly,
+            // never fetch /webgis/layer-render; sublayer opacity/color/visibility update in place without rebuilding the source.
+            if (s.mode === 'tile') {
+              const t = s.tile
+              const srcId = tileSourceId(s.id)
+              const rasterId = tileRasterLayerId(s.id)
+              const vtPrefix = `gis-${s.id}-vt-`
+              const prevT = seen[s.id]
+              const styleNow = map.getStyle()
+              const removeTileLayers = (): void => {
+                const ids = ((styleNow?.layers ?? []) as Array<{ id: string }>)
+                  .map((l) => l.id)
+                  .filter((lid) => lid === rasterId || lid.startsWith(vtPrefix))
+                for (const lid of ids) {
+                  try { if (map.getLayer(lid)) map.removeLayer(lid) } catch { /* ignore */ }
+                }
+              }
+              const removeTileSource = (): void => {
+                if (map.getSource(srcId)) {
+                  try { map.removeSource(srcId) } catch { /* ignore */ }
+                }
+              }
+              // 来源文件缺失/令牌占位：清掉旧渲染层，不创建 source/句柄（也不发瓦片请求）。 / Unavailable placeholder: clean old layers and create no source/handle.
+              if (!t || !t.token || !t.urlTemplate) {
+                removeTileLayers()
+                removeTileSource()
+                seen[s.id] = {
+                  rev: s.rev,
+                  visible: s.visible,
+                  mode: 'tile',
+                  color: s.color,
+                  style: 'unavailable',
+                  shape: 'unavailable',
+                }
+                continue
+              }
+              const sourceKey = JSON.stringify({
+                token: t.token,
+                urlTemplate: t.urlTemplate,
+                tileKind: t.tileKind,
+                tileSize: t.tileSize,
+                format: t.format,
+                bounds: t.bounds ?? null,
+                minzoom: t.minzoom ?? null,
+                maxzoom: t.maxzoom ?? null,
+              })
+              const hasGlyphs = typeof (styleNow as { glyphs?: unknown } | undefined)?.glyphs === 'string'
+                && String((styleNow as { glyphs?: unknown }).glyphs).length > 0
+              const renderKey = JSON.stringify({
+                tileKind: t.tileKind,
+                visible: s.visible,
+                opacity: s.opacity ?? t.opacity ?? 1,
+                zoomRange: s.zoomRange ?? null,
+                hasGlyphs,
+                attribution: t.attribution ?? '',
+                branding: t.title ?? t.sourcePath ?? '',
+                sublayers: (t.sublayers ?? []).map((sl) => ({
+                  id: sl.id,
+                  visible: sl.visible !== false,
+                  opacity: sl.opacity ?? 1,
+                  color: sl.color ?? '',
+                  geometryType: sl.geometryType,
+                  fields: sl.fields ?? [],
+                })),
+              })
+              const expectedSpec = buildTileMapSpec(t, {
+                layerId: s.id,
+                layerOpacity: s.opacity ?? t.opacity ?? 1,
+                visible: s.visible,
+                ...(s.zoomRange ? { zoomRange: s.zoomRange } : {}),
+                hasGlyphs,
+              })
+              const expectedIds = expectedSpec.layers.map((l) => l.id)
+              const sourcePresent = !!map.getSource(srcId)
+              const sourceChanged = force || !prevT || prevT.style !== sourceKey || !sourcePresent
+              if (sourceChanged) {
+                removeTileLayers()
+                removeTileSource()
+                map.addSource(srcId, expectedSpec.source as never)
+                for (const layerSpec of expectedSpec.layers) {
+                  map.addLayer(layerSpec as never)
+                  const minZ = layerSpec.minzoom ?? 0
+                  const maxZ = layerSpec.maxzoom ?? 24
+                  if (minZ !== 0 || maxZ !== 24) map.setLayerZoomRange(layerSpec.id, minZ, maxZ)
+                }
+              } else {
+                const layersAllPresent = expectedIds.every((lid) => !!map.getLayer(lid))
+                const currentTileLayerIds = ((styleNow?.layers ?? []) as Array<{ id: string }>)
+                  .map((l) => l.id)
+                  .filter((lid) => lid === rasterId || lid.startsWith(vtPrefix))
+                const sameLayerSet = layersAllPresent
+                  && currentTileLayerIds.length === expectedIds.length
+                  && expectedIds.every((lid) => currentTileLayerIds.includes(lid))
+                const renderChanged = force || !prevT || prevT.shape !== renderKey || !sameLayerSet
+                if (!sameLayerSet) {
+                  // 子层集合/几何类型/字段变化：仅重建渲染层，复用现有 source / Sublayer set/geometry/fields changed: rebuild layers only, reusing the source
+                  removeTileLayers()
+                  for (const layerSpec of expectedSpec.layers) {
+                    map.addLayer(layerSpec as never)
+                  }
+                }
+                if (renderChanged || sameLayerSet) {
+                  // 原地更新可见性/透明度/颜色/缩放范围（不重建 source） / Update visibility/opacity/color/zoom range in place (no source rebuild)
+                  for (const layerSpec of expectedSpec.layers) {
+                    if (!map.getLayer(layerSpec.id)) continue
+                    try {
+                      map.setLayoutProperty(layerSpec.id, 'visibility', s.visible ? 'visible' : 'none')
+                    } catch { /* ignore */ }
+                    for (const [prop, value] of Object.entries(layerSpec.paint ?? {})) {
+                      try {
+                        map.setPaintProperty(layerSpec.id, prop as never, value as never)
+                      } catch { /* ignore unsupported paint prop */ }
+                    }
+                    const minZ = layerSpec.minzoom ?? 0
+                    const maxZ = layerSpec.maxzoom ?? 24
+                    map.setLayerZoomRange(layerSpec.id, minZ, maxZ)
+                  }
+                }
+              }
+              if (!prevT && !force && s.bbox && isValidWgsBbox(s.bbox)) {
+                const [w, so, e, n] = s.bbox
+                const sw = isGcj02Ref?.current ? wgs84ToGcj02(w, so) : [w, so] as [number, number]
+                const ne = isGcj02Ref?.current ? wgs84ToGcj02(e, n) : [e, n] as [number, number]
+                try {
+                  map.fitBounds([sw, ne], { padding: 60, maxZoom: 16 })
+                } catch { /* ignore invalid bounds */ }
+              }
+              failedNotifyRev.delete(s.id)
+              seen[s.id] = {
+                rev: s.rev,
+                visible: s.visible,
+                mode: 'tile',
+                color: s.color,
+                style: sourceKey,
+                shape: renderKey,
               }
               continue
             }
@@ -547,7 +701,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   map.setLayoutProperty(RID(s.id, 'hex'), 'visibility', s.visible ? 'visible' : 'none')
                 }
               }
-              if (!prev && !force) {
+              if (!prev && !force && !options?.noFit) {
                 // 首次出现 fit 到图层范围：优先使用服务端已算好的 s.bbox（避免扫描 8 万多边形几十万顶点， / First appearance: fit to the layer extent, preferring the server-computed s.bbox (avoids scanning 80k polygons with hundreds of thousands of vertices,
                 // 且在投影坐标/SRID=0 越界时能即时给出可见提示，而不是抛 Invalid LngLat 被静默吞掉）。 / and gives an immediate visible hint for projected coordinates/SRID=0 out-of-range instead of throwing Invalid LngLat that gets silently swallowed).
                 if (s.bbox) {

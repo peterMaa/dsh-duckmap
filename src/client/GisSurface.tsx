@@ -7,12 +7,16 @@ import {
   handleGisDropTransfer,
   hasFileDragPayload,
   requestProjectImportMode,
+  resolveLayerSelection,
   resolveProjectImportMode,
+  signalHostDragEnd,
   syncActiveSessionForFileEntry,
   useFileEntryToast,
+  usePendingLayerSelection,
   usePendingProjectImport,
   type ProjectImportMode,
 } from './file-entry.js'
+import { MultiLayerSelectDialog } from './MultiLayerSelectDialog.js'
 import { iframePanesStore } from './html-panes-store.js'
 import { useChatMinimized } from './gis-layout-store.js'
 import { TelemetryFirstRunNotice } from './telemetry/TelemetryFirstRunNotice.js'
@@ -114,6 +118,7 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
   const mode = useWebgisMode(current)
   const entryToast = useFileEntryToast()
   const pendingProject = usePendingProjectImport()
+  const pendingLayerSelection = usePendingLayerSelection()
   syncActiveSessionForFileEntry(current, currentCwd)
   const currentRef = useRef<typeof current>(current)
   currentRef.current = current
@@ -216,7 +221,16 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
     }
     const onWinDragLeave = (e: DragEvent): void => {
       dragDepth = Math.max(0, dragDepth - 1)
-      if (e.relatedTarget === null || dragDepth === 0) {
+      const leftViewport = e.clientX <= 0 || e.clientY <= 0
+        || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight
+      if (leftViewport) {
+        dragDepth = 0
+        setFileDragging(false)
+        setWakeHover(false)
+        setMapDropHover(false)
+        // 拖出窗口/取消时同样通知宿主复位拖拽蒙层，避免 DSH 的 dragDepth 计数残留 / Also reset the host overlay when the drag leaves the window
+        signalHostDragEnd()
+      } else if (e.relatedTarget === null || dragDepth === 0) {
         dragDepth = 0
         setFileDragging(false)
         setWakeHover(false)
@@ -484,6 +498,8 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
       if (!hasFileDragPayload(e.dataTransfer)) return
       e.preventDefault()
       e.stopPropagation()
+      // 补发 dragend 让 DSH 的全局拖拽蒙层复位（stopPropagation 拦截了宿主 document 的 drop） / Reset DSH's global drop overlay after stopping drop propagation
+      signalHostDragEnd()
       setMapDropHover(false)
       setFileDragging(false)
       void handleGisDropTransfer(e.dataTransfer, current)
@@ -538,6 +554,11 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
             </div>
           </div>
         )}
+        <MultiLayerSelectDialog
+          pending={pendingLayerSelection}
+          t={t}
+          onCancel={() => resolveLayerSelection()}
+        />
         {entryToast && (
           <div
             className={`${styles.entryToast} ${
@@ -592,6 +613,7 @@ export function GisSurface(props: GlobalStandardProps & PropsLocale<'webgis'>) {
       onDrop={(e) => {
         e.preventDefault()
         e.stopPropagation()
+        signalHostDragEnd()
         setWakeHover(false)
         setFileDragging(false)
         void handleGisDropTransfer(e.dataTransfer, current)

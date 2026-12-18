@@ -21,7 +21,12 @@ import { bbox as turfBbox } from '@turf/bbox'
 import { toWgs84 } from '@turf/projection'
 import type { BBox, Feature, FeatureCollection, Geometry, Position } from 'geojson'
 import { AMAP_VEC_TILES, BASE_MAPS, isGcj02Basemap, needsTiandituKey, type BaseMapCrs } from './basemaps.js'
-import { appendLayer, makeResultLayer, normalizeFC, RESULT_COLORS, type GisLayer, type LayerReloadSource } from './geo-processing.js'
+import { appendLayer, makeResultLayer, makeTileLayer, normalizeFC, RESULT_COLORS, type GisLayer, type LayerReloadSource } from './geo-processing.js'
+import { attachTileLayerRef, registerTileArchive, vectorSublayersFromMetadata, type RegisteredTileArchive } from './tiles/archive-manager.js'
+import type { TileFormat, TileKind, TileLayerSpec, TileProvider, VectorTileGeometryKind, VectorTileSublayer } from './tiles/types.js'
+import type { FormatId } from './formats/types.js'
+import { colorForSublayerId } from './tile-style.js'
+import { inspectSource, isRegistryFormat, loadSelectedLayers } from './formats/registry.js'
 import {
   defaultVisualStyle, isRgisZipBytes, labelSizeFromPx, labelSizePx, sanitizeChartSymbol, sanitizeVisualStyle,
   type ChartSymbolSpec, type LayerVisualStyle,
@@ -245,6 +250,24 @@ export interface RgisTileLayer {
   tile_size?: number
 }
 
+/** 持久化到 .rgis 的本地离线瓦片图层元数据（不含 token / archiveId / urlTemplate 等会话能力凭据）。 / Persisted local offline tile layer metadata in .rgis (no token/archiveId/urlTemplate session credentials). */
+export interface RgisTilePersisted {
+  provider: TileProvider
+  tileKind: TileKind
+  format: TileFormat
+  tileSize?: number
+  bounds?: [number, number, number, number]
+  minzoom?: number
+  maxzoom?: number
+  title?: string
+  attribution?: string
+  description?: string
+  opacity?: number
+  sublayers?: VectorTileSublayer[]
+  sourcePath?: string
+  sourceGroup?: { id: string; fileName: string; format: string }
+}
+
 export interface RgisLayer {
   id: number
   name: string
@@ -286,6 +309,8 @@ export interface RgisLayer {
   dsh_cluster?: boolean
   /** DuckMap 扩展：聚合显示重合值（米；RustGIS 桌面端自动忽略）。 / DuckMap extension: cluster coincidence tolerance in meters (ignored by RustGIS Desktop). */
   dsh_cluster_tolerance?: number
+  /** DuckMap 扩展：本地离线瓦片图层元数据与来源路径（不含令牌；RustGIS 桌面端自动忽略）。 / DuckMap extension: local offline tile layer metadata + source path (no token; ignored by RustGIS Desktop). */
+  dsh_tile?: RgisTilePersisted
 }
 
 export interface RgisMap {
@@ -1025,6 +1050,8 @@ export interface ParsedRgisLayer {
   cluster?: boolean
   /** 聚合显示重合值（米）。 / Cluster coincidence tolerance in meters. */
   clusterTolerance?: number
+  /** 本地离线瓦片图层持久化元数据（.rgis 导入；materialize 时重新签发令牌）。 / Persisted local offline tile metadata (.rgis import; token re-issued during materialize). */
+  tile?: RgisTilePersisted
 }
 
 export interface ParsedRgisProject {
@@ -1178,6 +1205,173 @@ function applyRgisRenderer(
   return { color: fallback }
 }
 
+const TILE_PROVIDERS = new Set<TileProvider>(['mbtiles', 'pmtiles'])
+const TILE_FORMATS = new Set<TileFormat>(['png', 'jpg', 'webp', 'pbf'])
+const TILE_GEOM_KINDS = new Set<VectorTileGeometryKind>(['point', 'line', 'polygon', 'mixed', 'unknown'])
+
+function rgisFiniteNumber(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+function rgisTileZoom(v: unknown): number | undefined {
+  const n = rgisFiniteNumber(v)
+  if (n === undefined || n < 0 || n > 30) return undefined
+  return Math.round(n)
+}
+
+/** 解析并净化 .rgis 中持久化的瓦片图层元数据（防御恶意/损坏字段）。 / Parse and sanitize persisted tile metadata in .rgis. */
+export function parseRgisTilePersisted(raw: unknown): RgisTilePersisted | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  const provider = r.provider as TileProvider
+  if (!TILE_PROVIDERS.has(provider)) return undefined
+  const tileKind = r.tileKind as TileKind
+  if (tileKind !== 'raster' && tileKind !== 'vector') return undefined
+  const format = r.format as TileFormat
+  if (!TILE_FORMATS.has(format)) return undefined
+  const out: RgisTilePersisted = { provider, tileKind, format }
+  const tileSize = rgisFiniteNumber(r.tileSize)
+  if (tileSize !== undefined && tileSize >= 128 && tileSize <= 1024) out.tileSize = Math.round(tileSize)
+  if (Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    out.bounds = [r.bounds[0] as number, r.bounds[1] as number, r.bounds[2] as number, r.bounds[3] as number]
+  }
+  const minzoom = rgisTileZoom(r.minzoom)
+  if (minzoom !== undefined) out.minzoom = minzoom
+  const maxzoom = rgisTileZoom(r.maxzoom)
+  if (maxzoom !== undefined) out.maxzoom = maxzoom
+  for (const k of ['title', 'attribution', 'description'] as const) {
+    const v = r[k]
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, 500)
+  }
+  const opacity = rgisFiniteNumber(r.opacity)
+  if (opacity !== undefined) out.opacity = Math.max(0.05, Math.min(1, opacity))
+  if (Array.isArray(r.sublayers)) {
+    const sublayers: VectorTileSublayer[] = []
+    const seen = new Set<string>()
+    for (const item of r.sublayers) {
+      if (!item || typeof item !== 'object') continue
+      const sl = item as Record<string, unknown>
+      if (typeof sl.id !== 'string' || !sl.id.trim() || seen.has(sl.id)) continue
+      seen.add(sl.id)
+      const geometryType = TILE_GEOM_KINDS.has(sl.geometryType as VectorTileGeometryKind)
+        ? (sl.geometryType as VectorTileGeometryKind)
+        : 'unknown'
+      const entry: VectorTileSublayer = {
+        id: sl.id,
+        geometryType,
+        visible: sl.visible !== false,
+      }
+      if (typeof sl.label === 'string' && sl.label.trim()) entry.label = sl.label.trim().slice(0, 200)
+      if (Array.isArray(sl.fields)) {
+        entry.fields = sl.fields.filter((f): f is string => typeof f === 'string').slice(0, 40)
+      }
+      const slOpacity = rgisFiniteNumber(sl.opacity)
+      if (slOpacity !== undefined) entry.opacity = Math.max(0.05, Math.min(1, slOpacity))
+      if (typeof sl.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(sl.color)) entry.color = sl.color
+      const slMin = rgisTileZoom(sl.minzoom)
+      if (slMin !== undefined) entry.minzoom = slMin
+      const slMax = rgisTileZoom(sl.maxzoom)
+      if (slMax !== undefined) entry.maxzoom = slMax
+      sublayers.push(entry)
+    }
+    if (sublayers.length > 0) out.sublayers = sublayers
+  }
+  if (typeof r.sourcePath === 'string' && r.sourcePath.trim()) out.sourcePath = r.sourcePath.trim()
+  if (r.sourceGroup && typeof r.sourceGroup === 'object' && !Array.isArray(r.sourceGroup)) {
+    const g = r.sourceGroup as Record<string, unknown>
+    if (typeof g.id === 'string' && typeof g.fileName === 'string' && typeof g.format === 'string') {
+      out.sourceGroup = { id: g.id, fileName: g.fileName, format: g.format }
+    }
+  }
+  return out
+}
+
+/** 由持久化元数据构造下发给客户端的瓦片规格；reg 为空时返回不可用占位（token/urlTemplate 为空）。 / Build tile spec from persisted metadata; without reg returns an unavailable placeholder. */
+function buildTileSpecFromPersisted(meta: RgisTilePersisted, name: string, reg?: RegisteredTileArchive): TileLayerSpec {
+  const md = reg?.metadata
+  const tileKind = md?.tileKind ?? meta.tileKind
+  const format = md?.format ?? meta.format
+  let sublayers: VectorTileSublayer[] | undefined
+  if (tileKind === 'vector') {
+    if (meta.sublayers && meta.sublayers.length > 0) {
+      sublayers = meta.sublayers.map((sl) => ({
+        ...sl,
+        visible: sl.visible !== false,
+        color: sl.color ?? colorForSublayerId(sl.id),
+      }))
+    } else if (md) {
+      sublayers = vectorSublayersFromMetadata(md, null)
+    } else {
+      sublayers = []
+    }
+  }
+  const bounds = meta.bounds ?? md?.bounds
+  const minzoom = meta.minzoom ?? md?.minzoom
+  const maxzoom = meta.maxzoom ?? md?.maxzoom
+  const attribution = meta.attribution ?? md?.attribution
+  const description = meta.description ?? md?.description
+  return {
+    provider: meta.provider,
+    tileKind,
+    archiveId: reg?.archiveId ?? '',
+    token: reg?.token ?? '',
+    urlTemplate: reg?.urlTemplate ?? '',
+    format,
+    tileSize: md?.tileSize ?? meta.tileSize ?? (tileKind === 'vector' ? 512 : 256),
+    ...(bounds ? { bounds } : {}),
+    ...(minzoom !== undefined ? { minzoom } : {}),
+    ...(maxzoom !== undefined ? { maxzoom } : {}),
+    scheme: 'xyz',
+    title: meta.title ?? md?.name ?? name,
+    ...(attribution ? { attribution } : {}),
+    ...(description ? { description } : {}),
+    opacity: meta.opacity ?? 1,
+    ...(sublayers ? { sublayers } : {}),
+    ...(meta.sourcePath ? { sourcePath: meta.sourcePath } : {}),
+  }
+}
+
+/** 将外部引用（ZIP 包内或本地文件）经统一 formats 管道加载为 FeatureCollection。 / Load an external reference through the unified formats pipeline. */
+async function loadExternalViaFormats(
+  sourcePath: string,
+  displayPath: string,
+  fileName: string,
+  opts: { ownsSource?: boolean } = {},
+): Promise<FeatureCollection | null> {
+  const engine = getDuckDb()
+  const { inspect } = await inspectSource(engine, sourcePath, {
+    persistPlan: false,
+    fileName,
+    displayPath,
+    sourceKind: opts.ownsSource ? 'upload' : 'local',
+  })
+  if (inspect.kind !== 'vector-layers') return null
+  const spatial = inspect.layers.filter((l) => l.spatial)
+  const chosen = spatial.slice(0, inspect.threshold).map((l) => l.name)
+  const loaded = await loadSelectedLayers(engine, {
+    inspect,
+    realPath: inspect.sourcePath,
+    fileName: inspect.fileName,
+    displayPath,
+    ...(opts.ownsSource ? { ownsSource: true } : {}),
+  }, { ...(chosen.length > 0 ? { layers: chosen } : {}) })
+  const features: Feature[] = []
+  try {
+    for (const lr of loaded.layers) {
+      if (lr.kind === 'vector') {
+        features.push(...lr.data.geojson.features)
+      }
+    }
+  } finally {
+    for (const lr of loaded.layers) {
+      if (lr.kind === 'vector' && lr.data.duckTable) {
+        await engine.dropTable(lr.data.duckTable).catch(() => {})
+      }
+    }
+  }
+  return { type: 'FeatureCollection', features }
+}
+
 /** 从 ZIP 包内或本地目录加载外部引用的矢量/CSV 文件。 / Load externally referenced vector/CSV files from ZIP archive entries or local base directory. */
 async function loadExternalLayerSource(
   sourcePath: string,
@@ -1203,11 +1397,22 @@ async function loadExternalLayerSource(
       if (ext === 'shp' || ext === 'zip') {
         return normalizeFC(await parseShapefileBuffer(Buffer.from(bytes), ext) as never)
       }
-      // 其余 GDAL 矢量格式（.gpkg / .fgb / .parquet）落临时文件再交 loadDataset / Write other GDAL vector formats (.gpkg / .fgb / .parquet) to a temp file and delegate to loadDataset
+      // 其余空间格式（.gpkg / .fgb / .parquet / .kml / .gpx / .geojsonl 等）落临时文件后交统一 formats 管道，必要时回退 loadDataset / Write other spatial formats to a temp file and use the unified formats pipeline, falling back to loadDataset
       const tmp = await mkdtemp(join(tmpdir(), 'dsh-duckmap-rgispkg-'))
       try {
         const tmpFile = join(tmp, basename(entryKey))
         await writeFile(tmpFile, bytes)
+        try {
+          const viaFormats = await loadExternalViaFormats(tmpFile, entryKey, basename(entryKey), { ownsSource: false })
+          if (viaFormats) return normalizeFC(viaFormats as never)
+        } catch (fmtErr) {
+          try {
+            const ds = await loadDataset(tmpFile, { amapKey })
+            return normalizeFC(ds.geojson as never)
+          } catch {
+            throw fmtErr
+          }
+        }
         const ds = await loadDataset(tmpFile, { amapKey })
         return normalizeFC(ds.geojson as never)
       } finally {
@@ -1224,6 +1429,17 @@ async function loadExternalLayerSource(
     if (!existsSync(safePath)) {
       notices.push(`图层「${layerName}」引用的外部文件不存在：${sourcePath}`)
       return null
+    }
+    try {
+      const viaFormats = await loadExternalViaFormats(safePath, sourcePath, basename(safePath), { ownsSource: false })
+      if (viaFormats) return normalizeFC(viaFormats as never)
+    } catch (fmtErr) {
+      try {
+        const ds = await loadDataset(safePath, { amapKey })
+        return normalizeFC(ds.geojson as never)
+      } catch {
+        throw fmtErr
+      }
     }
     const ds = await loadDataset(safePath, { amapKey })
     return normalizeFC(ds.geojson as never)
@@ -1300,6 +1516,30 @@ export async function parseRgisProject(
     const externalPath =
       (typeof rl.source === 'string' ? rl.source : rl.source && typeof rl.source === 'object' ? rl.source.path : undefined)
       ?? (typeof ds?.source === 'string' ? ds.source : undefined)
+
+    // 本地离线瓦片图层：只恢复持久化元数据与来源路径（不含令牌），materialize 时重新签发令牌 / Local offline tile layer: restore persisted metadata + source path (no token); token re-issued in materialize
+    const tileMeta = parseRgisTilePersisted((rl as unknown as { dsh_tile?: unknown }).dsh_tile)
+    if (tileMeta) {
+      if (typeof tileMeta.sourcePath === 'string' && !isAbsolute(tileMeta.sourcePath) && opts.baseDir) {
+        const resolvedTilePath = resolveSafeExternalPath(opts.baseDir, tileMeta.sourcePath)
+        if (resolvedTilePath) tileMeta.sourcePath = resolvedTilePath
+      }
+      const tileColor = tileMeta.sublayers?.find((sl) => sl.color)?.color ?? RESULT_COLORS[outLayers.length % RESULT_COLORS.length]!
+      outLayers.push({
+        name: layerName,
+        geojson: { type: 'FeatureCollection', features: [] },
+        visible: rl.visible !== false,
+        color: tileColor,
+        tile: tileMeta,
+        ...(rl.dsh_zoom_range && typeof rl.dsh_zoom_range === 'object' ? { zoomRange: rl.dsh_zoom_range } : {}),
+        ...(typeof rl.dsh_opacity === 'number' && Number.isFinite(rl.dsh_opacity)
+          ? { opacity: Math.max(0.05, Math.min(1, rl.dsh_opacity)) }
+          : {}),
+        ...(rl.selectable === false ? { selectable: false } : {}),
+        ...(rl.dsh_show_legend === false ? { showLegend: false } : {}),
+      })
+      continue
+    }
 
     let fc: FeatureCollection = { type: 'FeatureCollection', features: [] }
     const rawFeats = Array.isArray(ds?.features) ? ds.features : []
@@ -1839,6 +2079,81 @@ export async function serializeRgisProject(
   const engine = opts.duckEngine ?? (topToBottom.some((l) => l.duckTable) ? getDuckDb() : null)
 
   for (const layer of topToBottom) {
+    // 本地离线瓦片图层：只序列化元数据与 sourcePath（绝不含 token/archiveId/urlTemplate）；归档包不内嵌瓦片文件 / Local offline tile layer: serialize metadata + sourcePath only (never token/archiveId/urlTemplate); archives do not embed tile files
+    if (layer.mode === 'tile' && layer.tile) {
+      const t = layer.tile
+      const persisted: RgisTilePersisted = {
+        provider: t.provider,
+        tileKind: t.tileKind,
+        format: t.format,
+        ...(Number.isFinite(t.tileSize) ? { tileSize: t.tileSize } : {}),
+        ...(t.bounds ? { bounds: [t.bounds[0], t.bounds[1], t.bounds[2], t.bounds[3]] } : {}),
+        ...(t.minzoom !== undefined ? { minzoom: t.minzoom } : {}),
+        ...(t.maxzoom !== undefined ? { maxzoom: t.maxzoom } : {}),
+        ...(t.title ? { title: t.title } : {}),
+        ...(t.attribution ? { attribution: t.attribution } : {}),
+        ...(t.description ? { description: t.description } : {}),
+        ...(t.opacity !== undefined ? { opacity: t.opacity } : {}),
+        ...(t.sublayers && t.sublayers.length > 0
+          ? {
+              sublayers: t.sublayers.map((sl) => ({
+                id: sl.id,
+                geometryType: sl.geometryType,
+                visible: sl.visible !== false,
+                ...(sl.label ? { label: sl.label } : {}),
+                ...(sl.fields && sl.fields.length > 0 ? { fields: [...sl.fields] } : {}),
+                ...(sl.color ? { color: sl.color } : {}),
+                ...(sl.opacity !== undefined ? { opacity: sl.opacity } : {}),
+                ...(sl.minzoom !== undefined ? { minzoom: sl.minzoom } : {}),
+                ...(sl.maxzoom !== undefined ? { maxzoom: sl.maxzoom } : {}),
+              })),
+            }
+          : {}),
+        ...(t.sourcePath ? { sourcePath: t.sourcePath } : {}),
+        ...(layer.sourceGroup
+          ? { sourceGroup: { id: layer.sourceGroup.id, fileName: layer.sourceGroup.fileName, format: layer.sourceGroup.format } }
+          : {}),
+      }
+      if (!persisted.sourcePath) {
+        notices.push(`瓦片图层「${layer.name}」未记录本地来源路径，重开工程后无法自动重连，请重新加载源文件`)
+      } else if (isArchive) {
+        notices.push(`瓦片图层「${layer.name}」未内嵌瓦片归档（MBTiles/PMTiles 体积较大），已记录来源路径「${persisted.sourcePath}」，重开时需本机该路径有效`)
+      }
+      const tileRenderer: RgisRenderer = {
+        Single: {
+          fill: [59, 130, 246, 255],
+          stroke: [255, 255, 255, 255],
+          stroke_width: 1,
+          size: 6,
+          marker: 'circle',
+        },
+      }
+      rgisLayers.push({
+        id: nextLayerId++,
+        name: layer.name,
+        visible: layer.visible,
+        dataset: {
+          name: layer.name,
+          geometry_type: 'None',
+          fields: [],
+          features: [],
+          crs: 'LonLat',
+          source: persisted.sourcePath ?? null,
+        },
+        renderer: tileRenderer,
+        expanded: true,
+        selectable: layer.selectable !== false,
+        graphics: false,
+        blend: 'Normal',
+        priority: 0,
+        geometry_rev: 0,
+        ...(layer.showLegend === false ? { dsh_show_legend: false } : {}),
+        ...(layer.zoomRange ? { dsh_zoom_range: layer.zoomRange } : {}),
+        ...(t.opacity != null && t.opacity < 1 ? { dsh_opacity: t.opacity } : {}),
+        dsh_tile: persisted,
+      })
+      continue
+    }
     const totalRows = layer.totalCount ?? layer.featureCount
     const isUnmaterializedBig = layer.materialized === false && totalRows > RGIS_EMBED_LIMIT && !!layer.duckTable
 
@@ -2220,6 +2535,37 @@ export async function materializeImportedRgisLayers(
 ): Promise<GisLayer[]> {
   const out: GisLayer[] = []
   for (const item of parsed.layers) {
+    if (item.tile) {
+      const meta = item.tile
+      let reg: RegisteredTileArchive | undefined
+      if (!meta.sourcePath) {
+        parsed.notices.push(`瓦片图层「${item.name}」未记录本地来源路径，已保留占位；请重新加载源文件（MBTiles/PMTiles）`)
+      } else if (!existsSync(meta.sourcePath)) {
+        parsed.notices.push(`瓦片图层「${item.name}」的来源文件不存在：${meta.sourcePath}，已保留占位；请重新加载源文件`)
+      } else {
+        try {
+          reg = await registerTileArchive({ provider: meta.provider, sourcePath: meta.sourcePath })
+        } catch (err) {
+          parsed.notices.push(`瓦片图层「${item.name}」重新打开失败（${err instanceof Error ? err.message : String(err)}），已保留占位；请重新加载源文件`)
+        }
+      }
+      const spec = buildTileSpecFromPersisted(meta, item.name, reg)
+      const tileLayer = makeTileLayer({
+        id: allocId(),
+        name: item.name,
+        tile: spec,
+        ...(meta.sourceGroup ? { sourceGroup: { id: meta.sourceGroup.id, fileName: meta.sourceGroup.fileName, format: meta.sourceGroup.format as FormatId } } : {}),
+      })
+      if (reg) attachTileLayerRef(spec.token, tileLayer.id)
+      tileLayer.visible = item.visible
+      if (item.color) tileLayer.color = item.color
+      if (item.selectable === false) tileLayer.selectable = false
+      if (item.showLegend === false) tileLayer.showLegend = false
+      if (item.zoomRange) tileLayer.zoomRange = item.zoomRange
+      if (item.opacity != null) tileLayer.opacity = item.opacity
+      out.push(tileLayer)
+      continue
+    }
     let big: Awaited<ReturnType<NonNullable<typeof ingestBig>>> = null
     if (ingestBig && item.geojson.features.length > RGIS_EMBED_LIMIT) {
       try {

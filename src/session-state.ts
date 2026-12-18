@@ -184,10 +184,12 @@ export interface HtmlPaneEntry {
   title: string
   /** 宿主机令牌化只读路由，例如 `/webgis/html-pane/<token>/index.html`。 / Tokenized host read-only route, e.g., `/webgis/html-pane/<token>/index.html`. */
   url: string
-  /** 媒体形态：html（沙箱 iframe）/ image（图片）/ video（MP4 视频）。 / Media kind: 'html' (sandboxed iframe) / 'image' / 'video' (MP4). */
-  mediaKind?: 'html' | 'image' | 'video'
-  /** 可选原始宿主机路径（用于去重与展示）。 / Optional original host file path (used for deduplication and display). */
+  /** 媒体形态：html（沙箱 iframe）/ image（图片）/ video（MP4 视频）/ dash（工作区看板 .dash）。 / Media kind: 'html' (sandboxed iframe) / 'image' / 'video' (MP4) / 'dash' (workspace dashboard .dash). */
+  mediaKind?: 'html' | 'image' | 'video' | 'dash'
+  /** 可选原始宿主机路径（用于去重与展示；仅服务端内部使用，不直接暴露绝对路径给客户端）。 / Optional original host file path (dedupe/display; server-side only). */
   sourcePath?: string
+  /** 看板文件最近已知 mtime（用于客户端增量重载）。 / Last-known dashboard file mtime (for client incremental reload). */
+  sourceMtimeMs?: number
   createdAt: number
 }
 

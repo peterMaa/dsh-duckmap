@@ -66,6 +66,8 @@ const CHUNK_FILES: Record<string, string> = {
   tile3d: 'tile3d.js',
   draw: 'draw.js',
   export: 'export.js',
+  sqlstudio: 'sqlstudio.js',
+  dash: 'dash.js',
 }
 
 /**

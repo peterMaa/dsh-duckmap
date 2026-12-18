@@ -4,7 +4,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import styles from './webgis.module.css'
 import { sessionUrl } from './sessionUrl.js'
 import { ensure } from './chunk-loader.js'
-import { showFileEntryToast } from './file-entry.js'
+import { hideFileEntryToast, importBrowserFileToGis, openLayerSelectionDialog, showFileEntryToast, summarizeLoadToast } from './file-entry.js'
 import { detectClientMediaKind, iframePanesStore, type ServerHtmlPaneEntry } from './html-panes-store.js'
 import { AddOnlineServiceModal } from './AddOnlineServiceModal.js'
 import { AddDatabaseModal } from './AddDatabaseModal.js'
@@ -12,7 +12,7 @@ import { LayerExportModal } from './LayerExportModal.js'
 import { LayerPropertiesModal } from './LayerPropertiesModal.js'
 import { prefillComposerDraft } from './composer-prefill.js'
 import { hideHostSidebar, setChatMinimized, showHostSidebar, useChatMinimized, useHostSidebarCollapsed } from './gis-layout-store.js'
-import { defaultVisualStyle, isRgisZipBytes, pickDefaultLabelField } from '../map-style-presets.js'
+import { defaultVisualStyle, pickDefaultLabelField } from '../map-style-presets.js'
 import { gcj02ToWgs84 } from '../crs-gcj02.js'
 import type { BaseMapDef } from '../basemaps.js'
 import type { DisplayMode, LayerGroup, LayerSummary, LayerVisualStyle } from './gis-types.js'
@@ -37,7 +37,7 @@ interface DrawToolbarProps {
 function applyMapVisibilityNow(map: MapLibreMap | null, id: string, vis: boolean): void {
   if (!map) return
   const want = vis ? 'visible' : 'none'
-  const srcs = new Set([`gis-${id}`, `gis-${id}-hex`, `gis-${id}-raster-src`])
+  const srcs = new Set([`gis-${id}`, `gis-${id}-hex`, `gis-${id}-raster-src`, `gis-${id}-tile-src`])
   if (id === 'dataset') srcs.add('data')
   for (const l of map.getStyle().layers as Array<{ id: string; source?: string }>) {
     if (l.source && srcs.has(l.source)) {
@@ -207,10 +207,11 @@ export function LayerPanel(props: {
   mapRef: { current: MapLibreMap | null }
   onDrawingActive: (active: boolean) => void
   onExportMap?: () => void
-  onExportFeatures?: () => void
   onAskProjectImportMode?: (fileName: string) => Promise<'merge' | 'replace' | null>
   onZoomToTile3D?: (layerId: string) => void
   onRefreshState?: () => void
+  /** 打开 SQL Studio（可带图层 id 聚焦/预选）。 / Open SQL Studio (optionally focused on a layer id). */
+  onOpenSqlStudio?: (layerId?: string) => void
 }): JSX.Element {
   /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (layer count increases). */
   const [open, setOpen] = useState(() => props.layers.length > 0)
@@ -280,6 +281,7 @@ export function LayerPanel(props: {
       onDrawingActiveRef.current(false)
       setDrawingOpen(false)
       setExportMenuPos(null)
+      setSaveMenuPos(null)
       setMenu(null)
       setPos(null)
       setOpen(false)
@@ -339,6 +341,7 @@ export function LayerPanel(props: {
       setDrawingOpen(false)
       setOpenMenuPos(null)
       setExportMenuPos(null)
+      setSaveMenuPos(null)
       setMenu(null)
       setOpen(false)
     }
@@ -378,6 +381,11 @@ export function LayerPanel(props: {
   } | null>(null)
   /** 「导出 ▾」头部下拉菜单定位（null = 关闭）。 / Position of the header "Export ▾" dropdown (null = closed). */
   const [exportMenuPos, setExportMenuPos] = useState<{ x: number; y: number } | null>(null)
+  /** 「保存 ▾」头部下拉菜单定位（null = 关闭）。 / Position of the header "Save ▾" dropdown (null = closed). */
+  const [saveMenuPos, setSaveMenuPos] = useState<{ x: number; y: number } | null>(null)
+  /** 「从本地路径加载…」小弹窗状态。 / "Load from local path…" mini-dialog state. */
+  const [localPathOpen, setLocalPathOpen] = useState(false)
+  const [localPathValue, setLocalPathValue] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   /** 拖拽是否发生位移（区分「拖动」与「点击」）。 / Whether a drag actually moved (distinguishes dragging from clicking). */
   const didDrag = useRef(false)
@@ -494,6 +502,46 @@ export function LayerPanel(props: {
 
   const openSingleHtmlOrMediaFile = async (f: File): Promise<void> => {
     const hostPath = (f as File & { path?: string }).path
+    if (/\.dash$/i.test(f.name) || detectClientMediaKind(f.name) === 'dash') {
+      if (!hostPath) {
+        showFileEntryToast('fail', props.t('entry.dashWorkspaceOnly'), 4500)
+        return
+      }
+      try {
+        const res = await fetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            path: hostPath,
+            title: f.name,
+            workspaceOnly: true,
+            ...(props.sessionCwd ? { clientCwd: props.sessionCwd } : {}),
+          }),
+        })
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          pane?: ServerHtmlPaneEntry
+          panes?: ServerHtmlPaneEntry[]
+          focusId?: string | null
+          seq?: number
+          htmlPanesSeq?: number
+          message?: string
+        }
+        if (res.ok && body.ok !== false && (body.pane || Array.isArray(body.panes))) {
+          const panes = Array.isArray(body.panes) ? body.panes : undefined
+          const seq = body.seq ?? body.htmlPanesSeq ?? Date.now()
+          if (body.pane) iframePanesStore.addOrFocusServerPane(body.pane, { ...(panes ? { panes } : {}), seq, focus: true })
+          else if (panes) iframePanesStore.syncFromServer(panes, seq, body.focusId ?? null)
+          iframePanesStore.openPanel()
+          showFileEntryToast('ok', body.message ?? props.t('iframe.opened', { name: f.name }), 3200)
+        } else {
+          throw new Error(body.message ?? `HTTP ${res.status}`)
+        }
+      } catch (err) {
+        showFileEntryToast('fail', (err instanceof Error ? err.message : String(err)) || props.t('entry.dashWorkspaceOnly'), 4500)
+      }
+      return
+    }
     if (hostPath) {
       try {
         const res = await fetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
@@ -535,52 +583,75 @@ export function LayerPanel(props: {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    if (/\.(html?|png|jpe?g|gif|webp|svg|mp4)$/i.test(file.name)) {
+    if (/\.(html?|png|jpe?g|gif|webp|svg|mp4|dash)$/i.test(file.name)) {
       await openSingleHtmlOrMediaFile(file)
       return
     }
-    let mode: 'merge' | 'replace' | undefined
-    let isProject = /\.(rgis|rgisx|rgispkg)$/i.test(file.name)
-    if (!isProject && /\.zip$/i.test(file.name)) {
-      try {
-        const buf = await file.arrayBuffer()
-        isProject = isRgisZipBytes(new Uint8Array(buf))
-      } catch {
-        isProject = false
-      }
-    }
-    if (isProject) {
-      if (props.onAskProjectImportMode) {
-        const chosen = await props.onAskProjectImportMode(file.name)
-        if (!chosen) return
-        mode = chosen
-      } else {
-        mode = 'replace'
-      }
-    }
     setBusy(true)
     try {
-      const dataUrl: string = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result ?? ''))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(file)
-      })
-      const data = dataUrl.slice(dataUrl.indexOf(',') + 1)
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/import'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: file.name, data, ...(mode ? { mode } : {}) }),
-      })
-      // 来自其它会话的工程：把「引用原会话」预填到输入框（不自动发送）。 / Project from another session: pre-fill "reference the original session" into the input (without auto-sending).
-      const outcome = await res.json().catch(() => null) as { referencePrompt?: { text?: string } | null } | null
-      const promptText = outcome?.referencePrompt?.text
-      if (typeof promptText === 'string' && promptText) {
-        const ok = prefillComposerDraft(props.sessionId, promptText)
-        showFileEntryToast(ok ? 'ok' : 'fail', props.t(ok ? 'project.referencePrefilled' : 'project.referencePrefillFailed'), 5000)
+      await importBrowserFileToGis(file, file.name, props.sessionId)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 从本地路径加载（支持大文件与 .gdb 目录；>阈值弹选层框）。 / Load from local path (large files & .gdb directories; selection dialog above threshold). */
+  const loadFromLocalPath = async (rawPath: string): Promise<void> => {
+    const path = rawPath.trim()
+    if (!path) {
+      showFileEntryToast('fail', props.t('layer.localPathRequired'), 3000)
+      return
+    }
+    setBusy(true)
+    showFileEntryToast('loading', `正在解析并上图：${path}…`)
+    try {
+      const postLoad = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const res = await fetch(sessionUrl(props.sessionId, '/webgis/load-local'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (!res.ok || body.ok === false) {
+          throw new Error(typeof body.message === 'string' ? body.message : `HTTP ${res.status}`)
+        }
+        return body
       }
-    } catch {
-      // 导入失败靠轮询回显；如无新图层说明出错 / Import failures echo back via polling; no new layer means an error occurred
+      let body = await postLoad({
+        path,
+        ...(props.sessionCwd ? { clientCwd: props.sessionCwd } : {}),
+      })
+      if (body.status === 'needs_selection' && typeof body.runId === 'string' && Array.isArray(body.layers)) {
+        const inspect = body as unknown as Parameters<typeof openLayerSelectionDialog>[0]['inspect']
+        const out: { body: Record<string, unknown> | null } = { body: null }
+        await openLayerSelectionDialog({
+          inspect,
+          submit: async (layers: string[]) => {
+            showFileEntryToast('loading', `正在加载所选 ${layers.length} 个图层…`)
+            try {
+              out.body = await postLoad({ runId: inspect.runId, layers })
+            } catch (err) {
+              showFileEntryToast('fail', `上图失败：${err instanceof Error ? err.message : String(err)}`, 6500)
+              throw err
+            }
+          },
+        })
+        if (!out.body) {
+          hideFileEntryToast()
+          return
+        }
+        body = out.body
+      }
+      const promptText = (body.referencePrompt as { text?: string } | null | undefined)?.text
+      if (typeof promptText === 'string' && promptText) {
+        prefillComposerDraft(props.sessionId, promptText)
+      }
+      const summary = summarizeLoadToast(body as unknown as Parameters<typeof summarizeLoadToast>[0], `已上图：${path}`)
+      showFileEntryToast(summary.kind, summary.text, summary.kind === 'fail' ? 6500 : 4500)
+      setLocalPathOpen(false)
+      setLocalPathValue('')
+    } catch (err) {
+      showFileEntryToast('fail', `上图失败：${err instanceof Error ? err.message : String(err)}`, 6500)
     } finally {
       setBusy(false)
     }
@@ -591,6 +662,17 @@ export function LayerPanel(props: {
     const topName = props.mapName?.trim() || props.layers[props.layers.length - 1]?.name?.trim()
     setSaveProjectName(topName || 'DuckMap项目')
     setSaveDialogOpen(true)
+  }
+
+  /** 「分析」菜单入口：把空间分析 / SQL 分析指令预填到对话输入框，由用户在 DuckMap Agent 中确认发送。 / Analysis menu: prefill spatial/SQL analysis prompt into the composer draft for confirmation. */
+  const prefillAnalysisPrompt = (kind: 'spatial' | 'sql'): void => {
+    const prompt = props.t(kind === 'spatial' ? 'analysis.spatialPrompt' : 'analysis.sqlPrompt')
+    const ok = prefillComposerDraft(props.sessionId, prompt)
+    showFileEntryToast(
+      ok ? 'ok' : 'fail',
+      props.t(ok ? 'analysis.promptPrefilled' : 'analysis.promptPrefillFailed'),
+      4500,
+    )
   }
 
   /** 读取当前地图视野参数（始终归一为标准 WGS-84 写入 .rgis camera，避免高德 GCJ-02 二次偏移）。 / Read current map view parameters (always normalized to standard WGS-84 when writing the .rgis camera, avoiding a second GCJ-02 offset for Amap). */
@@ -1051,6 +1133,7 @@ export function LayerPanel(props: {
                   clickIfNotDragged(() => {
                     setAddMenuPos(null)
                     setExportMenuPos(null)
+                    setSaveMenuPos(null)
                     setOpenMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
                   })
                 }}
@@ -1067,6 +1150,7 @@ export function LayerPanel(props: {
                   clickIfNotDragged(() => {
                     setOpenMenuPos(null)
                     setExportMenuPos(null)
+                    setSaveMenuPos(null)
                     setAddMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
                   })
                 }}
@@ -1075,33 +1159,40 @@ export function LayerPanel(props: {
               >
                 {`${props.t('layer.addBtn')} ▾`}
               </button>
-              {(props.onExportMap || props.onExportFeatures) && (
-                <button
-                  type="button"
-                  className={styles.layerImportBtn}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    clickIfNotDragged(() => {
-                      setOpenMenuPos(null)
-                      setAddMenuPos(null)
-                      setExportMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
-                    })
-                  }}
-                  title={props.t('layer.exportTitle')}
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
-                  {props.t('layer.exportBtn')} ▾
-                </button>
-              )}
               <button
                 type="button"
                 className={styles.layerImportBtn}
-                onClick={() => clickIfNotDragged(() => openSaveDialog())}
-                disabled={busy}
-                title={props.t('project.saveTitle')}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  clickIfNotDragged(() => {
+                    setOpenMenuPos(null)
+                    setAddMenuPos(null)
+                    setSaveMenuPos(null)
+                    setExportMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+                  })
+                }}
+                title={props.t('layer.analysisMenuTitle')}
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                {props.t('project.saveBtn')}
+                {props.t('layer.analysisBtn')} ▾
+              </button>
+              <button
+                type="button"
+                className={styles.layerImportBtn}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  clickIfNotDragged(() => {
+                    setOpenMenuPos(null)
+                    setAddMenuPos(null)
+                    setExportMenuPos(null)
+                    setSaveMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+                  })
+                }}
+                disabled={busy}
+                title={props.t('project.saveMenuTitle')}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {props.t('project.saveBtn')} ▾
               </button>
             </div>
             <input
@@ -1114,7 +1205,7 @@ export function LayerPanel(props: {
             <input
               ref={fileRef}
               type="file"
-              accept=".xlsx,.xls,.shp,.zip,.csv,.geojson,.json"
+              accept=".xlsx,.xls,.shp,.zip,.csv,.geojson,.json,.geojsonl,.geojsonseq,.ndjson,.mbtiles,.pmtiles,.parquet,.geoparquet,.gpkg,.kml,.kmz,.gpx,.topojson,.fgb,.tab,.mif,.rgis,.rgisx,.rgispkg"
               hidden
               onChange={(e) => void onFileChange(e)}
             />
@@ -1217,6 +1308,30 @@ export function LayerPanel(props: {
                         <>
                           <span className={styles.layerModeBadge}>{(l.raster?.kind ?? 'xyz').toUpperCase()}</span>
                           {' · '}{props.t('addOnline.rasterBadgeDesc')}
+                        </>
+                      ) : l.mode === 'tile' && l.tile ? (
+                        <>
+                          <span className={styles.layerModeBadge} title={l.tile.sourcePath ?? l.tile.title ?? l.name}>
+                            {l.tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'}
+                          </span>
+                          {' · '}{String(l.tile.format ?? '').toUpperCase()}
+                          {typeof l.tile.minzoom === 'number' || typeof l.tile.maxzoom === 'number' ? (
+                            <>
+                              {' · '}{props.t('tile.zoomRange', {
+                                min: String(l.tile.minzoom ?? 0),
+                                max: String(l.tile.maxzoom ?? 24),
+                              })}
+                            </>
+                          ) : null}
+                          {' · '}
+                          {l.tile.tileKind === 'vector'
+                            ? props.t('tile.sublayersCount', {
+                                n: String((l.tile.sublayers ?? []).filter((sl) => sl.visible !== false).length),
+                              })
+                            : props.t('tile.badgeRaster')}
+                          {!l.tile.token || !l.tile.urlTemplate ? (
+                            <span className={styles.layerModeBadge} title={props.t('tile.unavailable')}>⚠ {props.t('tile.unavailable')}</span>
+                          ) : null}
                         </>
                       ) : (
                         <>
@@ -1484,6 +1599,19 @@ export function LayerPanel(props: {
             >
               {drawingOpen ? `${props.t('layer.addGraphics')} (${props.t('layer.createBtnClose')})` : props.t('layer.addGraphics')}
             </button>
+            <div className={styles.layerMenuDivider} />
+            <button
+              type="button"
+              className={`${styles.layerMenuItem} ${styles.layerMenuItemDanger}`}
+              title={props.t('layer.localPathDesc')}
+              onClick={() => {
+                setAddMenuPos(null)
+                setLocalPathValue('')
+                setLocalPathOpen(true)
+              }}
+            >
+              {props.t('layer.localPathMenu')}
+            </button>
           </div>
         </div>
       )}
@@ -1504,48 +1632,64 @@ export function LayerPanel(props: {
             <button
               type="button"
               className={styles.layerMenuItem}
-              disabled={(props.selectedCount ?? 0) === 0}
-              title={(props.selectedCount ?? 0) === 0 ? props.t('layer.exportFeaturesEmpty') : props.t('layer.exportFeatures')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                opacity: (props.selectedCount ?? 0) === 0 ? 0.45 : 1,
-                cursor: (props.selectedCount ?? 0) === 0 ? 'default' : 'pointer',
-              }}
+              title={props.t('layer.spatialAnalysisHint')}
               onClick={() => {
-                if ((props.selectedCount ?? 0) === 0) return
                 setExportMenuPos(null)
-                props.onExportFeatures?.()
+                prefillAnalysisPrompt('spatial')
               }}
             >
-              <span>{props.t('layer.exportFeatures')}</span>
-              {(props.selectedCount ?? 0) > 0 && (
-                <span
-                  style={{
-                    padding: '0 6px',
-                    borderRadius: 999,
-                    background: 'var(--dm-accent-soft)',
-                    color: 'var(--dm-accent-text)',
-                    fontSize: 10.5,
-                    fontWeight: 600,
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {props.selectedCount}
-                </span>
-              )}
+              {props.t('layer.spatialAnalysis')}
             </button>
             <button
               type="button"
               className={styles.layerMenuItem}
+              title={props.t('studio.openTitle')}
               onClick={() => {
                 setExportMenuPos(null)
+                props.onOpenSqlStudio?.()
+              }}
+            >
+              {props.t('studio.openBtn')}
+            </button>
+          </div>
+        </div>
+      )}
+      {saveMenuPos && (
+        <div
+          className={styles.layerMenuOverlay}
+          onPointerDown={() => setSaveMenuPos(null)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setSaveMenuPos(null)
+          }}
+        >
+          <div
+            className={styles.layerMenu}
+            style={{ left: saveMenuPos.x, top: saveMenuPos.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className={styles.layerMenuItem}
+              title={props.t('project.saveTitle')}
+              onClick={() => {
+                setSaveMenuPos(null)
+                openSaveDialog()
+              }}
+            >
+              {props.t('project.saveProject')}
+            </button>
+            <button
+              type="button"
+              className={styles.layerMenuItem}
+              disabled={!props.onExportMap}
+              title={props.t('layer.exportMap')}
+              onClick={() => {
+                setSaveMenuPos(null)
                 props.onExportMap?.()
               }}
             >
-              {props.t('layer.exportMap')}
+              {props.t('project.exportMap')}
             </button>
           </div>
         </div>
@@ -1555,7 +1699,9 @@ export function LayerPanel(props: {
         const l = props.layers.find((x) => x.id === menu.layer.id) ?? menu.layer
         const isTile3d = l.mode === 'tile3d'
         const isRaster = l.mode === 'raster'
-        const isVector = !isTile3d && !isRaster
+        const isTile = l.mode === 'tile'
+        const isVector = !isTile3d && !isRaster && !isTile
+        const tileActionDisabledTitle = isTile ? props.t('tile.unsupportedAction') : undefined
         const canPaste = Boolean(props.layerClipboard?.hasItem)
         const groups = props.layerGroups ?? []
 
@@ -1601,11 +1747,12 @@ export function LayerPanel(props: {
                 {l.name}
               </div>
 
-              {(isVector || isTile3d) && (
+              {(isVector || isTile3d || isTile) && (
                 <button
                   type="button"
                   className={styles.layerMenuItem}
-                  disabled={isVector && !l.bbox}
+                  disabled={(isVector || isTile) && !l.bbox}
+                  title={(isVector || isTile) && !l.bbox ? props.t('layer.zoomToLayerDisabled') : undefined}
                   onClick={() => {
                     if (isTile3d) props.onZoomToTile3D?.(l.id)
                     else props.onZoomToLayer?.(l)
@@ -1614,6 +1761,26 @@ export function LayerPanel(props: {
                 >
                   {props.t('layer.zoomToLayer')}
                 </button>
+              )}
+
+              {isTile && (
+                <>
+                  <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
+                    {props.t('layer.attrTable')}
+                  </button>
+                  <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
+                    {props.t('layer.symbology')}
+                  </button>
+                  <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
+                    {props.t('style.modeGraduated')}
+                  </button>
+                  <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
+                    {props.t('layer.chartSymbol')}
+                  </button>
+                  <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
+                    {props.t('layer.showLabels')}
+                  </button>
+                </>
               )}
 
               {isVector && (
@@ -1717,7 +1884,10 @@ export function LayerPanel(props: {
                   <button
                     type="button"
                     className={styles.layerMenuItem}
+                    disabled={isTile}
+                    title={tileActionDisabledTitle}
                     onClick={() => {
+                      if (isTile) return
                       void action({ id: l.id, action: 'copy' }).then((r) => {
                         if (r?.ok) showFileEntryToast('ok', r.message ?? props.t('layer.copiedToast', { name: l.name }), 2500)
                       })
@@ -1818,6 +1988,18 @@ export function LayerPanel(props: {
                 )}
               </div>
 
+              {isVector && props.onOpenSqlStudio && (
+                <button
+                  type="button"
+                  className={styles.layerMenuItem}
+                  onClick={() => {
+                    closeMenu()
+                    props.onOpenSqlStudio?.(l.id)
+                  }}
+                >
+                  {props.t('studio.menuOpenLayer')}
+                </button>
+              )}
               {isVector && (
                 <button
                   type="button"
@@ -1827,6 +2009,11 @@ export function LayerPanel(props: {
                     closeMenu()
                   }}
                 >
+                  {props.t('layer.exportFeaturesDlg')}
+                </button>
+              )}
+              {isTile && (
+                <button type="button" className={styles.layerMenuItem} disabled title={tileActionDisabledTitle}>
                   {props.t('layer.exportFeaturesDlg')}
                 </button>
               )}
@@ -1999,6 +2186,54 @@ export function LayerPanel(props: {
         onClose={() => setPropsLayer(null)}
         onUpdated={() => props.onRefreshState?.()}
       />
+      {localPathOpen && (
+        <div
+          className={styles.projectModalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.t('layer.localPathTitle')}
+          onPointerDown={() => { if (!busy) setLocalPathOpen(false) }}
+        >
+          <div
+            className={`${styles.projectModalCard} ${styles.localPathModal}`}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className={styles.projectModalTitle}>{props.t('layer.localPathTitle')}</div>
+            <div className={styles.projectModalDesc}>{props.t('layer.localPathDesc')}</div>
+            <input
+              className={styles.localPathInput}
+              type="text"
+              autoFocus
+              value={localPathValue}
+              placeholder={props.t('layer.localPathPh')}
+              disabled={busy}
+              onChange={(e) => setLocalPathValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !busy) void loadFromLocalPath(localPathValue)
+                if (e.key === 'Escape' && !busy) setLocalPathOpen(false)
+              }}
+            />
+            <div className={styles.projectModalActions}>
+              <button
+                type="button"
+                className={`${styles.projectModalBtn} ${styles.projectModalBtnGhost}`}
+                disabled={busy}
+                onClick={() => setLocalPathOpen(false)}
+              >
+                {props.t('multiLayer.cancel')}
+              </button>
+              <button
+                type="button"
+                className={`${styles.projectModalBtn} ${styles.projectModalBtnPrimary}`}
+                disabled={busy}
+                onClick={() => void loadFromLocalPath(localPathValue)}
+              >
+                {busy ? props.t('multiLayer.loading') : props.t('layer.localPathLoad')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {saveDialogOpen && (
         <div
           className={styles.projectModalBackdrop}

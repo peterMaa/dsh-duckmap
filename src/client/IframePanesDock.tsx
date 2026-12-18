@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import type { ComponentType, JSX } from 'react'
 import {
   useEffect,
   useRef,
@@ -17,9 +17,85 @@ import {
   type ServerHtmlPaneEntry,
 } from './html-panes-store.js'
 import { sessionUrl } from './sessionUrl.js'
+import { ensure } from './chunk-loader.js'
 import { showFileEntryToast } from './file-entry.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
+
+
+interface DashPaneInfo {
+  id: string
+  title: string
+  sourcePath?: string
+  sourceMtimeMs?: number
+  mediaKind?: string
+}
+
+interface DashPaneCompProps {
+  pane: DashPaneInfo
+  sessionId?: string
+  t: WebgisT
+  width: number
+  height: number
+  active: boolean
+  reloadSeq?: number
+}
+
+type DashPaneComp = ComponentType<DashPaneCompProps>
+
+function effectiveWidthForDash(dockWidthPx: number, containerWidth: number): number {
+  const maxRightW = containerWidth > 0 ? Math.max(260, Math.round(containerWidth * 0.65)) : 900
+  return Math.min(dockWidthPx, maxRightW)
+}
+
+function effectiveHeightForDash(dockHeightPx: number, containerHeight: number): number {
+  const maxBottomH = containerHeight > 0 ? Math.max(180, Math.round(containerHeight * 0.62)) : 640
+  return Math.min(dockHeightPx, maxBottomH)
+}
+
+let cachedDashPane: DashPaneComp | null = null
+
+/** 懒加载 assets/dash.js 并渲染看板停靠容器（加载中/失败可重试）。 */
+function DashPaneLoader(props: DashPaneCompProps): JSX.Element {
+  const [Comp, setComp] = useState<DashPaneComp | null>(cachedDashPane)
+  const [err, setErr] = useState<string | null>(null)
+  const [retrySeq, setRetrySeq] = useState(0)
+  useEffect(() => {
+    if (Comp) return
+    let alive = true
+    setErr(null)
+    ensure('dash')
+      .then((api) => {
+        const C = api.DashPane as DashPaneComp | undefined
+        if (typeof C !== 'function') throw new Error('DashPane export missing')
+        cachedDashPane = C
+        if (alive) setComp(() => C)
+      })
+      .catch((e: unknown) => {
+        if (alive) setErr(e instanceof Error ? e.message : String(e))
+      })
+    return () => { alive = false }
+  }, [Comp, retrySeq])
+  if (err) {
+    return (
+      <div className={styles.iframeEmptyState} data-dash-load-error="">
+        <div className={styles.iframeEmptyTitle}>{props.t('iframe.sourceLoadFailed')}</div>
+        <div className={styles.iframeEmptyDesc}>{err}</div>
+        <button type="button" className={styles.iframeEmptyBtn} onClick={() => { setErr(null); setRetrySeq((n) => n + 1) }}>
+          {props.t('iframe.retry')}
+        </button>
+      </div>
+    )
+  }
+  if (!Comp) {
+    return (
+      <div className={styles.iframeEmptyState} data-dash-loading="">
+        <div className={styles.iframeEmptyDesc}>{props.t('iframe.sourceLoading')}</div>
+      </div>
+    )
+  }
+  return <Comp {...props} />
+}
 
 export interface IframePanesDockProps {
   sessionId?: string
@@ -76,6 +152,13 @@ export function IframePanesDock({
 
   const isBottom = snap.dock === 'bottom'
   const pageInfo = computeIframePageSlice(snap.panes, snap.page, snap.maxVisible, snap.maximizedId)
+  const visibleCount = Math.max(1, pageInfo.visible.length)
+  const dashPaneWidth = isBottom
+    ? Math.max(200, Math.floor((containerWidth > 0 ? containerWidth : 900) / visibleCount) - 18)
+    : Math.max(180, effectiveWidthForDash(snap.dockWidthPx, containerWidth) - 18)
+  const dashPaneHeight = isBottom
+    ? Math.max(140, effectiveHeightForDash(snap.dockHeightPx, containerHeight) - 86)
+    : Math.max(160, (containerHeight > 0 ? containerHeight : 560) - 112)
 
   // 计算安全尺寸，确保地图区域至少保留 260×200 可交互空间 / Compute safe dimensions so the map area retains at least 260×200 interactive space
   const maxRightW = containerWidth > 0 ? Math.max(260, Math.round(containerWidth * 0.65)) : 900
@@ -135,6 +218,10 @@ export function IframePanesDock({
       }
       try {
         const mk = detectClientMediaKind(file.name)
+        if (mk === 'dash') {
+          showFileEntryToast('fail', /^en/i.test(document.documentElement.lang || '') ? 'Dashboard files must come from the local workspace' : '看板文件需来自本地工作区', 4500)
+          continue
+        }
         if (mk === 'image' || mk === 'video') {
           const blobUrl = URL.createObjectURL(file)
           iframePanesStore.addLocalMediaPane(file.name, blobUrl, mk)
@@ -393,7 +480,8 @@ export function IframePanesDock({
           return (
             <section key={pane.id} className={styles.iframeSubPane}>
               <header className={styles.iframeSubPaneHeader}>
-                <span className={styles.iframeSubPaneTitle} title={pane.sourcePath || pane.title}>
+                <span className={styles.iframeSubPaneTitle} title={pane.sourcePath || pane.title} data-pane-kind={pane.mediaKind}>
+                  {pane.mediaKind === 'dash' ? '📊 ' : pane.mediaKind === 'image' ? '🖼 ' : pane.mediaKind === 'video' ? '🎬 ' : ''}
                   {pane.title}
                 </span>
                 <div className={styles.iframeSubPaneActions}>
@@ -447,7 +535,23 @@ export function IframePanesDock({
                 </div>
               </header>
               <div className={styles.iframeFrameWrap}>
-                {pane.mediaKind === 'image' ? (
+                {pane.mediaKind === 'dash' ? (
+                  <DashPaneLoader
+                    pane={{
+                      id: pane.id,
+                      title: pane.title,
+                      ...(pane.sourcePath ? { sourcePath: pane.sourcePath } : {}),
+                      ...(pane.sourceMtimeMs !== undefined ? { sourceMtimeMs: pane.sourceMtimeMs } : {}),
+                      mediaKind: pane.mediaKind,
+                    }}
+                    sessionId={sessionId}
+                    t={t}
+                    width={dashPaneWidth}
+                    height={dashPaneHeight}
+                    active={!snap.collapsed}
+                    reloadSeq={rSeq}
+                  />
+                ) : pane.mediaKind === 'image' ? (
                   <div className={styles.iframeMediaStage}>
                     <img
                       key={`${pane.id}:${rSeq}`}

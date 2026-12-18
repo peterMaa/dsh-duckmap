@@ -191,6 +191,8 @@ export const VECTOR_SOURCE_EXTS = ['shp', 'gdb', 'gpkg', 'kml', 'tab', 'mif', 'd
 export interface VectorSourceDataOpts {
   layer?: string
   sourceCrs?: string | null
+  /** 建表后剔除的内部列（如 GDAL 输出的 OGC_FID）。 / Internal columns to drop after table creation (e.g. GDAL's OGC_FID). */
+  dropColumns?: string[]
 }
 
 /** loadVectorSourceData 的输入：路径 + 可选图层/源坐标系。 / Input options for `loadVectorSourceData`: path + optional layer/source CRS. */
@@ -221,6 +223,16 @@ export async function loadVectorSourceData(
   } catch (err) {
     await engine.dropTable(table).catch(() => {})
     throw err
+  }
+  // 剔除内部列（GDAL 的 OGC_FID 等）：在采样与属性检测之前 DROP。 / Drop internal columns (GDAL's OGC_FID etc.) before sampling and attribute detection.
+  if (opts.dropColumns && opts.dropColumns.length > 0) {
+    for (const col of opts.dropColumns) {
+      if (!created.columns.includes(col)) continue
+      try {
+        await engine.exec(`ALTER TABLE ${table} DROP COLUMN ${quoteIdent(col)}`)
+        created.columns = created.columns.filter((c) => c !== col)
+      } catch { /* 忽略剔除失败 / ignore drop failure */ }
+    }
   }
   const small = created.count <= engine.threshold
   const geomName = created.geomCol

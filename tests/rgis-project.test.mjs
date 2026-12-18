@@ -22,6 +22,12 @@ import {
   toRgisRamp,
 } from '../lib/rgis-project.js'
 import { makeResultLayer } from '../lib/geo-processing.js'
+import { inspectSource, loadSelectedLayers } from '../lib/formats/registry.js'
+import { buildLayerFromLoadResult } from '../lib/format-layer-builder.js'
+import {
+  __resetTileArchivesForTests, getTileArchiveDebugState, getTileBytesByToken, hasTileArchiveToken,
+} from '../lib/tiles/archive-manager.js'
+import { gzipBytes, makeMbtiles, makeMvtTile } from './_fixtures.mjs'
 import { emptyWebgisState } from '../lib/session-state.js'
 import {
   isInternalDshDir,
@@ -1083,5 +1089,179 @@ test('resolveSessionWorkDirDetailed + readSessionTitleSafe：工作区根目录�
     rmSync(dirQueryProj, { recursive: true, force: true })
     rmSync(dirClientHint, { recursive: true, force: true })
     rmSync(dirDefault, { recursive: true, force: true })
+  }
+})
+
+// ======================= 本地离线瓦片图层 .rgis 持久化 / 重连 =======================
+
+test('.rgis 瓦片图层持久化：只存元数据与 sourcePath（不含 token），重开校验路径并重新签发令牌；.rgispkg 不内嵌瓦片包 / tile layer persistence, reconnect and archive exclusion', async () => {
+  await __resetTileArchivesForTests()
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-rgis-tile-'))
+  try {
+    const VECTOR_TILE = makeMvtTile([
+      { name: 'roads', features: [{ id: 1, type: 'line', geometry: [[0, 0], [100, 100]], properties: { name: 'Main' } }] },
+      { name: 'poi', features: [{ id: 10, type: 'point', geometry: [500, 500], properties: { name: 'Cafe' } }] },
+    ])
+    const file = makeMbtiles(join(dir, 'city.mbtiles'), {
+      metadata: {
+        format: 'pbf',
+        name: '城市矢量瓦片',
+        json: JSON.stringify({
+          vector_layers: [
+            { id: 'roads', fields: ['name'], description: '道路' },
+            { id: 'poi', fields: ['name'], description: '兴趣点' },
+          ],
+        }),
+      },
+      tiles: [{ z: 0, x: 0, y: 0, data: gzipBytes(VECTOR_TILE) }],
+    })
+    const { inspect } = await inspectSource({}, file, { persistPlan: false })
+    const loaded = await loadSelectedLayers({}, {
+      inspect, realPath: file, fileName: 'city.mbtiles', displayPath: file,
+    })
+    const layer = buildLayerFromLoadResult({ id: 'tile_1', result: loaded.layers[0], source: 'import' })
+    const originalToken = layer.tile.token
+    assert.match(originalToken, /^[a-f0-9]{32}$/)
+    assert.equal(layer.tile.sourcePath, file)
+    // 模拟用户在图层面板的修改：子层显隐/透明度/颜色、整体透明度、缩放范围、图例开关
+    layer.tile.opacity = 0.7
+    layer.opacity = 0.7
+    layer.tile.sublayers.find((s) => s.id === 'roads').visible = false
+    layer.tile.sublayers.find((s) => s.id === 'roads').opacity = 0.4
+    layer.tile.sublayers.find((s) => s.id === 'roads').color = '#ff0000'
+    layer.zoomRange = { min: 2, max: 12 }
+    layer.showLegend = false
+
+    const st = emptyWebgisState()
+    st.layers = [layer]
+    assert.equal(shouldExportAsRgisPkg(st.layers), false, '瓦片图层不应触发 .rgispkg 自动升级')
+
+    // 1) .rgis 导出：只含元数据与 sourcePath，绝不含 token / archiveId / urlTemplate
+    const exported = await serializeRgisProject(st, { projectName: 'TileProj', format: 'auto' })
+    assert.equal(exported.format, 'rgis')
+    assert.equal(exported.layerCount, 1)
+    const raw = exported.rgisJson
+    assert.equal(raw.includes(originalToken), false, '导出不应包含令牌')
+    assert.equal(raw.includes('urlTemplate'), false)
+    assert.equal(raw.includes('archiveId'), false)
+    const doc = JSON.parse(raw)
+    const rl = doc.maps[0].layers[0]
+    assert.equal(rl.dataset.source, file)
+    assert.equal(rl.dsh_opacity, 0.7)
+    assert.equal(rl.dsh_show_legend, false)
+    assert.deepEqual(rl.dsh_zoom_range, { min: 2, max: 12 })
+    const persisted = rl.dsh_tile
+    assert.equal(persisted.provider, 'mbtiles')
+    assert.equal(persisted.tileKind, 'vector')
+    assert.equal(persisted.format, 'pbf')
+    assert.equal(persisted.sourcePath, file)
+    assert.equal(persisted.opacity, 0.7)
+    assert.equal(persisted.title, '城市矢量瓦片')
+    assert.equal(persisted.token, undefined)
+    const roadsMeta = persisted.sublayers.find((s) => s.id === 'roads')
+    assert.equal(roadsMeta.visible, false)
+    assert.equal(roadsMeta.opacity, 0.4)
+    assert.equal(roadsMeta.color, '#ff0000')
+    assert.deepEqual(roadsMeta.fields, ['name'])
+    const poiMeta = persisted.sublayers.find((s) => s.id === 'poi')
+    assert.equal(poiMeta.visible, true)
+
+    // 2) 解析：恢复 tile 元数据与 sourcePath
+    const parsed = await parseRgisProject(raw)
+    assert.equal(parsed.layers.length, 1)
+    assert.equal(parsed.layers[0].tile.provider, 'mbtiles')
+    assert.equal(parsed.layers[0].tile.sourcePath, file)
+    assert.equal(parsed.layers[0].tile.sublayers.find((s) => s.id === 'roads').visible, false)
+    assert.equal(parsed.layers[0].opacity, 0.7)
+
+    // 3) 模拟服务重启后重新打开：令牌重新签发、子层样式恢复、可正常取瓦片
+    await __resetTileArchivesForTests()
+    const st2 = emptyWebgisState()
+    const dropped = []
+    const deps = {
+      seqs: { importSeq: 0, navigateSeq: 0 },
+      dropLayerResources: (l) => dropped.push(l.id),
+    }
+    const res = await applyRgisProjectToState(parsed, st2, 'sess-tile', 'replace', deps)
+    assert.equal(res.mode, 'replace')
+    assert.equal(st2.layers.length, 1)
+    const rt = st2.layers[0]
+    assert.equal(rt.mode, 'tile')
+    assert.equal(rt.tile.provider, 'mbtiles')
+    assert.match(rt.tile.token, /^[a-f0-9]{32}$/)
+    assert.notEqual(rt.tile.token, originalToken, '重开应签发新令牌')
+    assert.equal(hasTileArchiveToken(rt.tile.token), true)
+    assert.equal(rt.tile.urlTemplate, `/webgis/tiles/${rt.tile.token}/{z}/{x}/{y}.pbf`)
+    assert.equal(rt.tile.opacity, 0.7)
+    assert.equal(rt.opacity, 0.7)
+    assert.deepEqual(rt.zoomRange, { min: 2, max: 12 })
+    assert.equal(rt.showLegend, false)
+    const rtRoads = rt.tile.sublayers.find((s) => s.id === 'roads')
+    assert.equal(rtRoads.visible, false)
+    assert.equal(rtRoads.opacity, 0.4)
+    assert.equal(rtRoads.color, '#ff0000')
+    assert.equal(rt.tile.sublayers.find((s) => s.id === 'poi').visible, true)
+    assert.equal(rt.tile.sourcePath, file)
+    const dbg = getTileArchiveDebugState()
+    assert.equal(dbg.tokens.length, 1)
+    assert.equal(dbg.records[0].sourcePath, file)
+    assert.deepEqual(dbg.records[0].layerIds, [rt.id])
+    const bytes = await getTileBytesByToken(rt.tile.token, 0, 0, 0)
+    assert.ok(bytes && bytes.byteLength > 0)
+
+    // 4) 来源路径缺失：保留占位（空 token）并给出提示，不创建归档
+    await __resetTileArchivesForTests()
+    const missingFile = join(dir, 'gone.mbtiles')
+    const missingDoc = {
+      ...doc,
+      maps: [{
+        ...doc.maps[0],
+        layers: [{ ...rl, dsh_tile: { ...persisted, sourcePath: missingFile } }],
+      }],
+    }
+    const parsedMissing = await parseRgisProject(JSON.stringify(missingDoc))
+    const st3 = emptyWebgisState()
+    await applyRgisProjectToState(parsedMissing, st3, 'sess-tile', 'replace', {
+      seqs: { importSeq: 0, navigateSeq: 0 },
+      dropLayerResources: () => {},
+    })
+    assert.equal(st3.layers.length, 1)
+    assert.equal(st3.layers[0].mode, 'tile')
+    assert.equal(st3.layers[0].tile.token, '')
+    assert.equal(st3.layers[0].tile.urlTemplate, '')
+    assert.ok(parsedMissing.notices.some((n) => /来源文件不存在/.test(n) && /gone\.mbtiles/.test(n)))
+    assert.equal(getTileArchiveDebugState().records.length, 0)
+
+    // 5) 未记录 sourcePath：同样保留占位并提示
+    const { sourcePath: _omit, ...noPathTile } = persisted
+    const noPathDoc = {
+      ...doc,
+      maps: [{
+        ...doc.maps[0],
+        layers: [{ ...rl, dsh_tile: noPathTile }],
+      }],
+    }
+    const parsedNoPath = await parseRgisProject(JSON.stringify(noPathDoc))
+    const st4 = emptyWebgisState()
+    await applyRgisProjectToState(parsedNoPath, st4, 'sess-tile', 'replace', {
+      seqs: { importSeq: 0, navigateSeq: 0 },
+      dropLayerResources: () => {},
+    })
+    assert.equal(st4.layers[0].tile.token, '')
+    assert.ok(parsedNoPath.notices.some((n) => /未记录本地来源路径/.test(n)))
+
+    // 6) .rgispkg 不内嵌瓦片归档，只记录来源路径并给出提示
+    const pkg = await serializeRgisProject(st, { projectName: 'TilePkg', format: 'rgispkg' })
+    assert.equal(pkg.format, 'rgispkg')
+    assert.ok(pkg.pkgBytes && pkg.pkgBytes.byteLength > 0)
+    assert.ok(pkg.notices.some((n) => /未内嵌瓦片归档/.test(n) && n.includes(file)))
+    const entries = unzipSync(pkg.pkgBytes)
+    assert.equal(Object.keys(entries).some((name) => /\.(mbtiles|pmtiles)$/i.test(name)), false, '.rgispkg 不应内嵌瓦片包文件')
+    const inner = JSON.parse(Buffer.from(entries[Object.keys(entries).find((n) => n.endsWith('.rgis'))]).toString('utf8'))
+    assert.equal(inner.maps[0].layers[0].dsh_tile.sourcePath, file)
+    assert.equal(JSON.stringify(inner).includes(originalToken), false)
+  } finally {
+    await __resetTileArchivesForTests()
+    rmSync(dir, { recursive: true, force: true })
   }
 })

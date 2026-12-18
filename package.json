@@ -1,13 +1,15 @@
 {
   "name": "dsh-duckmap",
-  "version": "0.3.1",
-  "description": "DuckMap — DeepSeek Harness (DSH) WebGIS plugin: map reading, map manipulation and 3D world comprehension.",
+  "version": "0.3.101",
+  "description": "DuckMap — DeepSeek Harness (DSH) DuckDB + WebGIS plugin: Expand spatial understanding, analysis and mapping based on  conversational context.",
   "keywords": [
     "dsh",
+    "duckdb",
     "webgis",
     "gis",
     "GIS agent",
-    "Mapping"
+    "mapping",
+    "analysis"
   ],
   "license": "MIT",
   "repository": {
@@ -73,6 +75,12 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@deck.gl/aggregation-layers": "^9.3.11",
     "@deck.gl/core": "^9.3.11",
     "@deck.gl/layers": "^9.3.11",
@@ -140,6 +148,7 @@
     "@deepseek-ai/dsh-workspace": "^0.3.0-rc.1",
     "@deepseek-ai/schemastery": "~3.20.0",
     "@geoarrow/deck.gl-geoarrow": "^0.4.1",
+    "@lezer/highlight": "^1.2.5",
     "@turf/bezier-spline": "^7.4.0",
     "@types/node": "^26.2.0",
     "@types/pg": "^8.23.1",
@@ -166,6 +175,7 @@
     "@deck.gl/geo-layers": "^9.3.11",
     "@deck.gl/mesh-layers": "^9.3.11",
     "@duckdb/node-api": "1.5.5-r.5",
+    "@mapbox/vector-tile": "^3.0.0",
     "@turf/bbox": "^7.4.0",
     "@turf/bbox-polygon": "^7.4.0",
     "@turf/boolean-contains": "^7.4.0",
@@ -187,10 +197,17 @@
     "@types/papaparse": "^5.5.2",
     "@walkthru-earth/objex-utils": "^1.5.0",
     "apache-arrow": "^21.2.0",
+    "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.3",
+    "flatbuffers": "^25.9.23",
+    "flatgeobuf": "^4.7.0",
     "papaparse": "^5.6.0",
+    "pbf": "^5.2.1",
     "pg": "^8.23.0",
+    "pmtiles": "^4.5.0",
+    "proj4": "^2.23.0",
     "shpjs": "^6.2.0",
+    "topojson-client": "^3.1.0",
     "wkx": "^0.5.0"
   }
 }

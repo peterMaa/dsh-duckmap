@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
 import { sessionUrl } from './sessionUrl.js'
 import { showFileEntryToast } from './file-entry.js'
@@ -16,6 +16,37 @@ interface FieldMeta {
   sample: string
 }
 
+export interface TileSublayerMeta {
+  id: string
+  label?: string
+  geometryType?: string
+  fields?: string[]
+  visible?: boolean
+  color?: string
+  opacity?: number
+  minzoom?: number
+  maxzoom?: number
+}
+
+export interface TileMetaPayload {
+  provider: string
+  tileKind: 'raster' | 'vector' | string
+  format: string
+  tileSize?: number
+  bounds?: [number, number, number, number]
+  minzoom?: number
+  maxzoom?: number
+  title?: string
+  attribution?: string
+  description?: string
+  opacity?: number
+  sourcePath?: string
+  urlTemplate?: string
+  token?: string
+  sublayers?: TileSublayerMeta[]
+  sourceGroup?: { id: string; fileName: string; format: string }
+}
+
 interface LayerMetaPayload {
   id: string
   name: string
@@ -29,6 +60,7 @@ interface LayerMetaPayload {
   bbox: [number, number, number, number] | null
   raster?: { kind: string; url: string; tileSize?: number; opacity?: number }
   tile3d?: { provider: string; url: string; ionAssetId?: number; sourcePath?: string; pointSize?: number; opacity?: number; zOffset?: number }
+  tile?: TileMetaPayload
   symbologySummary: string
   origin: string
   selectable: boolean
@@ -98,6 +130,17 @@ export function LayerPropertiesModal({
   const [pointSize, setPointSize] = useState('2')
   const [zoomMin, setZoomMin] = useState('')
   const [zoomMax, setZoomMax] = useState('')
+  /** 矢量瓦片子层本地编辑态（显隐/透明度/颜色）；变更经 150ms 防抖 POST update-props。 / Local editable vector-tile sublayers; edits are POSTed via 150ms debounce. */
+  const [tileSublayers, setTileSublayers] = useState<Array<{
+    id: string
+    label?: string
+    geometryType?: string
+    visible: boolean
+    color?: string
+    opacity: number
+  }>>([])
+  const tilePatchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const tilePatchAbort = useRef(false)
   /** 查询页输入框里的查询条件。 / Draft WHERE condition in Query tab input. */
   const [whereExpr, setWhereExpr] = useState(DEFAULT_QUERY)
   /** 已保存的查询条件：输入内容与它不同时，「应用」才可点击，「保存」会提示先应用。 / Last saved WHERE condition: enables "Apply" when dirty and prompts to apply before closing. */
@@ -112,6 +155,13 @@ export function LayerPropertiesModal({
     if (body.meta) setMeta(body.meta)
     return body.meta
   }, [sessionId])
+
+  useEffect(() => () => {
+    if (tilePatchTimer.current) {
+      clearTimeout(tilePatchTimer.current)
+      tilePatchTimer.current = null
+    }
+  }, [])
 
   useEffect(() => {
     if (!layer) return
@@ -132,9 +182,19 @@ export function LayerPropertiesModal({
           setOpacity(meta.tile3d.opacity ?? 1)
           setZOffset(String(meta.tile3d.zOffset ?? 0))
           setPointSize(String(meta.tile3d.pointSize ?? 2))
+        } else if (meta.tile) {
+          setOpacity(meta.tile.opacity ?? meta.opacity ?? 1)
         } else {
           setOpacity(meta.opacity ?? 1)
         }
+        setTileSublayers((meta.tile?.sublayers ?? []).map((sl) => ({
+          id: sl.id,
+          ...(sl.label ? { label: sl.label } : {}),
+          ...(sl.geometryType ? { geometryType: sl.geometryType } : {}),
+          visible: sl.visible !== false,
+          ...(sl.color ? { color: sl.color } : {}),
+          opacity: typeof sl.opacity === 'number' ? sl.opacity : 1,
+        })))
         setZoomMin(meta.zoomRange?.min != null ? String(meta.zoomRange.min) : '')
         setZoomMax(meta.zoomRange?.max != null ? String(meta.zoomRange.max) : '')
         setWhereExpr(meta.where || DEFAULT_QUERY)
@@ -153,7 +213,8 @@ export function LayerPropertiesModal({
 
   const isRaster = layer.mode === 'raster'
   const isTile3d = layer.mode === 'tile3d'
-  const isVector = !isRaster && !isTile3d
+  const isTile = layer.mode === 'tile'
+  const isVector = !isRaster && !isTile3d && !isTile
 
   /**
    * 页签：「常规」里是显示（置顶）和常规项；「数据」里是数据来源信息和字段表（只读）；矢量层另有「查询」页。
@@ -217,7 +278,56 @@ export function LayerPropertiesModal({
     }
   }
 
-  /** 保存显示页参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 可见范围）。 / Save Display parameters (opacity / 3D Tiles zOffset & pointSize / zoom range). */
+  const toColorInput = (c?: string): string => {
+    if (!c) return '#3b82f6'
+    const short = /^#([0-9a-fA-F]{3})$/.exec(c)
+    if (short) return `#${short[1]!.split('').map((ch) => ch + ch).join('')}`
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#3b82f6'
+  }
+
+  /** 防抖 150ms 提交瓦片子层/整体透明度变更（纯展示变更，不 bump rev，服务端经 SSE 回显）。 / Debounced 150ms POST for tile sublayer/opacity display updates. */
+  const scheduleTilePatch = (tilePatch: Record<string, unknown>): void => {
+    if (!layer) return
+    if (tilePatchTimer.current) clearTimeout(tilePatchTimer.current)
+    tilePatchTimer.current = setTimeout(() => {
+      tilePatchTimer.current = null
+      if (tilePatchAbort.current) return
+      void fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: layer.id, action: 'update-props', tile: tilePatch }),
+      })
+        .then(async (res) => {
+          const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string }
+          if (!res.ok || body.ok === false) throw new Error(body.message ?? `HTTP ${res.status}`)
+          onUpdated()
+        })
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e)
+          setErr(t('tile.loadFailed', { msg }))
+        })
+    }, 150)
+  }
+
+  const patchTileSublayer = (sid: string, patch: Partial<{ visible: boolean; opacity: number; color: string }>): void => {
+    const next = tileSublayers.map((sl) => (sl.id === sid ? { ...sl, ...patch } : sl))
+    setTileSublayers(next)
+    scheduleTilePatch({
+      sublayers: next.map((sl) => ({
+        id: sl.id,
+        visible: sl.visible,
+        opacity: sl.opacity,
+        ...(sl.color && /^#[0-9a-fA-F]{6}$/.test(sl.color) ? { color: sl.color } : {}),
+      })),
+    })
+  }
+
+  const changeTileOpacity = (value: number): void => {
+    setOpacity(value)
+    scheduleTilePatch({ opacity: value })
+  }
+
+  /** 保存显示页参数（栅格透明度 / 3D Tiles 高程偏移 & 点大小 / 瓦片透明度子层 / 可见范围）。 / Save Display parameters (opacity / 3D Tiles zOffset & pointSize / tile opacity+sublayers / zoom range). */
   const saveDisplay = async (): Promise<void> => {
     setSaving(true)
     setErr('')
@@ -245,7 +355,26 @@ export function LayerPropertiesModal({
         ...(isTile3d ? {} : { zoomRange: zoomRangePayload }),
       }
       // 矢量层 / 栅格 / 3D Tiles 各自的透明度与专用参数 / Layer opacity and mode-specific parameters for vector / raster / 3D Tiles
-      if (isVector || isRaster) payload.opacity = opacity
+      if (isVector || isRaster || isTile) payload.opacity = opacity
+      if (isTile) {
+        if (tilePatchTimer.current) {
+          clearTimeout(tilePatchTimer.current)
+          tilePatchTimer.current = null
+        }
+        payload.tile = {
+          opacity,
+          ...(tileSublayers.length > 0
+            ? {
+                sublayers: tileSublayers.map((sl) => ({
+                  id: sl.id,
+                  visible: sl.visible,
+                  opacity: sl.opacity,
+                  ...(sl.color && /^#[0-9a-fA-F]{6}$/.test(sl.color) ? { color: sl.color } : {}),
+                })),
+              }
+            : {}),
+        }
+      }
       if (isTile3d) {
         payload.opacity = opacity
         payload.zOffset = Number(zOffset) || 0
@@ -400,6 +529,60 @@ export function LayerPropertiesModal({
                   />
                 </label>
               )}
+              {isTile && (
+                <>
+                  <label className={styles.layerPropsSliderRow}>
+                    <span className={styles.layerPropsSliderLabel}>{t('addOnline.opacityLabel')}: {Math.round(opacity * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={opacity}
+                      onChange={(e) => changeTileOpacity(Number(e.target.value))}
+                    />
+                  </label>
+                  <div className={styles.tile3dHint}>{t('layerProps.tileOpacityHint')}</div>
+                  {meta.tile?.tileKind === 'vector' && tileSublayers.length > 0 && (
+                    <div className={styles.tileSublayerList}>
+                      <div className={styles.layerPropsSubTitle}>{t('layerProps.tileSublayers')} ({tileSublayers.length})</div>
+                      {tileSublayers.map((sl) => (
+                        <div key={sl.id} className={styles.tileSublayerRow} title={sl.id}>
+                          <label className={styles.tileSublayerVisible} title={t('layerProps.tileSublayerVisible')}>
+                            <input
+                              type="checkbox"
+                              checked={sl.visible}
+                              onChange={(e) => patchTileSublayer(sl.id, { visible: e.target.checked })}
+                            />
+                          </label>
+                          <span className={styles.tileSublayerName}>
+                            {sl.label || sl.id}
+                            {sl.geometryType ? ` · ${sl.geometryType}` : ''}
+                          </span>
+                          <label className={styles.tileSublayerColor} title={t('layerProps.tileSublayerColor')}>
+                            <input
+                              type="color"
+                              value={toColorInput(sl.color)}
+                              onChange={(e) => patchTileSublayer(sl.id, { color: e.target.value })}
+                            />
+                          </label>
+                          <label className={styles.tileSublayerOpacity} title={t('layerProps.tileSublayerOpacity')}>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={1}
+                              step={0.05}
+                              value={sl.opacity}
+                              onChange={(e) => patchTileSublayer(sl.id, { opacity: Number(e.target.value) })}
+                            />
+                            <span>{Math.round(sl.opacity * 100)}%</span>
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
               {isTile3d && (
                 <>
                   <label className={styles.layerPropsSliderRow}>
@@ -495,6 +678,62 @@ export function LayerPropertiesModal({
         {/* ---- 数据页：数据 + 字段（只读） / Data tab: Source metadata + Fields (read-only) ---- */}
         {!loading && meta && tab === 'data' && (
           <div className={styles.layerPropsGrid}>
+            {meta.tile && (
+              <div className={styles.layerPropsSubCard}>
+                <div className={styles.layerPropsSubTitle}>{t('layerProps.tileInfo')}</div>
+                {(!meta.tile.token || !meta.tile.urlTemplate) && (
+                  <div className={styles.tile3dHint} style={{ color: 'var(--dm-amber)' }}>{t('layerProps.tileUnavailable')}</div>
+                )}
+                <div className={styles.layerPropsRow}>
+                  <span>{t('layerProps.tileProvider')}</span>
+                  <span>{meta.tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'}</span>
+                </div>
+                <div className={styles.layerPropsRow}>
+                  <span>{t('layerProps.tileKind')}</span>
+                  <span>{meta.tile.tileKind === 'vector' ? t('tile.badgeVector') : t('tile.badgeRaster')}</span>
+                </div>
+                <div className={styles.layerPropsRow}>
+                  <span>{t('layerProps.tileFormat')}</span>
+                  <code>{String(meta.tile.format ?? '').toUpperCase()}{meta.tile.tileSize ? ` · ${meta.tile.tileSize}px` : ''}</code>
+                </div>
+                <div className={styles.layerPropsRow}>
+                  <span>{t('layerProps.tileZoom')}</span>
+                  <span>{t('tile.zoomRange', { min: String(meta.tile.minzoom ?? 0), max: String(meta.tile.maxzoom ?? 24) })}</span>
+                </div>
+                {meta.tile.bounds && (
+                  <div className={styles.layerPropsRow}>
+                    <span>{t('layerProps.tileBounds')}</span>
+                    <code className={styles.layerPropsBreak}>{meta.tile.bounds.map((v) => Number(v).toFixed(5)).join(', ')}</code>
+                  </div>
+                )}
+                {meta.tile.attribution && (
+                  <div className={styles.layerPropsRow}>
+                    <span>{t('layerProps.tileAttribution')}</span>
+                    <span className={styles.layerPropsBreak}>{meta.tile.attribution}</span>
+                  </div>
+                )}
+                {meta.tile.description && (
+                  <div className={styles.layerPropsRow}>
+                    <span>{t('layerProps.tileDescription')}</span>
+                    <span className={styles.layerPropsBreak}>{meta.tile.description}</span>
+                  </div>
+                )}
+                {(meta.tile.sourcePath || meta.sourcePath) && (
+                  <div className={styles.layerPropsRow}>
+                    <span>{t('layerProps.tileSourcePath')}</span>
+                    <code className={styles.layerPropsBreak} title={meta.tile.sourcePath ?? meta.sourcePath}>
+                      {meta.tile.sourcePath ?? meta.sourcePath}
+                    </code>
+                  </div>
+                )}
+                {meta.tile.sourceGroup && (
+                  <div className={styles.layerPropsRow}>
+                    <span>{t('tile.sourceGroup', { name: '' }).replace(/[：:]\s*$/, '')}</span>
+                    <span className={styles.layerPropsBreak}>{meta.tile.sourceGroup.fileName}</span>
+                  </div>
+                )}
+              </div>
+            )}
             {/* 数据 / Source data */}
             <div className={styles.layerPropsSubCard}>
               <div className={styles.layerPropsSubTitle}>{t('layerProps.sectionData')}</div>

@@ -9,6 +9,7 @@
  * This module must not import any i18n/locale values at runtime (Node unit tests import it directly); localized copy is injected through the optional `t` function parameter, defaulting to the original Chinese strings (locked by tests).
  */
 import type { WebgisT } from './webgis-i18n.js'
+import { colorForSublayerId } from '../tile-style.js'
 
 /** 出图图例的来源图层（结构兼容 MapView 的 LayerSummary，只取需要的字段）。 / Source layer for export legend items (structurally compatible with MapView's LayerSummary; only required fields are read). */
 export interface LegendSource {
@@ -24,6 +25,14 @@ export interface LegendSource {
   materialized?: boolean
   featureCount?: number
   totalCount?: number
+  /** 本地离线瓦片层元数据（mode === 'tile'）。 / Local offline tile layer metadata (mode === 'tile'). */
+  tile?: {
+    provider: string
+    tileKind: string
+    minzoom?: number
+    maxzoom?: number
+    sublayers?: Array<{ id: string; label?: string; visible?: boolean; color?: string; geometryType?: string }>
+  }
 }
 
 export type LegendKind = 'fill' | 'line' | 'circle'
@@ -63,6 +72,44 @@ export function legendItemsFromLayers(
     if (layer.visible === false) continue
     if (layer.showLegend === false) continue
     if (selected && !selected.has(layer.id)) continue
+    if (layer.tile) {
+      const tile = layer.tile
+      const prov = tile.provider === 'mbtiles' ? 'MBTiles' : tile.provider === 'pmtiles' ? 'PMTiles' : String(tile.provider ?? '')
+      const hasZoom = tile.minzoom != null || tile.maxzoom != null
+      const zoomSuffix = hasZoom
+        ? (opts.t
+            ? opts.t('legend.tileZoom', { min: String(tile.minzoom ?? 0), max: String(tile.maxzoom ?? 24) })
+            : `（z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 24}）`)
+        : ''
+      const provLabel = opts.t
+        ? opts.t('legend.tileProvider', { provider: prov })
+        : `${prov} 瓦片`
+      if (tile.tileKind === 'vector') {
+        for (const sl of tile.sublayers ?? []) {
+          if (sl.visible === false) continue
+          const col = sl.color && /^#[0-9a-fA-F]{3,8}$/.test(sl.color) ? sl.color : colorForSublayerId(sl.id)
+          const g = String(sl.geometryType ?? '').toLowerCase()
+          const kind: LegendKind = g.includes('polygon') ? 'fill' : g.includes('line') ? 'line' : 'circle'
+          items.push({
+            name: `${layer.name} · ${sl.label || sl.id}`,
+            fill: col,
+            stroke: col,
+            kind,
+            note: provLabel + zoomSuffix,
+          })
+        }
+      } else {
+        const col = layer.fillColor ?? layer.color ?? '#64748b'
+        items.push({
+          name: layer.name,
+          fill: col,
+          stroke: layer.visualStyle?.strokeColor ?? layer.color ?? col,
+          kind: 'fill',
+          note: provLabel + zoomSuffix,
+        })
+      }
+      continue
+    }
     const kind = kindOf(layer.geometryTypes)
     const fill = layer.visualStyle?.fillColor ?? layer.fillColor ?? layer.color ?? '#f97316'
     const stroke = layer.visualStyle?.showBorder === false

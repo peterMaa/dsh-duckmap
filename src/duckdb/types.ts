@@ -19,6 +19,10 @@ export interface DuckDbOptions {
   memoryLimit?: string
   /** 单条查询超时（毫秒）。默认 30s。 / Timeout for a single query (milliseconds). Default 30s. */
   timeoutMs?: number
+  /** DuckDB 扩展目录（离线分发：指向预置 spatial.duckdb_extension 的目录）。 / DuckDB extension directory (offline distribution: directory holding a pre-placed spatial extension). */
+  extensionDirectory?: string
+  /** spatial 扩展文件的显式本地路径（优先 LOAD 'path'）。 / Explicit local path to the spatial extension file (tried first with LOAD 'path'). */
+  spatialExtensionPath?: string
 }
 /** CSV 行 → GeoJSON 的经纬度列探测结果。 / Lng/lat column detection result for CSV rows -> GeoJSON. */
 export interface CoordColumns {
@@ -49,6 +53,21 @@ export interface VectorTableInfo {
   geomCol: string | null
   /** 几何列格式（与 geomCol 配对；无几何列返回 null）。 / Geometry column format (paired with geomCol; null when there is no geometry column). */
   geomFormat: DuckGeomFormat | null
+}
+
+/** ST_Read_Meta 枚举出的单个图层信息。 / Single layer entry enumerated from ST_Read_Meta. */
+export interface VectorMetaLayer {
+  name: string
+  featureCount?: number
+  geometryType?: string
+  fields?: string[]
+  crs?: string
+}
+
+/** ST_Read_Meta 返回的数据源图层清单。 / Layer list returned by ST_Read_Meta. */
+export interface VectorMetaInfo {
+  driver: string
+  layers: VectorMetaLayer[]
 }
 /** Arrow 视口裁剪的图层几何形态：duckCoords（经纬度点表）或 duckGeom（几何列表）。 / Layer geometry shape for Arrow viewport culling: duckCoords (lng/lat point table) or duckGeom (geometry list). */
 export type ArrowViewportShape =

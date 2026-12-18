@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { gcj02ToWgs84, transformGeoJsonCoords, wgs84ToGcj02 } from '../lib/crs-gcj02.js'
 import { loadDataset } from '../lib/dataset-load.js'
 import { matchChinaAdmin } from '../lib/china-admin.js'
@@ -10,9 +11,11 @@ import { parseAmapDistrictPolyline } from '../lib/amap-geocode.js'
 import { buildXlsxBuffer, parseXlsxBuffer } from '../lib/xlsx-parse.js'
 import { amapView, maskAmapKey } from '../lib/amap-config.js'
 import {
+  GIS_ASSISTANT_DESCRIPTION,
   GIS_ASSISTANT_DISPLAY_NAME,
   GIS_ASSISTANT_NAME,
   GIS_ASSISTANT_SKILL_CONTENT,
+  GIS_ASSISTANT_WHEN_TO_USE,
   geocodeItemsToLayer,
   inspectFileForGis,
   registerGisAssistantSkill,
@@ -179,6 +182,55 @@ test('GIS小助手 (GIS-Assistant) Skill 注册与配套预检/地理编码工�
   assert.ok(registeredSkills.some((s) => s.name === GIS_ASSISTANT_DISPLAY_NAME))
   assert.ok(GIS_ASSISTANT_SKILL_CONTENT.includes('(Recommended)'))
   assert.ok(GIS_ASSISTANT_SKILL_CONTENT.includes('ask_user_question'))
+
+  // 验证 skills/gis-assistant/SKILL.md 与 src/gis-assistant.ts 双源完全同步，且中英文无人机 SOP 均覆盖输出物确认与真实上图接口
+  const skillMdPath = join(dirname(fileURLToPath(import.meta.url)), '../skills/gis-assistant/SKILL.md')
+  const skillMdRaw = readFileSync(skillMdPath, 'utf8')
+  const fmMatch = /^---\n([\s\S]*?)\n---\n+([\s\S]*)$/.exec(skillMdRaw)
+  assert.ok(fmMatch, 'SKILL.md 必须包含合法的 YAML frontmatter 与正文')
+  const [, frontmatter, skillMdBody] = fmMatch
+  assert.equal(skillMdBody.trim(), GIS_ASSISTANT_SKILL_CONTENT.trim(), 'SKILL.md 正文与 GIS_ASSISTANT_SKILL_CONTENT 必须严格一致')
+  assert.ok(frontmatter.includes(GIS_ASSISTANT_DESCRIPTION), 'SKILL.md frontmatter description 应与 GIS_ASSISTANT_DESCRIPTION 一致')
+  assert.ok(frontmatter.includes(GIS_ASSISTANT_WHEN_TO_USE), 'SKILL.md frontmatter whenToUse 应与 GIS_ASSISTANT_WHEN_TO_USE 一致')
+
+  for (const requiredToken of [
+    // 中文：输出物类型确认与编号选项
+    '请客户确认切片输出物类型',
+    '1. **在线 HTTP 服务（Online HTTP Service）**',
+    '2. **MBTiles 切片包（MBTiles Tile Package）**',
+    // 英文：输出物类型确认与编号选项
+    'Confirm Output Artifact Type with Customer',
+    '**Online HTTP Service**:',
+    '**MBTiles Tile Package**:',
+    // 在线 HTTP 服务真实接口与防幻觉规则
+    'POST /webgis/online/add',
+    'rasterKind',
+    '{z}/{x}/{y}',
+    'POST /webgis/map-services/test',
+    'POST /webgis/services',
+    'webgis_import_project',
+    'maps[0].tiles',
+    'Add ▸ Online Service → WMS / XYZ',
+    '添加 ▸ 在线服务 → WMS / XYZ',
+    // MBTiles 切片包真实工具与本地直读特性（中英文）
+    'webgis_load_dataset',
+    'webgis_list_dataset_layers',
+    'LAYER_SELECTION_REQUIRED',
+    '32MB',
+    'bounds',
+    'minzoom',
+    'maxzoom',
+    'node:sqlite',
+    'bypassing the 32MB browser upload limit',
+    // 上图后通用核验工具
+    'webgis_navigate',
+    'webgis_get_pick',
+  ]) {
+    assert.ok(
+      GIS_ASSISTANT_SKILL_CONTENT.includes(requiredToken),
+      `GIS小助手 SKILL 无人机 SOP 缺少关键内容: ${requiredToken}`,
+    )
+  }
 
   // 验证 inspectFileForGis 零副作用预检
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-inspect-'))
