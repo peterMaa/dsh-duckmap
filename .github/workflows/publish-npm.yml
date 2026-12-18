@@ -26,6 +26,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
 
       # Trusted Publishing 需要 npm CLI >= 11.5.1。
       # Trusted Publishing requires npm CLI >= 11.5.1.
