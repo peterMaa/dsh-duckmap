@@ -37,9 +37,11 @@ jobs:
 
       # npm publish 的 prepublishOnly 会执行 `npm run build`（tsc + tsdown + assets）。
       # prepublishOnly runs `npm run build` (tsc + tsdown + assets) before packing.
-      # 不传 NODE_AUTH_TOKEN：npm 会用 GitHub Actions 的 OIDC token 认证发布。
-      # No NODE_AUTH_TOKEN: npm authenticates with the GitHub Actions OIDC token.
       - name: Publish
+        env:
+          # 仓库已配置 NPM_TOKEN secret；若在 npmjs.com 包设置中启用了 Trusted Publishing（OIDC），可移除该环境变量。
+          # The repository has an NPM_TOKEN secret; remove this env once Trusted Publishing (OIDC) is configured on npmjs.com.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance
 
       - name: Verify published version
