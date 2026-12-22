@@ -10,12 +10,12 @@ import {
   type TerraDrawMouseEvent,
 } from 'terra-draw'
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter'
-import { bezierSpline } from '@turf/bezier-spline'
-import type { Feature, FeatureCollection, LineString, Position } from 'geojson'
+import type { FeatureCollection, Position } from 'geojson'
 import { gcj02ToWgs84, transformGeoJsonCoords } from '../crs-gcj02.js'
 import { sessionUrl } from './sessionUrl.js'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
+import { toBezierSplineFeature } from './draw-bezier.js'
 
 type DrawTarget = 'point' | 'linestring' | 'polygon' | 'bezier' | 'select' | null
 
@@ -217,10 +217,19 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
         if (!bezierRef.current) return
         const feat = draw.getSnapshot().find((f) => f.id === featureId)
         if (!feat || feat.geometry.type !== 'LineString') return
-        const control = { type: 'Feature', properties: {}, geometry: feat.geometry } as Feature<LineString>
-        const curved = bezierSpline(control, { sharpness: 0.85, resolution: 5000 })
+        const curved = toBezierSplineFeature(feat)
+        if (!curved) return
         draw.removeFeatures([featureId])
-        draw.addFeatures([curved as never])
+        try {
+          const results = draw.addFeatures([curved as never])
+          if (!Array.isArray(results) || results.length === 0 || results.some((r) => !r.valid)) {
+            draw.addFeatures([feat as never])
+            console.warn('[DrawToolbar] 贝塞尔曲线未能加入画布，已回退控制点折线', results)
+          }
+        } catch (err) {
+          try { draw.addFeatures([feat as never]) } catch { /* ignore rollback failure */ }
+          console.warn('[DrawToolbar] 贝塞尔曲线平滑失败', err)
+        }
       })
       draw.on('select', (featureId: string) => {
         selectedIdsRef.current.add(featureId)

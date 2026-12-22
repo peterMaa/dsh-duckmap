@@ -1,5 +1,5 @@
 /**
- * SQL Studio 统一多类型标签模型（查询 .sql / 笔记本 .nb / 看板 .dash）：纯函数 reducer，无 React/CM 依赖。
+ * SQL Console 统一多类型标签模型（查询 .sql / 笔记本 .nb / 看板 .dash）：纯函数 reducer，无 React/CM 依赖。
  * Unified multi-kind Studio tab model with pure reducers (query / notebook / dashboard).
  */
 import {

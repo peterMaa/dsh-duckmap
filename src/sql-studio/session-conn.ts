@@ -1,5 +1,5 @@
 /**
- * SQL Studio 会话级 DuckDB 连接封装：
+ * SQL Console 会话级 DuckDB 连接封装：
  * - 独立 `DuckDBConnection`（TEMP 对象随连接隔离并自动清理）
  * - FIFO 串行队列（内部 DDL 与用户查询互斥）
  * - 单会话同时仅 1 条用户查询；并发返回 QUERY_RUNNING(409)
@@ -163,6 +163,7 @@ export class SessionConn {
   private current: CurrentQueryState | null = null
   private closed = false
   private spatialLoaded = false
+  private sqliteLoaded = false
 
   constructor(conn: DuckDBConnection) {
     this.conn = conn
@@ -261,6 +262,18 @@ export class SessionConn {
     try {
       await this.execInternal('LOAD spatial', undefined, 20_000)
       this.spatialLoaded = true
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** 加载 sqlite 扩展到当前连接（幂等、失败不抛）。 / Load the sqlite extension on this connection (idempotent; returns false on failure). */
+  async loadSqlite(): Promise<boolean> {
+    if (this.sqliteLoaded) return true
+    try {
+      await this.execInternal('LOAD sqlite', undefined, 20_000)
+      this.sqliteLoaded = true
       return true
     } catch {
       return false

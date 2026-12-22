@@ -415,16 +415,16 @@ test('formatSql：关键字大写、主子句换行、字符串/引号标识符/
 
 test('前端 UI 扩展槽注册表：注册/查询/能力过滤/注销/非法入口校验', () => {
   const Comp = () => null
-  const off1 = registerSqlStudioUiComponent('pro-toolbar', 'editorToolbar', Comp, { title: 'Pro', requiredCapability: 'pro.x' })
-  const off2 = registerSqlStudioUi({ id: 'oss-toolbar', slot: 'editorToolbar', title: 'OSS', component: Comp })
-  const off3 = registerSqlStudioUiComponent('pro-result', 'resultTabs', Comp, { requiredCapability: 'pro.x' })
+  const off1 = registerSqlStudioUiComponent('ext-toolbar', 'editorToolbar', Comp, { title: 'Extension', requiredCapability: 'ext.x' })
+  const off2 = registerSqlStudioUi({ id: 'plugin-toolbar', slot: 'editorToolbar', title: 'Plugin', component: Comp })
+  const off3 = registerSqlStudioUiComponent('ext-result', 'resultTabs', Comp, { requiredCapability: 'ext.x' })
   try {
-    assert.equal(getSqlStudioUi('pro-toolbar').title, 'Pro')
+    assert.equal(getSqlStudioUi('ext-toolbar').title, 'Extension')
     assert.equal(getSqlStudioUi('missing'), undefined)
-    assert.equal(listSqlStudioUi('editorToolbar', ['sql.select']).map((e) => e.id).join(','), 'oss-toolbar')
-    assert.equal(listSqlStudioUi('editorToolbar', ['sql.select', 'pro.x']).map((e) => e.id).sort().join(','), 'oss-toolbar,pro-toolbar')
+    assert.equal(listSqlStudioUi('editorToolbar', ['sql.select']).map((e) => e.id).join(','), 'plugin-toolbar')
+    assert.equal(listSqlStudioUi('editorToolbar', ['sql.select', 'ext.x']).map((e) => e.id).sort().join(','), 'ext-toolbar,plugin-toolbar')
     assert.equal(listSqlStudioUi('resultTabs', ['sql.select']).length, 0)
-    assert.equal(listSqlStudioUi('resultTabs', ['pro.x']).length, 1)
+    assert.equal(listSqlStudioUi('resultTabs', ['ext.x']).length, 1)
     assert.ok(sqlStudioUiRegistry().list().length >= 3)
     assert.ok(globalThis.__dshWebgisAsync && globalThis.__dshWebgisAsync.sqlStudioUi === sqlStudioUiRegistry())
 
@@ -434,16 +434,16 @@ test('前端 UI 扩展槽注册表：注册/查询/能力过滤/注销/非法入
 
     // 重复 id 覆盖；旧注销函数不应移除新条目
     const Comp2 = () => null
-    const offNew = registerSqlStudioUi({ id: 'oss-toolbar', slot: 'editorToolbar', component: Comp2 })
+    const offNew = registerSqlStudioUi({ id: 'plugin-toolbar', slot: 'editorToolbar', component: Comp2 })
     off2()
-    assert.equal(getSqlStudioUi('oss-toolbar').component, Comp2)
+    assert.equal(getSqlStudioUi('plugin-toolbar').component, Comp2)
     offNew()
-    assert.equal(getSqlStudioUi('oss-toolbar'), undefined)
+    assert.equal(getSqlStudioUi('plugin-toolbar'), undefined)
   } finally {
     off1()
     off2()
     off3()
   }
-  assert.equal(getSqlStudioUi('pro-toolbar'), undefined)
-  assert.equal(getSqlStudioUi('pro-result'), undefined)
+  assert.equal(getSqlStudioUi('ext-toolbar'), undefined)
+  assert.equal(getSqlStudioUi('ext-result'), undefined)
 })

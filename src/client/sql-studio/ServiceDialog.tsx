@@ -209,7 +209,7 @@ export function ServiceDialog({ sessionId, t, onClose, onAdded }: ServiceDialogP
           <button
             type="button"
             className={styles.miniBtnPrimary}
-            style={{ padding: '4px 14px', borderRadius: 6, fontSize: 12, cursor: 'pointer', border: '1px solid #2563eb' }}
+            style={{ padding: '4px 14px', borderRadius: 6, fontSize: 12, cursor: 'pointer', border: '1px solid var(--st-accent, #2563eb)' }}
             disabled={!probe || !selectedId || adding}
             onClick={() => void add()}
           >

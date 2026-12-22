@@ -14,6 +14,7 @@ import type { GisLayer } from './geo-processing.js'
 import type { PostgisConfig } from './postgis.js'
 import type { AmapConfig } from './amap-config.js'
 import type { TiandituConfig } from './tianditu-config.js'
+import type { CartoConfig } from './carto-config.js'
 import type { Tile3DConfig } from './tile3d-config.js'
 import type { VisionConfig } from './vision-chain.js'
 import type { WebgisState } from './session-state.js'
@@ -46,6 +47,7 @@ export interface RouteApi {
   effectiveVision: () => VisionConfig | null
   effectiveAmap: () => AmapConfig
   effectiveTianditu: () => TiandituConfig
+  effectiveCarto: () => CartoConfig
   effectiveTile3D: () => Tile3DConfig
   /** GUI 3D Tiles 密钥配置（Cesium Ion / Google 3D Tiles）。 / GUI 3D Tiles key config (Cesium Ion / Google 3D Tiles). */
   tile3dCfg: { get: () => Tile3DConfig | null; set: (cfg: Tile3DConfig) => void }
@@ -59,6 +61,9 @@ export interface RouteApi {
   /** GUI 天地图配置（内存态）：路由读写；effectiveTianditu 读取同一变量。 / GUI Tianditu config (in-memory): read/written by routes and read by effectiveTianditu. */
   tiandituCfg: { get: () => TiandituConfig | null; set: (cfg: TiandituConfig) => void }
   tiandituFile: string
+  /** GUI CartoDB 配置（内存态）：路由读写；effectiveCarto 读取同一变量。 / GUI CartoDB config (in-memory): read/written by routes and read by effectiveCarto. */
+  cartoCfg: { get: () => CartoConfig | null; set: (cfg: CartoConfig) => void }
+  cartoFile: string
   dropLayerResources: (layer: GisLayer) => void
   /** GUI 视觉配置（内存态）：路由读写；effectiveVision/工具读取同一变量。 / GUI vision model config (in-memory): read/written by routes and read by effectiveVision/tools. */
   visionCfg: { get: () => VisionConfig | null; set: (cfg: VisionConfig | null) => void }
@@ -75,7 +80,7 @@ export interface RouteApi {
   sseClients: Map<string, Set<ServerResponse>>
   sseStateHash: Map<string, string>
   stateFingerprint: (st: WebgisState) => string
-  /** SQL Studio 会话管理器。 / SQL Studio session manager. */
+  /** SQL Console 会话管理器。 / SQL Console session manager. */
   sqlStudio: SqlStudioManager
 }
 

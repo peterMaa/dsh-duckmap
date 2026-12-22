@@ -1,6 +1,6 @@
 /**
- * SQL Studio 客户端纯工具函数（不依赖 DOM / CodeMirror，可在 node 单测直接验证）。
- * Pure SQL Studio client helpers (DOM/CodeMirror-free, directly unit-testable in Node).
+ * SQL Console 客户端纯工具函数（不依赖 DOM / CodeMirror，可在 node 单测直接验证）。
+ * Pure SQL Console client helpers (DOM/CodeMirror-free, directly unit-testable in Node).
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { ColumnMeta, StudioJsonValue, StudioQueryColumn } from './types.js'
@@ -477,7 +477,11 @@ export function catalogColumnsToQueryColumns(cols: ColumnMeta[]): StudioQueryCol
 /** 生成候选 SELECT 语句（用于目录右键「生成 SELECT 查询」）。 */
 export function buildSelectQuery(sqlName: string, limit = 100, columns?: Array<{ name: string }>): string {
   const cols = columns && columns.length > 0 ? columns.map((c) => `"${c.name.replace(/"/g, '""')}"`).join(', ') : '*'
-  return `SELECT ${cols}\nFROM "${sqlName.replace(/"/g, '""')}"\nLIMIT ${limit};`
+  // 支持附加数据库的限定名（alias.table / alias.schema.table）：逐段加引号。 / Support attached-DB qualified names (alias.table / alias.schema.table): quote each part.
+  const from = sqlName.includes('.')
+    ? sqlName.split('.').map((part) => `"${part.replace(/"/g, '""')}"`).join('.')
+    : `"${sqlName.replace(/"/g, '""')}"`
+  return `SELECT ${cols}\nFROM ${from}\nLIMIT ${limit};`
 }
 
 /** 生成表信息文本（复制表信息用）。 */

@@ -1,8 +1,8 @@
 /**
- * SQL Studio 工作文件 Schema（`.nb` 笔记本 / `.dash` 看板 / `.sql` 文本）：纯 TypeScript，无 Node/DOM/React 依赖。
+ * SQL Console 工作文件 Schema（`.nb` 笔记本 / `.dash` 看板 / `.sql` 文本）：纯 TypeScript，无 Node/DOM/React 依赖。
  * 服务端写校验与客户端读写共享同一份实现，避免两处漂移。
  *
- * SQL Studio work-file schema (`.nb` notebook / `.dash` dashboard / `.sql` text): pure TypeScript with no
+ * SQL Console work-file schema (`.nb` notebook / `.dash` dashboard / `.sql` text): pure TypeScript with no
  * Node/DOM/React dependencies, shared between server write validation and client read/write.
  */
 

@@ -1,6 +1,6 @@
 /**
- * SQL Studio 服务端 barrel（供宿主集成与单测引用）。
- * SQL Studio server barrel (for host integration and unit tests).
+ * SQL Console 服务端 barrel（供宿主集成与单测引用）。
+ * SQL Console server barrel (for host integration and unit tests).
  */
 export { createSqlStudioManager, type SqlStudioManager } from './manager.js'
 export { SessionConn, StudioQueryError, normalizeDuckCell, normalizeDuckRow } from './session-conn.js'

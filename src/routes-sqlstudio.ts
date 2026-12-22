@@ -1,6 +1,6 @@
 /**
- * SQL Studio HTTP 路由：/webgis/sql-studio/*（信任围栏由 index.ts 统一处理）。
- * SQL Studio HTTP routes under /webgis/sql-studio/* (trust fence handled centrally in index.ts).
+ * SQL Console HTTP 路由：/webgis/sql-studio/*（信任围栏由 index.ts 统一处理）。
+ * SQL Console HTTP routes under /webgis/sql-studio/* (trust fence handled centrally in index.ts).
  */
 import { json, jsonError, jsonErrorWithDetails, readBody } from './http-utils.js'
 import { route, type RouteDef, type RouteHandler } from './route-shared.js'
@@ -244,6 +244,66 @@ export const handleSqlStudioMountsRefresh: RouteHandler = async (req, res, _u, _
   }
 }
 
+
+export const handleSqlStudioDatabasesAttach: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_MOUNT_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.attachDatabase(sessionKey(sessionId), {
+      path: typeof body.path === 'string' ? body.path : '',
+      ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
+    })
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesDetach: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_SMALL_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.detachDatabase(
+      sessionKey(sessionId),
+      typeof body.alias === 'string' ? body.alias : '',
+      optStr(body.cwdHint),
+    )
+    json(res, out)
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesRefresh: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_SMALL_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.refreshDatabase(
+      sessionKey(sessionId),
+      typeof body.alias === 'string' ? body.alias : '',
+      optStr(body.cwdHint),
+    )
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesSave: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_MOUNT_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.saveDatabase(sessionKey(sessionId), {
+      path: typeof body.path === 'string' ? body.path : '',
+      ...(body.overwrite === true ? { overwrite: true } : {}),
+      ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
+    })
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
 export const handleSqlStudioServicesProbe: RouteHandler = async (req, res, _u, _p, _sessionId, _state, api) => {
   const body = await readJsonObject(req, res, STUDIO_MAX_SERVICE_BODY_BYTES)
   if (!body) return
@@ -429,7 +489,7 @@ export const handleSqlStudioFilesStat: RouteHandler = async (req, res, _u, _p, s
   }
 }
 
-/** SQL Studio 路由表（spread 进 index.ts 的 routeDefs）。 */
+/** SQL Console 路由表（spread 进 index.ts 的 routeDefs）。 */
 export function sqlStudioRouteDefs(): RouteDef[] {
   return [
     route('GET', '/webgis/sql-studio/catalog', handleSqlStudioCatalog),
@@ -449,6 +509,10 @@ export function sqlStudioRouteDefs(): RouteDef[] {
     route('POST', '/webgis/sql-studio/mounts/add', handleSqlStudioMountsAdd),
     route('POST', '/webgis/sql-studio/mounts/remove', handleSqlStudioMountsRemove),
     route('POST', '/webgis/sql-studio/mounts/refresh', handleSqlStudioMountsRefresh),
+    route('POST', '/webgis/sql-studio/databases/attach', handleSqlStudioDatabasesAttach),
+    route('POST', '/webgis/sql-studio/databases/detach', handleSqlStudioDatabasesDetach),
+    route('POST', '/webgis/sql-studio/databases/refresh', handleSqlStudioDatabasesRefresh),
+    route('POST', '/webgis/sql-studio/databases/save', handleSqlStudioDatabasesSave),
     route('POST', '/webgis/sql-studio/services/probe', handleSqlStudioServicesProbe),
     route('POST', '/webgis/sql-studio/services/add', handleSqlStudioServicesAdd),
     route('POST', '/webgis/sql-studio/services/remove', handleSqlStudioServicesRemove),

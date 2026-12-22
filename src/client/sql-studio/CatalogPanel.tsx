@@ -5,6 +5,7 @@
 import type { JSX, MouseEvent as ReactMouseEvent } from 'react'
 import { useState } from 'react'
 import type {
+  CatalogAttachedDatabase,
   CatalogExternalItem,
   CatalogLayerItem,
   CatalogServiceItem,
@@ -41,7 +42,11 @@ export interface CatalogPanelProps {
   t: StudioT
   onRefresh: () => void
   onOpenMountDialog: () => void
+  onOpenAttachDatabaseDialog: () => void
   onOpenServiceDialog: () => void
+  onSaveDatabase: () => void
+  onDetachDatabase: (db: CatalogAttachedDatabase) => void
+  onRefreshDatabase: (db: CatalogAttachedDatabase) => void
   onGenerateSelect: (ref: CatalogRef) => void
   onProfile: (ref: CatalogRef) => void
   onHighlight: (ref: CatalogRef) => void
@@ -82,10 +87,12 @@ export function CatalogPanel(props: CatalogPanelProps): JSX.Element {
     onRefresh,
   } = props
   const [menu, setMenu] = useState<{ x: number; y: number; title: string; items: ContextMenuItem[] } | null>(null)
+  const [collapsedDbs, setCollapsedDbs] = useState<Record<string, boolean>>({})
 
   const layers = catalog?.layers ?? []
   const services = catalog?.services ?? []
   const external = catalog?.external ?? []
+  const databases = catalog?.databases ?? []
   const memTables = catalog?.memory.tables ?? []
   const memViews = catalog?.memory.views ?? []
 
@@ -345,6 +352,119 @@ export function CatalogPanel(props: CatalogPanelProps): JSX.Element {
     )
   }
 
+  const renderDatabase = (db: CatalogAttachedDatabase): JSX.Element => {
+    const busy = Boolean(busyIds[db.id])
+    const collapsed = Boolean(collapsedDbs[db.id])
+    const dbRef: CatalogRef = {
+      kind: 'external',
+      id: db.id,
+      sqlName: db.alias,
+      name: db.alias,
+      spatial: false,
+      columnsCount: 0,
+    }
+    const openDbMenu = (e: ReactMouseEvent): void => {
+      e.preventDefault()
+      e.stopPropagation()
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        title: db.alias,
+        items: [
+          { key: 'copy-alias', label: t('studio.menuCopyName'), onClick: () => props.onCopyName(dbRef) },
+          {
+            key: 'refresh-db',
+            label: t('studio.refresh'),
+            disabled: busy || db.status !== 'ready',
+            onClick: () => props.onRefreshDatabase(db),
+          },
+          { key: 'detach-db', label: t('studio.databaseDetach'), danger: true, onClick: () => props.onDetachDatabase(db) },
+        ],
+      })
+    }
+    return (
+      <div
+        key={`db-${db.id}`}
+        className={`${styles.catalogDbItem} ${selectedSqlName === db.alias ? styles.catalogItemSelected : ''}`}
+        data-attached-database={db.alias}
+        title={`${db.alias}
+${db.filePath}`}
+      >
+        <div className={styles.catalogDbHead}>
+          <button
+            type="button"
+            className={styles.catalogDbToggle}
+            aria-label={collapsed ? 'expand' : 'collapse'}
+            onClick={(e) => {
+              e.stopPropagation()
+              setCollapsedDbs((prev) => ({ ...prev, [db.id]: !prev[db.id] }))
+            }}
+          >
+            {collapsed ? '▸' : '▾'}
+          </button>
+          <span className={styles.catalogDbAlias}>{db.alias}</span>
+          <span className={`${styles.catalogTag} ${db.status === 'error' ? styles.catalogTagErr : styles.catalogTagOk}`}>
+            {db.kind === 'sqlite' ? 'SQLITE' : 'DUCKDB'}
+          </span>
+          <span className={styles.catalogTag}>{t('studio.readOnly')}</span>
+          <button
+            type="button"
+            className={styles.catalogItemMenuBtn}
+            aria-label="menu"
+            onClick={openDbMenu}
+          >
+            ⋯
+          </button>
+        </div>
+        <div className={styles.catalogDbPath} title={db.filePath}>{db.filePath}</div>
+        {db.error && <div className={styles.catalogError}>{db.error}</div>}
+        {!collapsed && db.tables.length > 0 && (
+          <div className={styles.catalogDbTables}>
+            {db.tables.map((tb) => {
+              const tblRef: CatalogRef = {
+                kind: 'external',
+                id: `${db.id}:${tb.sqlName}`,
+                sqlName: tb.sqlName,
+                name: tb.name,
+                spatial: tb.spatial,
+                columnsCount: tb.columns.length,
+              }
+              return (
+                <button
+                  key={`${db.id}:${tb.schema}.${tb.name}`}
+                  type="button"
+                  className={styles.catalogDbTableRow}
+                  title={tb.sqlName}
+                  data-attached-table={tb.sqlName}
+                  onClick={() => props.onGenerateSelect(tblRef)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      title: tb.sqlName,
+                      items: [
+                        { key: 'select', label: t('studio.menuQuery'), onClick: () => props.onGenerateSelect(tblRef) },
+                        { key: 'copy-name', label: t('studio.menuCopyName'), onClick: () => props.onCopyName(tblRef) },
+                      ],
+                    })
+                  }}
+                >
+                  <span className={styles.catalogDbTableName}>{tb.name}</span>
+                  {tb.spatial && <span className={`${styles.catalogTag} ${styles.catalogTagAccent}`}>{t('studio.tagSpatial')}</span>}
+                  {tb.columns.length > 0 && (
+                    <span className={styles.catalogTag}>{t('studio.tagColumns').replace('{n}', String(tb.columns.length))}</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const renderMemory = (obj: MemoryObjectItem): JSX.Element => {
     const ref: CatalogRef = {
       kind: 'memory',
@@ -424,8 +544,18 @@ export function CatalogPanel(props: CatalogPanelProps): JSX.Element {
           {loading ? t('studio.loading') : t('studio.refresh')}
         </button>
         {activeTab === 'external' && (
-          <button type="button" className={styles.catalogActionBtn} onClick={props.onOpenMountDialog}>
-            ＋ {t('studio.addFile')}
+          <>
+            <button type="button" className={styles.catalogActionBtn} onClick={props.onOpenMountDialog}>
+              ＋ {t('studio.addFile')}
+            </button>
+            <button type="button" className={styles.catalogActionBtn} onClick={props.onOpenAttachDatabaseDialog} data-open-attach-database="">
+              ＋ {t('studio.attachDatabase')}
+            </button>
+          </>
+        )}
+        {activeTab === 'memory' && (
+          <button type="button" className={styles.catalogActionBtn} onClick={props.onSaveDatabase} data-open-save-database="">
+            {t('studio.saveDatabase')}
           </button>
         )}
         {activeTab === 'layers' && (
@@ -452,7 +582,15 @@ export function CatalogPanel(props: CatalogPanelProps): JSX.Element {
         )}
         {activeTab === 'external' && (
           <>
-            {external.length === 0 && !loading && <div className={styles.catalogEmpty}>{t('studio.catalogEmptyExternal')}</div>}
+            {databases.length > 0 && (
+              <div className={styles.catalogGroupTitle}>
+                <span>{t('studio.attachedDatabases')} ({databases.length})</span>
+              </div>
+            )}
+            {databases.map(renderDatabase)}
+            {external.length === 0 && databases.length === 0 && !loading && (
+              <div className={styles.catalogEmpty}>{t('studio.catalogEmptyExternal')}</div>
+            )}
             {external.map(renderExternal)}
           </>
         )}

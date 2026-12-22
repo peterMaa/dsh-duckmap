@@ -1,6 +1,6 @@
 /**
- * SQL Studio 只读安全守卫：词法 token 白名单 + 单语句 + 危险关键字/函数拦截 + FROM 关系白名单 + 文件路径白名单。
- * SQL Studio read-only guard: token allowlist, single statement, dangerous keyword/function blocking, FROM relation allowlist, and file-path allowlist.
+ * SQL Console 只读安全守卫：词法 token 白名单 + 单语句 + 危险关键字/函数拦截 + FROM 关系白名单 + 文件路径白名单。
+ * SQL Console read-only guard: token allowlist, single statement, dangerous keyword/function blocking, FROM relation allowlist, and file-path allowlist.
  *
  * 设计原则：宁可保守误拒，也不放过越权访问；所有规则集中在导出的常量中便于单测覆盖。
  * Design principle: prefer conservative false rejections over any privilege escape; all rules are exported for unit-test coverage.
@@ -185,9 +185,25 @@ export async function validateStudioSql(sql: string, ctx: StudioGuardContext): P
     }
   }
 
+  // 已附加只读数据库白名单（catalog/schema/table 全部小写） / Attached read-only database whitelist (lowercase)
+  const allowedDbNames = new Set<string>()
+  const allowedDbTables = new Map<string, Map<string, Set<string>>>()
+  for (const [cat, schemas] of Object.entries(ctx.allowedDatabases ?? {})) {
+    const catL = cat.toLowerCase()
+    allowedDbNames.add(catL)
+    const schemaMap = new Map<string, Set<string>>()
+    for (const [schema, tables] of Object.entries(schemas ?? {})) {
+      schemaMap.set(schema.toLowerCase(), new Set((tables ?? []).map((t) => t.toLowerCase())))
+    }
+    allowedDbTables.set(catL, schemaMap)
+  }
+  const attachedHas = (catalog: string, schema: string, table: string): boolean => (
+    allowedDbTables.get(catalog.toLowerCase())?.get(schema.toLowerCase())?.has(table.toLowerCase()) ?? false
+  )
+
   // SHOW 专项语法 / SHOW grammar
   if (firstUpper === 'SHOW') {
-    validateShowStatement(toks, end)
+    validateShowStatement(toks, end, allowedDbNames)
   }
 
   // 6. 函数与文件路径校验 / Functions & file path validation
@@ -320,7 +336,11 @@ export async function validateStudioSql(sql: string, ctx: StudioGuardContext): P
           relations.push(table!)
           return
         }
-        throw new StudioSqlError('TABLE_NOT_ALLOWED', `不允许查询限定名 "${display}"（仅允许 memory/temp 下的会话白名单对象）`)
+        if (attachedHas(schema!, 'main', table!)) {
+          relations.push(`${schema}.main.${table}`)
+          return
+        }
+        throw new StudioSqlError('TABLE_NOT_ALLOWED', `不允许查询限定名 "${display}"（仅允许 memory/temp 下的会话白名单对象或已附加数据库的只读表）`)
       }
       if (parts.length === 3) {
         const [catalog, schema, table] = parts
@@ -328,7 +348,11 @@ export async function validateStudioSql(sql: string, ctx: StudioGuardContext): P
           relations.push(table!)
           return
         }
-        throw new StudioSqlError('TABLE_NOT_ALLOWED', `不允许查询限定名 "${display}"（禁止访问附加数据库 / 系统目录 / 其它物理表）`)
+        if (attachedHas(catalog!, schema!, table!)) {
+          relations.push(`${catalog}.${schema}.${table}`)
+          return
+        }
+        throw new StudioSqlError('TABLE_NOT_ALLOWED', `不允许查询限定名 "${display}"（仅允许 memory/temp 白名单对象或已附加数据库的只读表）`)
       }
       throw new StudioSqlError('TABLE_NOT_ALLOWED', `不允许的限定表名 "${display}"`)
     }
@@ -573,7 +597,7 @@ export async function validateStudioSql(sql: string, ctx: StudioGuardContext): P
   }
 }
 
-function validateShowStatement(toks: SqlToken[], end: number): void {
+function validateShowStatement(toks: SqlToken[], end: number, allowedDatabases?: ReadonlySet<string>): void {
   const second = toks[1]
   if (!second) throw new StudioSqlError('SHOW_NOT_ALLOWED', 'SHOW 仅支持 SHOW TABLES / SHOW ALL TABLES / SHOW TABLES FROM <memory|temp|main>')
   if (second.type !== 'word') throw new StudioSqlError('SHOW_NOT_ALLOWED', 'SHOW 仅支持 TABLES 语法（禁止 SHOW DATABASES 等）')
@@ -588,8 +612,8 @@ function validateShowStatement(toks: SqlToken[], end: number): void {
     const ident = toks[idx]
     if (!isIdent(ident)) throw new StudioSqlError('SHOW_NOT_ALLOWED', 'SHOW TABLES FROM 后缺少数据库/模式名')
     const name = normalizeIdent(ident)
-    if (!['memory', 'temp', 'main'].includes(name)) {
-      throw new StudioSqlError('SHOW_NOT_ALLOWED', 'SHOW TABLES FROM 仅允许 memory / temp / main（禁止访问附加库）')
+    if (!['memory', 'temp', 'main'].includes(name) && !allowedDatabases?.has(name)) {
+      throw new StudioSqlError('SHOW_NOT_ALLOWED', 'SHOW TABLES FROM 仅允许 memory / temp / main 或已附加数据库别名')
     }
     idx++
   }

@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
-import { AMAP_VEC_TILES, fillTiandituKey, isGcj02Basemap, type BaseMapDef } from '../basemaps.js'
+import { AMAP_VEC_TILES, fillBasemapKeys, isGcj02Basemap, type BaseMapDef } from '../basemaps.js'
 import { transformGeoJsonCoords, wgs84ToGcj02, gcj02ToWgs84 } from '../crs-gcj02.js'
-import { applyBaseMap, baseStyle, ensureDataLayers, EMPTY_COLLECTION } from './map-style.js'
+import { applyBaseMap, baseStyle, ensureDataLayers, EMPTY_COLLECTION, resolveRuntimeStyleUrl } from './map-style.js'
 import { createLayerSync, type LayerSync } from './layer-sync.js'
 import type { DeckController } from './deck/controller.js'
 import type { OverlayService } from '../webgis-services.js'
@@ -34,6 +34,7 @@ export interface CompareViewProps {
   baseMap: BaseMapDef
   baseTileUrl: string
   tiandituKey: string
+  cartoKey?: string
   initialView: CompareInitialView
   t: WebgisT
   onEditSelection: () => void
@@ -78,11 +79,11 @@ interface ComparePopupState {
   key: number
 }
 
-/** 解析当前底图定义（填充默认瓦片与天地图 tk）。 / Resolve current basemap definition with default tiles and Tianditu key filled. */
-function effectiveBaseMapOf(def: BaseMapDef, baseTileUrl: string, tiandituKey: string): BaseMapDef {
+/** 解析当前底图定义（填充默认瓦片与天地图 tk / CartoDB key）。 / Resolve current basemap definition with default tiles and Tianditu/CartoDB keys filled. */
+function effectiveBaseMapOf(def: BaseMapDef, baseTileUrl: string, tiandituKey: string, cartoKey = ''): BaseMapDef {
   const rawUrl = def.kind === 'raster' && !def.url ? (baseTileUrl || AMAP_VEC_TILES) : def.url
-  const url = fillTiandituKey(rawUrl, tiandituKey)
-  const labelUrl = def.labelUrl ? fillTiandituKey(def.labelUrl, tiandituKey) : undefined
+  const url = fillBasemapKeys(rawUrl, tiandituKey, cartoKey)
+  const labelUrl = def.labelUrl ? fillBasemapKeys(def.labelUrl, tiandituKey, cartoKey) : undefined
   return { ...def, url, ...(labelUrl ? { labelUrl } : {}) }
 }
 
@@ -100,7 +101,7 @@ function emptyCompareStyle(): StyleSpecification {
 
 function compareMapStyle(def: BaseMapDef, showBasemap: boolean): StyleSpecification | string {
   if (!showBasemap) return emptyCompareStyle()
-  return def.kind === 'style' ? def.url : baseStyle([def.url], def.labelUrl ? [def.labelUrl] : undefined)
+  return def.kind === 'style' ? resolveRuntimeStyleUrl(def.url) : baseStyle([def.url], def.labelUrl ? [def.labelUrl] : undefined)
 }
 
 /**
@@ -116,6 +117,7 @@ export function CompareView({
   baseMap,
   baseTileUrl,
   tiandituKey,
+  cartoKey = '',
   initialView,
   t,
   onEditSelection,
@@ -157,10 +159,10 @@ export function CompareView({
   const handleMapClickRef = useRef<(e: MapMouseEvent) => void>(() => {})
 
   const effectiveBaseMap = useMemo(
-    () => effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey),
-    [baseMap, baseTileUrl, tiandituKey],
+    () => effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey, cartoKey),
+    [baseMap, baseTileUrl, tiandituKey, cartoKey],
   )
-  const styleSig = `${showBasemap ? '1' : '0'}|${effectiveBaseMap.id}|${effectiveBaseMap.kind}|${effectiveBaseMap.url}|${effectiveBaseMap.labelUrl ?? ''}|${baseTileUrl}|${tiandituKey}`
+  const styleSig = `${showBasemap ? '1' : '0'}|${effectiveBaseMap.id}|${effectiveBaseMap.kind}|${effectiveBaseMap.url}|${effectiveBaseMap.labelUrl ?? ''}|${baseTileUrl}|${tiandituKey}|${cartoKey}`
 
   const closePopup = (): void => { setPopup(null) }
 
@@ -176,7 +178,7 @@ export function CompareView({
     const leftEl = leftElRef.current
     const rightEl = rightElRef.current
     if (!leftEl || !rightEl) return
-    const def = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey)
+    const def = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey, cartoKey)
     const gcj = isGcj02Basemap(def, baseTileUrl)
     isGcj02Ref.current = gcj
     styleSigRef.current = styleSig
@@ -426,7 +428,7 @@ export function CompareView({
     if (!left || !right) return
     if (styleSigRef.current === styleSig) return
     styleSigRef.current = styleSig
-    const nextDef = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey)
+    const nextDef = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey, cartoKey)
     const nextGcj = isGcj02Basemap(nextDef, baseTileUrl)
     const prevGcj = isGcj02Ref.current
     isGcj02Ref.current = nextGcj
@@ -440,8 +442,8 @@ export function CompareView({
       }
     }
     if (showBasemap) {
-      void applyCompareBaseMap(left, nextDef, baseTileUrl, tiandituKey)
-      void applyCompareBaseMap(right, nextDef, baseTileUrl, tiandituKey)
+      void applyCompareBaseMap(left, nextDef, baseTileUrl, tiandituKey, cartoKey)
+      void applyCompareBaseMap(right, nextDef, baseTileUrl, tiandituKey, cartoKey)
     } else {
       try {
         left.setStyle(emptyCompareStyle(), { diff: false })
@@ -452,7 +454,7 @@ export function CompareView({
       void runSideRef.current('left', true)
       void runSideRef.current('right', true)
     }
-  }, [styleSig, baseMap, baseTileUrl, tiandituKey, showBasemap])
+  }, [styleSig, baseMap, baseTileUrl, tiandituKey, cartoKey, showBasemap])
 
   // 图层摘要/选择变化：各自按侧增量同步 / Summary or selection changes sync incrementally per side
   useEffect(() => {
@@ -635,6 +637,12 @@ export function CompareView({
         style={{ position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${splitPct}%)` }}
       />
 
+      {showBasemap && effectiveBaseMap.attribution && (
+        <div className={styles.mapAttribution} data-map-attribution="" title={effectiveBaseMap.attribution}>
+          {effectiveBaseMap.attribution}
+        </div>
+      )}
+
       <div className={styles.compareTopBar}>
         <div className={styles.compareSideTag} title={leftNames || t('compare.leftEmpty')}>
           <b>{t('compare.leftLabel')}</b>
@@ -716,6 +724,7 @@ async function applyCompareBaseMap(
   def: BaseMapDef,
   baseTileUrl: string,
   tiandituKey: string,
+  cartoKey = '',
 ): Promise<void> {
-  await applyBaseMap(map, def, [baseTileUrl || AMAP_VEC_TILES], tiandituKey)
+  await applyBaseMap(map, def, [baseTileUrl || AMAP_VEC_TILES], tiandituKey, cartoKey)
 }

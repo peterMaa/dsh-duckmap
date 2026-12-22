@@ -103,7 +103,7 @@ export function MountDialog({ sessionId, t, onClose, onMounted }: MountDialogPro
           <div className={styles.modalHint}>{t('studio.fsHint')}</div>
           {error && <div className={styles.modalError}>{error}</div>}
           {mounted && mounted.length > 0 && (
-            <div className={styles.modalHint} style={{ color: '#047857' }}>
+            <div className={styles.modalHint} style={{ color: 'var(--st-ok-text, #047857)' }}>
               {t('studio.mountedOk')}: {mounted.map((m) => `${m.name} → ${m.sqlName}`).join(', ')}
             </div>
           )}

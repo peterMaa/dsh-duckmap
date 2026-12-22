@@ -5,15 +5,25 @@
  * - amap     高德（Web 服务 Key + 高德地图、高德影像）
  * - tianditu 天地图（tk 密钥 + 矢量/影像开关 + 天地图矢量、天地图影像）
  * - esri     Esri（免 Key + Esri影像、Esri地形图、Esri街道图）
+ * - carto    CartoDB（API Key + Dark Matter / Positron / Voyager 及 No Labels 底图）
+ * - openstreetmap OpenStreetMap 三种矢量底图（OSM Liberty / Positron / Bright，免 Key）
  * - tile3d   3D Tiles（Cesium Ion Token + Google Maps API Key）
  * - custom   自定义（用户自建 XYZ / WMTS / WMS / Style 地图服务，不保留全局常驻叠加开关）
  *
- * 内置开源底图 OSM Liberty（openfreemap）同步收编进完整服务目录，供基础底图默认方案与用户方案拖入复用。
+ * 内置 OpenStreetMap 三种开源矢量底图（OSM Liberty / Positron / Bright）归入 openstreetmap 发布源。
  */
 import {
+  AMAP_ATTRIBUTION,
   AMAP_IMG_LABEL_TILES,
   AMAP_IMG_TILES,
   AMAP_VEC_TILES,
+  CARTO_ATTRIBUTION,
+  ESRI_IMAGERY_ATTRIBUTION,
+  ESRI_STREET_ATTRIBUTION,
+  ESRI_TOPO_ATTRIBUTION,
+  ESRI_VECTOR_ATTRIBUTION,
+  OPENFREEMAP_ATTRIBUTION,
+  TIANDITU_ATTRIBUTION,
   TIANDITU_CIA_TILES,
   TIANDITU_CVA_TILES,
   TIANDITU_IMG_TILES,
@@ -23,8 +33,8 @@ import {
 } from './basemaps.js'
 import type { OverlayService } from './webgis-services.js'
 
-export type MapServiceProvider = 'amap' | 'tianditu' | 'esri' | 'tile3d' | 'custom'
-export type CatalogProvider = 'amap' | 'tianditu' | 'esri' | 'openfreemap' | 'custom'
+export type MapServiceProvider = 'amap' | 'carto' | 'tianditu' | 'esri' | 'openstreetmap' | 'tile3d' | 'custom'
+export type CatalogProvider = 'amap' | 'carto' | 'tianditu' | 'esri' | 'openstreetmap' | 'openfreemap' | 'custom'
 export type CustomServiceKind = 'xyz' | 'wmts' | 'wms' | 'style'
 
 export interface CustomMapService {
@@ -42,6 +52,8 @@ export interface CustomMapService {
 export interface CatalogMapService {
   id: string
   name: string
+  /** 英文名称：设置页列表按英文首字母排序使用。 / English name used to sort settings lists alphabetically. */
+  nameEn?: string
   provider: CatalogProvider
   category: '矢量' | '影像'
   kind: 'raster' | 'style'
@@ -53,18 +65,40 @@ export interface CatalogMapService {
   attribution?: string
   builtin?: boolean
   requiresTiandituKey?: boolean
+  requiresCartoKey?: boolean
 }
 
 export const ESRI_IMAGERY_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
 export const ESRI_TOPO_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
 export const ESRI_STREET_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
 export const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
+export const OPENFREEMAP_POSITRON_STYLE = 'https://tiles.openfreemap.org/styles/positron'
+export const OPENFREEMAP_BRIGHT_STYLE = 'https://tiles.openfreemap.org/styles/bright'
+
+/** CartoDB 底图光栅瓦片（`?key={cartoKey}` 由 CartoDB API Key 填充）。 / CartoDB raster basemap tiles (`?key={cartoKey}` filled with the CartoDB API key). */
+export const CARTO_DARK_MATTER_TILES = 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key={cartoKey}'
+export const CARTO_DARK_MATTER_NOLABELS_TILES = 'https://basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png?key={cartoKey}'
+export const CARTO_POSITRON_TILES = 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png?key={cartoKey}'
+export const CARTO_POSITRON_NOLABELS_TILES = 'https://basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png?key={cartoKey}'
+export const CARTO_VOYAGER_TILES = 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key={cartoKey}'
+export const CARTO_VOYAGER_NOLABELS_TILES = 'https://basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png?key={cartoKey}'
+
+/** CartoDB 矢量样式（MapLibre GL style，免 Key）与 Esri 公开矢量样式。 / CartoDB vector styles (MapLibre GL style, keyless) and Esri public vector style. */
+export const CARTO_DARK_MATTER_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
+export const CARTO_DARK_MATTER_NOLABELS_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json'
+export const CARTO_POSITRON_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+export const CARTO_POSITRON_NOLABELS_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/positron-nolabels-gl-style/style.json'
+export const CARTO_VOYAGER_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+export const CARTO_VOYAGER_NOLABELS_VECTOR_STYLE = 'https://basemaps.cartocdn.com/gl/voyager-nolabels-gl-style/style.json'
+export const ESRI_VECTOR_STYLE = 'https://basemaps.arcgis.com/arcgis/rest/services/World_Basemap_v2/VectorTileServer/resources/styles/root.json'
+
 
 /** 内置在线地图服务目录（只读）。 / Built-in online map service catalog (read-only). */
 export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
   {
     id: 'default',
     name: '高德地图',
+    nameEn: 'Amap Map',
     provider: 'amap',
     category: '矢量',
     kind: 'raster',
@@ -72,12 +106,13 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     url: AMAP_VEC_TILES,
     crs: 'GCJ02',
     tileSize: 256,
-    attribution: '© 高德地图',
+    attribution: AMAP_ATTRIBUTION,
     builtin: true,
   },
   {
     id: 'amap-img',
     name: '高德影像',
+    nameEn: 'Amap Imagery',
     provider: 'amap',
     category: '影像',
     kind: 'raster',
@@ -86,12 +121,13 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     labelUrl: AMAP_IMG_LABEL_TILES,
     crs: 'GCJ02',
     tileSize: 256,
-    attribution: '© 高德地图',
+    attribution: AMAP_ATTRIBUTION,
     builtin: true,
   },
   {
     id: 'tianditu-vec',
     name: '天地图',
+    nameEn: 'Tianditu Vector',
     provider: 'tianditu',
     category: '矢量',
     kind: 'raster',
@@ -100,13 +136,14 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     labelUrl: TIANDITU_CVA_TILES,
     crs: 'WGS84',
     tileSize: 256,
-    attribution: '© 天地图',
+    attribution: TIANDITU_ATTRIBUTION,
     builtin: true,
     requiresTiandituKey: true,
   },
   {
     id: 'tianditu-img',
     name: '天地图影像',
+    nameEn: 'Tianditu Imagery',
     provider: 'tianditu',
     category: '影像',
     kind: 'raster',
@@ -115,13 +152,182 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     labelUrl: TIANDITU_CIA_TILES,
     crs: 'WGS84',
     tileSize: 256,
-    attribution: '© 天地图',
+    attribution: TIANDITU_ATTRIBUTION,
     builtin: true,
     requiresTiandituKey: true,
   },
   {
+    id: 'carto-dark-matter',
+    name: 'Dark Matter',
+    nameEn: 'Dark Matter',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_DARK_MATTER_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-dark-matter-nolabels',
+    name: 'Dark Matter No Labels',
+    nameEn: 'Dark Matter No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_DARK_MATTER_NOLABELS_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-positron',
+    name: 'Positron',
+    nameEn: 'Positron',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_POSITRON_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-positron-nolabels',
+    name: 'Positron No Labels',
+    nameEn: 'Positron No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_POSITRON_NOLABELS_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-voyager',
+    name: 'Voyager',
+    nameEn: 'Voyager',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_VOYAGER_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-voyager-nolabels',
+    name: 'Voyager No Labels',
+    nameEn: 'Voyager No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'raster',
+    protocol: 'xyz',
+    url: CARTO_VOYAGER_NOLABELS_TILES,
+    crs: 'WGS84',
+    tileSize: 256,
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+    requiresCartoKey: true,
+  },
+  {
+    id: 'carto-dark-matter-vector',
+    name: 'Dark Matter Vector',
+    nameEn: 'Dark Matter Vector',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_DARK_MATTER_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'carto-dark-matter-nolabels-vector',
+    name: 'Dark Matter Vector No Labels',
+    nameEn: 'Dark Matter Vector No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_DARK_MATTER_NOLABELS_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'carto-positron-vector',
+    name: 'Positron Vector',
+    nameEn: 'Positron Vector',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_POSITRON_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'carto-positron-nolabels-vector',
+    name: 'Positron Vector No Labels',
+    nameEn: 'Positron Vector No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_POSITRON_NOLABELS_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'carto-voyager-vector',
+    name: 'Voyager Vector',
+    nameEn: 'Voyager Vector',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_VOYAGER_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'carto-voyager-nolabels-vector',
+    name: 'Voyager Vector No Labels',
+    nameEn: 'Voyager Vector No Labels',
+    provider: 'carto',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: CARTO_VOYAGER_NOLABELS_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: CARTO_ATTRIBUTION,
+    builtin: true,
+  },
+  {
     id: 'esri-imagery',
     name: 'Esri影像',
+    nameEn: 'Esri Imagery',
     provider: 'esri',
     category: '影像',
     kind: 'raster',
@@ -129,12 +335,13 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     url: ESRI_IMAGERY_TILES,
     crs: 'WGS84',
     tileSize: 256,
-    attribution: '© Esri',
+    attribution: ESRI_IMAGERY_ATTRIBUTION,
     builtin: true,
   },
   {
     id: 'esri-topo',
     name: 'Esri地形图',
+    nameEn: 'Esri Topo',
     provider: 'esri',
     category: '矢量',
     kind: 'raster',
@@ -142,12 +349,13 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     url: ESRI_TOPO_TILES,
     crs: 'WGS84',
     tileSize: 256,
-    attribution: '© Esri',
+    attribution: ESRI_TOPO_ATTRIBUTION,
     builtin: true,
   },
   {
     id: 'esri-street',
     name: 'Esri街道图',
+    nameEn: 'Esri Street',
     provider: 'esri',
     category: '矢量',
     kind: 'raster',
@@ -155,18 +363,59 @@ export const BUILTIN_MAP_SERVICES: CatalogMapService[] = [
     url: ESRI_STREET_TILES,
     crs: 'WGS84',
     tileSize: 256,
-    attribution: '© Esri',
+    attribution: ESRI_STREET_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'esri-vector',
+    name: 'Esri Vector',
+    nameEn: 'Esri Vector',
+    provider: 'esri',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: ESRI_VECTOR_STYLE,
+    crs: 'WGS84',
+    attribution: ESRI_VECTOR_ATTRIBUTION,
     builtin: true,
   },
   {
     id: 'openfreemap-liberty',
     name: 'OSM Liberty',
-    provider: 'openfreemap',
+    nameEn: 'OSM Liberty',
+    provider: 'openstreetmap',
     category: '矢量',
     kind: 'style',
     protocol: 'style',
     url: OPENFREEMAP_LIBERTY_STYLE,
     crs: 'WGS84',
+    attribution: OPENFREEMAP_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'openfreemap-positron',
+    name: 'OSM Positron',
+    nameEn: 'OSM Positron',
+    provider: 'openstreetmap',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: OPENFREEMAP_POSITRON_STYLE,
+    crs: 'WGS84',
+    attribution: OPENFREEMAP_ATTRIBUTION,
+    builtin: true,
+  },
+  {
+    id: 'openfreemap-bright',
+    name: 'OSM Bright',
+    nameEn: 'OSM Bright',
+    provider: 'openstreetmap',
+    category: '矢量',
+    kind: 'style',
+    protocol: 'style',
+    url: OPENFREEMAP_BRIGHT_STYLE,
+    crs: 'WGS84',
+    attribution: OPENFREEMAP_ATTRIBUTION,
     builtin: true,
   },
 ]
@@ -347,8 +596,10 @@ export function buildFullServiceCatalog(
 }
 
 /** 构造一条用于连通性测试的具体请求 URL（替换瓦片/BBOX/密钥占位符）。 / Build a concrete request URL for a connectivity test (substitutes tile/BBOX/key placeholders). */
-export function sampleTileUrlForTest(url: string, kind: CustomServiceKind, tiandituKey = ''): string {
-  let out = url.replaceAll('{tk}', encodeURIComponent(tiandituKey))
+export function sampleTileUrlForTest(url: string, kind: CustomServiceKind, tiandituKey = '', cartoKey = ''): string {
+  let out = url
+    .replaceAll('{tk}', encodeURIComponent(tiandituKey))
+    .replaceAll('{cartoKey}', encodeURIComponent(cartoKey))
   if (kind === 'style') return out
   out = out
     .replaceAll('{z}', '3')

@@ -1,6 +1,6 @@
 /**
- * SQL Studio 外部表格挂载（CSV/TSV/Parquet/GeoParquet/JSON/NDJSON/XLSX/DuckDB）。
- * External table mounts for SQL Studio.
+ * SQL Console 外部表格挂载（CSV/TSV/Parquet/GeoParquet/JSON/NDJSON/XLSX/DuckDB）。
+ * External table mounts for SQL Console.
  *
  * 约定：
  * - 仅允许当前会话工作区内文件（workspaceOnly + realpath 边界 + 拒绝 .dsh 内部目录与插件临时目录）；

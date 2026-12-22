@@ -66,6 +66,21 @@
   --dm-sel-pill-border: rgba(255, 255, 255, 0.12);
   --dm-sel-pill-text: #f1f5f9;
   --dm-sel-export-checked-bg: rgba(10, 132, 255, 0.14);
+  /* SQL Console 风格面板按钮变量 / SQL Console-style panel button tokens */
+  --dm-sel-panel-bg: #15171c;
+  --dm-sel-panel-surface: #1b1e25;
+  --dm-sel-panel-border: #2c313d;
+  --dm-sel-panel-border-strong: #3d4454;
+  --dm-sel-panel-border-subtle: #232732;
+  --dm-sel-panel-hover: #252a35;
+  --dm-sel-panel-text: #e8eaed;
+  --dm-sel-panel-text-muted: #9aa0a6;
+  --dm-sel-panel-accent: #2ed3c6;
+  --dm-sel-panel-accent-hover: #4be0d4;
+  --dm-sel-panel-accent-soft: rgba(46, 211, 198, 0.14);
+  --dm-sel-panel-accent-border: rgba(46, 211, 198, 0.42);
+  --dm-sel-panel-on-accent: #0b1220;
+  --dm-sel-panel-focus: 0 0 0 2px rgba(46, 211, 198, 0.25);
 }
 
 :global(html[data-duckmap-theme="light"]) {
@@ -131,6 +146,20 @@
   --dm-sel-pill-border: rgba(255, 255, 255, 0.14);
   --dm-sel-pill-text: #f8fafc;
   --dm-sel-export-checked-bg: rgba(0, 122, 255, 0.06);
+  --dm-sel-panel-bg: #ffffff;
+  --dm-sel-panel-surface: #f8f9fa;
+  --dm-sel-panel-border: #dadce0;
+  --dm-sel-panel-border-strong: #bdc1c6;
+  --dm-sel-panel-border-subtle: #e8eaed;
+  --dm-sel-panel-hover: #f1f3f4;
+  --dm-sel-panel-text: #202124;
+  --dm-sel-panel-text-muted: #5f6368;
+  --dm-sel-panel-accent: #0e9e96;
+  --dm-sel-panel-accent-hover: #0b8780;
+  --dm-sel-panel-accent-soft: rgba(14, 158, 150, 0.12);
+  --dm-sel-panel-accent-border: rgba(14, 158, 150, 0.42);
+  --dm-sel-panel-on-accent: #ffffff;
+  --dm-sel-panel-focus: 0 0 0 2px rgba(14, 158, 150, 0.22);
 }
 
 /* ---- 1. 左侧常驻地图工具栏（严格 36px 宽 / 10px 圆角，与上方 NavigationControl 1:1 像素对齐） / ---- 1. Persistent left map toolbar (strict 36px width / 10px radius, 1:1 pixel-aligned with the NavigationControl above) ---- */
@@ -353,6 +382,17 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* 不可见透明命中桥接层：消除按钮与右侧子菜单之间 9px 悬空缝隙，防止鼠标移向子菜单时触发 mouseleave 误关 */
+.spatialFlyout::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -10px;
+  width: 10px;
+  background: transparent;
 }
 
 .spatialFlyoutItem {
@@ -901,53 +941,74 @@
 
 .bottomTabBar {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 12px 0;
-  background: var(--dm-sel-surface-tabbar);
-  border-bottom: 1px solid var(--dm-sel-border);
+  align-items: stretch;
+  gap: 16px;
+  height: 34px;
+  padding: 0 12px;
+  background: var(--dm-sel-panel-bg);
+  border-bottom: 1px solid var(--dm-sel-panel-border-subtle);
   overflow-x: auto;
   flex: none;
 }
 
 .bottomTab {
   appearance: none;
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid transparent;
-  border-bottom: 2px solid transparent;
-  border-radius: 7px 7px 0 0;
+  gap: 5px;
+  height: 100%;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--dm-sel-text-muted);
+  color: var(--dm-sel-panel-text-muted);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: color 0.12s ease;
 }
 
 .bottomTab:hover {
-  color: var(--dm-sel-text);
-  background: var(--dm-sel-hover-bg);
+  color: var(--dm-sel-panel-text);
+  background: transparent;
 }
 
 .bottomTabActive {
-  color: var(--dm-sel-active-text);
-  font-weight: 600;
-  background: var(--dm-sel-active-bg);
-  border-bottom-color: var(--dm-sel-accent);
+  color: var(--dm-sel-panel-accent);
+  font-weight: 500;
+  background: transparent;
+}
+
+.bottomTabActive::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--dm-sel-panel-accent);
 }
 
 .bottomTabCount {
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--dm-sel-accent-soft-bg);
-  color: var(--dm-sel-accent-text);
-  font-size: 10.5px;
-  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--dm-sel-panel-surface);
+  border: 1px solid var(--dm-sel-panel-border);
+  color: var(--dm-sel-panel-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.bottomTabActive .bottomTabCount {
+  background: var(--dm-sel-panel-accent-soft);
+  border-color: var(--dm-sel-panel-accent-border);
+  color: var(--dm-sel-panel-accent);
 }
 
 .bottomBar {
@@ -955,9 +1016,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--dm-sel-border);
-  background: var(--dm-sel-surface-bar);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dm-sel-panel-border-subtle);
+  background: var(--dm-sel-panel-bg);
   flex: none;
 }
 
@@ -971,7 +1032,7 @@
 
 .bottomLayerName {
   font-weight: 600;
-  color: var(--dm-sel-text-strong);
+  color: var(--dm-sel-panel-text);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -979,7 +1040,7 @@
 }
 
 .bottomCountText {
-  color: var(--dm-sel-text-muted);
+  color: var(--dm-sel-panel-text-muted);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -989,67 +1050,74 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--dm-sel-text-secondary);
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--dm-sel-panel-border);
+  border-radius: 4px;
+  background: var(--dm-sel-panel-bg);
+  color: var(--dm-sel-panel-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .bottomToolBtn:hover:not(:disabled) {
-  background: var(--dm-sel-hover-bg);
-  border-color: var(--dm-sel-border);
-  color: var(--dm-sel-text-strong);
+  background: var(--dm-sel-panel-hover);
+  border-color: var(--dm-sel-panel-border-strong);
+  color: var(--dm-sel-panel-text);
 }
 
 .bottomToolBtn:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: none;
 }
 
 .bottomToolBtn:disabled {
-  opacity: 0.34;
+  opacity: 0.5;
   cursor: default;
 }
 
 .bottomToolIconBtn {
-  padding: 0 6px;
+  justify-content: center;
+  min-width: 28px;
+  padding: 0 8px;
 }
 
 .bottomOnlySelected {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--dm-sel-text);
-  font-size: 12px;
+  color: var(--dm-sel-panel-text);
+  font-size: 11.5px;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
 }
 
+.bottomOnlySelected input {
+  accent-color: var(--dm-sel-panel-accent);
+}
+
 .bottomSearchInput {
   width: 172px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--dm-sel-border-input);
-  background: var(--dm-sel-input-bg);
-  color: var(--dm-sel-text-strong);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--dm-sel-panel-border);
+  background: var(--dm-sel-panel-bg);
+  color: var(--dm-sel-panel-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   outline: none;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .bottomSearchInput:focus {
-  border-color: var(--dm-sel-accent);
-  box-shadow: var(--dm-sel-focus-ring);
+  border-color: var(--dm-sel-panel-accent);
+  box-shadow: var(--dm-sel-panel-focus);
 }
 
 .bottomBarSpacer {
@@ -1143,6 +1211,59 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.bottomPagerBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dm-sel-panel-border);
+  border-radius: 4px;
+  background: var(--dm-sel-panel-bg);
+  color: var(--dm-sel-panel-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.bottomPagerBtn:hover:not(:disabled) {
+  background: var(--dm-sel-panel-hover);
+  border-color: var(--dm-sel-panel-border-strong);
+}
+
+.bottomPagerBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bottomCloseBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--dm-sel-panel-border);
+  border-radius: 4px;
+  background: var(--dm-sel-panel-bg);
+  color: var(--dm-sel-panel-text-muted);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.bottomCloseBtn:hover {
+  background: var(--dm-sel-panel-hover);
+  border-color: var(--dm-sel-panel-border-strong);
+  color: var(--dm-sel-panel-text);
 }
 
 /* ---- 6. 导出要素弹窗（多图层列表 + 单一主按钮「导出 GeoJSON 并上图」） / ---- 6. Export-features dialog (multi-layer list + a single primary button "Export GeoJSON and add to map") ---- */

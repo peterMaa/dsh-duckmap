@@ -1,7 +1,7 @@
 /**
- * SQL Studio 工作台：三类工作文件标签（查询 .sql / 笔记本 .nb / 看板 .dash）、工作区文件树、
+ * SQL Console 工作台：三类工作文件标签（查询 .sql / 笔记本 .nb / 看板 .dash）、工作区文件树、
  * 目录、CodeMirror 编辑器、结果表格/图表/概览、查询队列、文件保存/冲突、停靠面板桥与扩展槽。
- * SQL Studio workbench: multi-kind workspace document tabs, file tree, catalog, editors,
+ * SQL Console workbench: multi-kind workspace document tabs, file tree, catalog, editors,
  * result views, query queue, file save/conflict flows, dock bridge and extension slots.
  */
 import type { CSSProperties, JSX, PointerEvent as ReactPointerEvent } from 'react'
@@ -11,6 +11,8 @@ import { studioApi, StudioApiError } from './api.js'
 import { CatalogPanel, type CatalogRef, type CatalogTab } from './CatalogPanel.js'
 import { ChartPanel } from './ChartPanel.js'
 import { MountDialog } from './MountDialog.js'
+import { AttachDatabaseDialog } from './AttachDatabaseDialog.js'
+import { SaveDatabaseDialog } from './SaveDatabaseDialog.js'
 import { OverviewPanel } from './OverviewPanel.js'
 import { ResultGrid } from './ResultGrid.js'
 import { ServiceDialog } from './ServiceDialog.js'
@@ -26,12 +28,15 @@ import { ConflictDialog, ConfirmDialog, RenameDialog } from './ConflictDialog.js
 import { NotebookEditor } from './NotebookEditor.js'
 import { DashboardEditor } from './DashboardEditor.js'
 import type { StudioCompletionData } from './sql-language.js'
+import type { CatalogAttachedDatabase } from './types.js'
 import {
   docExtForKind,
   queryTemplateSql,
   sanitizeDocFileName,
+  translateUnmodifiedQueryTemplateSql,
   type DashboardTemplateId,
   type QueryTemplate,
+  type QueryTemplateLocale,
   type WorkspaceDocKind,
 } from '../../studio-docs/index.js'
 import {
@@ -81,7 +86,7 @@ import type {
   WmsPickPayload,
   WmsQueryResponse,
 } from './types.js'
-import { buildSelectQuery, buildTableInfoText, formatSql } from './sql-utils.js'
+import { buildSelectQuery, buildTableInfoText, formatBytes, formatDuration, formatSql } from './sql-utils.js'
 import { listSqlStudioUi } from './ui-registry.js'
 import styles from './sql-studio.module.css'
 
@@ -210,10 +215,12 @@ export function SqlStudio({
   sessionId,
   t,
   mode,
+  hidden = false,
   bridge,
   heightPx,
   onHeightChange,
   onToggleFull,
+  onMinimize,
   onClose,
   initialQuery,
   focusSqlName,
@@ -283,10 +290,32 @@ export function SqlStudio({
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const [mountDialogOpen, setMountDialogOpen] = useState(false)
+  const [attachDatabaseOpen, setAttachDatabaseOpen] = useState(false)
+  const [saveDatabaseOpen, setSaveDatabaseOpen] = useState(false)
   const [serviceDialogOpen, setServiceDialogOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [newTabMenuOpen, setNewTabMenuOpen] = useState(false)
   const newTabWrapRef = useRef<HTMLDivElement | null>(null)
+  const studioBodyRef = useRef<HTMLDivElement | null>(null)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return 240
+    try {
+      const saved = Number(window.sessionStorage.getItem('duckmap:studio:sidebarWidth'))
+      if (Number.isFinite(saved) && saved >= 160 && saved <= 600) return Math.round(saved)
+    } catch { /* ignore storage errors */ }
+    return 240
+  })
+  const [sidebarDragging, setSidebarDragging] = useState(false)
+  const queryPanelRef = useRef<HTMLDivElement | null>(null)
+  const [resultSizePct, setResultSizePct] = useState<number>(() => {
+    if (typeof window === 'undefined') return 54
+    try {
+      const saved = Number(window.sessionStorage.getItem('duckmap:studio:resultSize'))
+      if (Number.isFinite(saved) && saved >= 25 && saved <= 78) return Math.round(saved)
+    } catch { /* ignore storage errors */ }
+    return 54
+  })
+  const [resultDragging, setResultDragging] = useState(false)
 
   const [pickingService, setPickingService] = useState<CatalogServiceItem | null>(null)
   const [wms, setWms] = useState<WmsUiState | null>(null)
@@ -454,13 +483,30 @@ export function SqlStudio({
     setActiveTabId(tab.id)
   }, [mutateTabs])
 
+  const studioLocale: QueryTemplateLocale = /[\u4e00-\u9fff]/.test(t('studio.run')) ? 'zh' : 'en'
+
+  // 主语言切换时，自动同步尚未被用户手动修改的内置模板 SQL 注释语言
+  useEffect(() => {
+    mutateTabs((prev) => {
+      let changed = false
+      const next = prev.map((tab) => {
+        if (tab.kind !== 'query' || tab.filePath) return tab
+        const translated = translateUnmodifiedQueryTemplateSql(tab.sql, studioLocale)
+        if (!translated) return tab
+        changed = true
+        return { ...tab, sql: translated }
+      })
+      return changed ? next : prev
+    })
+  }, [studioLocale, mutateTabs])
+
   const newQueryTab = useCallback((template: QueryTemplate['id'] = 'blank', sqlOverride?: string): number => {
     const id = allocateTabId()
-    const sql = sqlOverride ?? queryTemplateSql(template)
+    const sql = sqlOverride ?? queryTemplateSql(template, studioLocale)
     const tab = createTab('query', { id, title: t('studio.tabUntitledQuery'), sql })
     addNewTab(tab)
     return id
-  }, [addNewTab, t])
+  }, [addNewTab, studioLocale, t])
 
   const newNotebookTab = useCallback((template: 'blank' | 'analysis' = 'blank') => {
     const id = allocateTabId()
@@ -512,7 +558,7 @@ export function SqlStudio({
     }
   }, [addNewTab, sessionId, showToast, t, updateNotebookTab])
 
-  // 外部 openDocRequest（停靠看板「在 SQL Studio 编辑」等）
+  // 外部 openDocRequest（停靠看板「在 SQL Console 编辑」等）
   useEffect(() => {
     if (!openDocRequest) return
     if (appliedOpenDocSeqRef.current === openDocRequest.seq) return
@@ -581,6 +627,9 @@ export function SqlStudio({
         if (!s.wmsOnly) tables.push({ name: s.sqlName, columns: s.fields.map((f) => f.name) })
       }
       for (const e of catalog.external) tables.push({ name: e.sqlName, columns: e.columns.map((c) => c.name) })
+      for (const db of catalog.databases ?? []) {
+        for (const tb of db.tables) tables.push({ name: tb.sqlName, columns: tb.columns.map((c) => c.name) })
+      }
       for (const m of [...catalog.memory.tables, ...catalog.memory.views]) {
         tables.push({ name: m.name, columns: (m.columns ?? []).map((c) => c.name) })
       }
@@ -1269,16 +1318,7 @@ export function SqlStudio({
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [hasDirty])
 
-  // 新建标签菜单外部关闭
-  useEffect(() => {
-    if (!newTabMenuOpen) return
-    const onDown = (ev: MouseEvent): void => {
-      const el = newTabWrapRef.current
-      if (el && ev.target instanceof Node && !el.contains(ev.target)) setNewTabMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [newTabMenuOpen])
+  // 新建标签菜单外部点击与 Escape 关闭由 NewDocMenu（Portal + anchorRef）统一处理
 
   // ---------- 查询执行 ----------
 
@@ -1448,6 +1488,10 @@ export function SqlStudio({
       return (s?.fields ?? []).map((f) => ({ name: f.name, type: f.type }))
     }
     if (ref.kind === 'external') {
+      for (const db of catalog.databases ?? []) {
+        const tb = db.tables.find((x) => x.sqlName === ref.sqlName)
+        if (tb) return tb.columns
+      }
       const e = catalog.external.find((x) => x.id === ref.id || x.sqlName === ref.sqlName)
       return e?.columns ?? []
     }
@@ -1614,6 +1658,32 @@ export function SqlStudio({
     }
   }
 
+  const handleDetachDatabase = async (db: CatalogAttachedDatabase): Promise<void> => {
+    try {
+      await studioApi.databasesDetach(sessionId, db.alias)
+      void refreshCatalog()
+      showToast(t('studio.databaseDetached').replace('{alias}', db.alias))
+    } catch (err) {
+      showToast(errText(err), 'error')
+    }
+  }
+
+  const handleRefreshDatabase = async (db: CatalogAttachedDatabase): Promise<void> => {
+    setBusyIds((p) => ({ ...p, [db.id]: true }))
+    try {
+      await studioApi.databasesRefresh(sessionId, db.alias)
+      void refreshCatalog()
+    } catch (err) {
+      showToast(errText(err), 'error')
+    } finally {
+      setBusyIds((p) => {
+        const next = { ...p }
+        delete next[db.id]
+        return next
+      })
+    }
+  }
+
   // ---------- 打开停靠面板 ----------
 
   const pushDashboardPane = useCallback(async (filePath: string, title?: string) => {
@@ -1677,6 +1747,7 @@ export function SqlStudio({
   )
 
   useEffect(() => {
+    if (hidden) return
     const onKey = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault()
@@ -1707,7 +1778,7 @@ export function SqlStudio({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyDialogOpen, newTabMenuOpen, pickingService, historyOpen, mode, onToggleFull, cancelWmsPick, performSave])
+  }, [hidden, anyDialogOpen, newTabMenuOpen, pickingService, historyOpen, mode, onToggleFull, cancelWmsPick, performSave])
 
   // 卸载时清理点查状态与 Studio 队列
   useEffect(() => {
@@ -1737,8 +1808,94 @@ export function SqlStudio({
     window.addEventListener('pointerup', onUp)
   }
 
+  // ---------- 左侧栏宽度横向拖拽 ----------
+
+  const persistSidebarWidth = (w: number): void => {
+    try {
+      window.sessionStorage.setItem('duckmap:studio:sidebarWidth', String(w))
+    } catch { /* ignore */ }
+  }
+
+  const onSidebarResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = sidebarWidth
+    const bodyW = studioBodyRef.current?.getBoundingClientRect().width ?? window.innerWidth
+    const maxW = Math.max(220, Math.min(600, Math.floor(bodyW - 320)))
+    setSidebarDragging(true)
+    const prevCursor = document.body.style.cursor
+    const prevSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    let latestW = startW
+    const onMove = (ev: PointerEvent): void => {
+      latestW = Math.round(Math.max(160, Math.min(maxW, startW + (ev.clientX - startX))))
+      setSidebarWidth(latestW)
+    }
+    const onUp = (): void => {
+      setSidebarDragging(false)
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevSelect
+      persistSidebarWidth(latestW)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  // ---------- 结果面板高度纵向拖拽 ----------
+
+  const persistResultSizePct = (pct: number): void => {
+    try {
+      window.sessionStorage.setItem('duckmap:studio:resultSize', String(pct))
+    } catch { /* ignore storage errors */ }
+  }
+
+  const onResultResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const container = queryPanelRef.current
+    if (!container) return
+    e.preventDefault()
+    const panelH = container.getBoundingClientRect().height
+    if (panelH <= 0) return
+    const startY = e.clientY
+    const startPct = resultSizePct
+    setResultDragging(true)
+    const prevCursor = document.body.style.cursor
+    const prevSelect = document.body.style.userSelect
+    document.body.style.cursor = 'row-resize'
+    document.body.style.userSelect = 'none'
+    let latestPct = startPct
+    const onMove = (ev: PointerEvent): void => {
+      const deltaPct = ((startY - ev.clientY) / panelH) * 100
+      latestPct = Math.round(Math.max(25, Math.min(78, startPct + deltaPct)))
+      setResultSizePct(latestPct)
+    }
+    const onUp = (): void => {
+      setResultDragging(false)
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevSelect
+      persistResultSizePct(latestPct)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const resetResultSize = (): void => {
+    setResultSizePct(54)
+    persistResultSizePct(54)
+  }
+
   const rootStyle: CSSProperties = {}
-  if (mode === 'half') {
+  if (hidden) {
+    rootStyle.display = 'none'
+  } else if (mode === 'half') {
     if (heightPx) {
       rootStyle.height = `${heightPx}px`
       rootStyle.flex = '0 0 auto'
@@ -1807,25 +1964,163 @@ export function SqlStudio({
       )}
       <div className={styles.studioHeader}>
         <span className={styles.studioTitle}>
+          <span className={styles.studioBrand} aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 4.1 6.3 6.8 3 9.5" />
+              <path d="M8.2 10.4h4.8" />
+            </svg>
+          </span>
           <span>{t('studio.title')}</span>
-          <span className={styles.studioTitleBadge}>OSS</span>
+          <span className={styles.studioConn} title={t('studio.connHint')}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
+              <path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+            </svg>
+            <span>DuckDB · :memory:</span>
+          </span>
         </span>
         <span className={styles.studioHeaderSpacer} />
-        <button type="button" className={styles.studioIconBtn} onClick={() => void refreshCatalog()} disabled={catalogLoading}>
-          {catalogLoading ? t('studio.loading') : t('studio.refresh')}
+        <span className={styles.studioGuard} title={t('studio.guardTitle')}>
+          <span className={styles.studioGuardDot} />
+          <span>{t('studio.guardChip')}</span>
+        </span>
+        <button
+          type="button"
+          className={styles.studioHeaderBtn}
+          onClick={() => void refreshCatalog()}
+          disabled={catalogLoading}
+          title={catalogLoading ? t('studio.loading') : t('studio.refresh')}
+          aria-label={t('studio.refresh')}
+          data-studio-refresh=""
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 4v5h-5" />
+          </svg>
         </button>
         {onToggleFull && (
-          <button type="button" className={styles.studioIconBtn} onClick={onToggleFull} title={t('studio.fullscreenHint')}>
-            {mode === 'full' ? t('studio.exitFullscreen') : t('studio.fullscreen')}
+          <button
+            type="button"
+            className={`${styles.studioHeaderBtn} ${mode === 'full' ? styles.studioHeaderBtnActive : ''}`}
+            onClick={onToggleFull}
+            title={mode === 'full' ? t('studio.exitFullscreen') : t('studio.fullscreenHint')}
+            aria-label={mode === 'full' ? t('studio.exitFullscreen') : t('studio.fullscreen')}
+            data-studio-fullscreen=""
+          >
+            {mode === 'full' ? (
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+              </svg>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+              </svg>
+            )}
           </button>
         )}
-        <button type="button" className={styles.studioIconBtn} onClick={requestCloseStudio} title={t('studio.close')}>
-          {t('studio.close')}
+        {onMinimize && (
+          <button
+            type="button"
+            className={styles.studioHeaderBtn}
+            onClick={onMinimize}
+            title={t('studio.minimizeHint')}
+            aria-label={t('studio.minimize')}
+            data-studio-minimize=""
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+        )}
+        <button
+          type="button"
+          className={styles.studioHeaderBtn}
+          onClick={requestCloseStudio}
+          title={t('studio.close')}
+          aria-label={t('studio.close')}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
         </button>
       </div>
 
-      <div className={styles.studioBody}>
-        <div className={styles.sidebarWrap} data-sidebar={leftTab}>
+      <div className={styles.queryTabsBar} role="tablist" data-studio-tabs="">
+        {tabs.map((tab) => (
+          <div
+            key={tab.id}
+            className={`${styles.queryTab} ${tab.id === activeTab.id ? styles.queryTabActive : ''}`}
+            onClick={() => setActiveTabId(tab.id)}
+            role="tab"
+            aria-selected={tab.id === activeTab.id}
+            title={tab.filePath ? `${tab.filePath}${tab.dirty ? ' •' : ''}` : tab.title}
+            data-tab-id={tab.id}
+            data-tab-kind={tab.kind}
+            data-tab-dirty={tab.dirty ? '1' : '0'}
+          >
+            <span className={styles.docTypeBadge} data-tab-kind={tab.kind}>{docKindIcon(tab)}</span>
+            <span className={styles.queryTabTitle}>{tab.title}</span>
+            {tab.dirty && <span className={styles.queryTabDirty} title={t('studio.fileUnsaved')}>•</span>}
+            {tab.missing && <span className={styles.queryTabMissing} title={t('studio.fileMissingBanner')}>⚠</span>}
+            <button
+              type="button"
+              className={styles.queryTabClose}
+              onClick={(e) => {
+                e.stopPropagation()
+                requestCloseTab(tab.id)
+              }}
+              aria-label={t('studio.closeTab')}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <div className={styles.tabNewWrap} ref={newTabWrapRef}>
+          <button
+            type="button"
+            className={styles.queryTabAdd}
+            onClick={() => setNewTabMenuOpen((v) => !v)}
+            title={t('studio.newTab')}
+            data-new-tab-menu-btn=""
+          >
+            ＋ ▾
+          </button>
+          {newTabMenuOpen && (
+            <NewDocMenu
+              t={t}
+              anchorRef={newTabWrapRef}
+              onClose={() => setNewTabMenuOpen(false)}
+              onNewQuery={(tpl) => newQueryTab(tpl)}
+              onNewNotebook={(tpl) => newNotebookTab(tpl)}
+              onNewDashboard={() => setTemplatesOpen(true)}
+            />
+          )}
+        </div>
+        <span className={styles.statusSpacer} />
+        {openingPath && <span className={styles.tabOpeningHint}>{openingPath}</span>}
+        <span className={styles.tabMeta}>{t('studio.docCount').replace('{n}', String(tabs.length))}</span>
+      </div>
+      <div className={styles.guardStrip} data-studio-guard="">
+        <span className={styles.guardLeft}>
+          <span className={styles.guardOk}>✓ {t('studio.guardOk')}</span>
+          <span>{t('studio.guardReadOnly')}</span>
+          <span className={styles.guardSep}>·</span>
+          <span>{t('studio.guardRule')}</span>
+        </span>
+        <span className={styles.guardRight}>
+          <span>{t('studio.guardTables').replace('{n}', String(status?.engine.memoryTableCount ?? catalog?.memory.stats.tableCount ?? 0))}</span>
+          <span className={styles.guardSep}>·</span>
+          <span>{t('studio.guardMaxRows').replace('{n}', maxRows.toLocaleString())}</span>
+        </span>
+      </div>
+
+      <div className={styles.studioBody} ref={studioBodyRef}>
+        <div
+          className={styles.sidebarWrap}
+          style={{ width: sidebarWidth, flexBasis: sidebarWidth }}
+          data-sidebar={leftTab}
+        >
           <div className={styles.sidebarSeg} role="tablist">
             <button
               type="button"
@@ -1853,7 +2148,7 @@ export function SqlStudio({
               <WorkspacePanel
                 t={t}
                 sessionId={sessionId}
-                active
+                active={!hidden}
                 refreshToken={wsRefreshToken}
                 onOpenFile={(path) => { void openDocFile(path) }}
                 onOpenInPane={(path, title) => { void pushDashboardPane(path, title) }}
@@ -1877,7 +2172,11 @@ export function SqlStudio({
                 t={t}
                 onRefresh={() => void refreshCatalog()}
                 onOpenMountDialog={() => setMountDialogOpen(true)}
+                onOpenAttachDatabaseDialog={() => setAttachDatabaseOpen(true)}
                 onOpenServiceDialog={() => setServiceDialogOpen(true)}
+                onSaveDatabase={() => setSaveDatabaseOpen(true)}
+                onDetachDatabase={(db) => void handleDetachDatabase(db)}
+                onRefreshDatabase={(db) => void handleRefreshDatabase(db)}
                 onGenerateSelect={handleGenerateSelect}
                 onProfile={handleProfileRef}
                 onHighlight={(ref) => void handleHighlight(ref)}
@@ -1894,61 +2193,23 @@ export function SqlStudio({
           </div>
         </div>
 
-        <div className={styles.mainPane}>
-          <div className={styles.queryTabsBar} role="tablist" data-studio-tabs="">
-            {tabs.map((tab) => (
-              <div
-                key={tab.id}
-                className={`${styles.queryTab} ${tab.id === activeTab.id ? styles.queryTabActive : ''}`}
-                onClick={() => setActiveTabId(tab.id)}
-                role="tab"
-                aria-selected={tab.id === activeTab.id}
-                title={tab.filePath ? `${tab.filePath}${tab.dirty ? ' •' : ''}` : tab.title}
-                data-tab-id={tab.id}
-                data-tab-kind={tab.kind}
-                data-tab-dirty={tab.dirty ? '1' : '0'}
-              >
-                <span className={styles.docTypeBadge} data-tab-kind={tab.kind}>{docKindIcon(tab)}</span>
-                <span className={styles.queryTabTitle}>{tab.title}</span>
-                {tab.dirty && <span className={styles.queryTabDirty} title={t('studio.fileUnsaved')}>•</span>}
-                {tab.missing && <span className={styles.queryTabMissing} title={t('studio.fileMissingBanner')}>⚠</span>}
-                <button
-                  type="button"
-                  className={styles.queryTabClose}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    requestCloseTab(tab.id)
-                  }}
-                  aria-label={t('studio.closeTab')}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <div className={styles.tabNewWrap} ref={newTabWrapRef}>
-              <button
-                type="button"
-                className={styles.queryTabAdd}
-                onClick={() => setNewTabMenuOpen((v) => !v)}
-                title={t('studio.newTab')}
-                data-new-tab-menu-btn=""
-              >
-                ＋ ▾
-              </button>
-              {newTabMenuOpen && (
-                <NewDocMenu
-                  t={t}
-                  onClose={() => setNewTabMenuOpen(false)}
-                  onNewQuery={(tpl) => newQueryTab(tpl)}
-                  onNewNotebook={(tpl) => newNotebookTab(tpl)}
-                  onNewDashboard={() => setTemplatesOpen(true)}
-                />
-              )}
-            </div>
-            <span className={styles.statusSpacer} />
-            {openingPath && <span className={styles.tabOpeningHint}>{openingPath}</span>}
-          </div>
+        <div
+          className={styles.sidebarResizer}
+          data-dragging={sidebarDragging ? '1' : '0'}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('studio.sidebarResizeHint')}
+          title={t('studio.sidebarResizeHint')}
+          onPointerDown={onSidebarResizePointerDown}
+          onDoubleClick={() => {
+            setSidebarWidth(240)
+            persistSidebarWidth(240)
+          }}
+        >
+          <span className={styles.sidebarResizerGrip} aria-hidden="true" />
+        </div>
 
+        <div className={styles.mainPane}>
           {activeTab.externalChanged && (
             <div className={styles.docWarnBanner} data-external-changed="">
               <span>{t('studio.fileExternalChangedBanner')}</span>
@@ -1971,7 +2232,7 @@ export function SqlStudio({
           )}
 
           {activeTab.kind === 'query' ? (
-            <div className={styles.queryPanel} data-query-panel={activeTab.id}>
+            <div className={styles.queryPanel} ref={queryPanelRef} data-query-panel={activeTab.id}>
               <div className={styles.editorSection}>
                 <DocToolbar
                   tab={activeTab}
@@ -1985,11 +2246,17 @@ export function SqlStudio({
                 >
                   {running ? (
                     <button type="button" className={styles.stopBtn} onClick={stopQuery} data-query-stop="">
-                      ■ {t('studio.stop')}
+                      <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                        <rect x="1.5" y="1.5" width="9" height="9" rx="1" />
+                      </svg>
+                      {t('studio.stop')}
                     </button>
                   ) : (
                     <button type="button" className={styles.runBtn} onClick={() => void runQueryForTab(activeTab.id)} title={t('studio.runHint')} data-query-run="">
-                      ▶ {t('studio.run')}
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                        <path d="M2 1.2 10.5 6 2 10.8Z" />
+                      </svg>
+                      {t('studio.run')}
                     </button>
                   )}
                   <button type="button" className={styles.studioIconBtn} onClick={formatActive} title={t('studio.formatHint')}>
@@ -2025,7 +2292,11 @@ export function SqlStudio({
                     disabled={mountingToMap || (!result && !activeSql.trim())}
                     title={t('studio.mountToMapHint')}
                   >
-                    {mountingToMap ? t('studio.mountingToMap') : `🗺 ${t('studio.mountToMap')}`}
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z" />
+                      <path d="M9 4v14M15 6v14" />
+                    </svg>
+                    {mountingToMap ? t('studio.mountingToMap') : t('studio.mountToMap')}
                   </button>
                   {toolbarExtensions.map((ext) => (
                     <ext.component key={ext.id} sessionId={sessionId} capabilities={capabilities} />
@@ -2066,7 +2337,21 @@ export function SqlStudio({
                 </div>
               </div>
 
-              <div className={styles.resultSection}>
+              <div
+                className={styles.resultResizer}
+                data-dragging={resultDragging ? '1' : '0'}
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={t('studio.resultResizeHint')}
+                title={t('studio.resultResizeHint')}
+                onPointerDown={onResultResizePointerDown}
+                onDoubleClick={resetResultSize}
+                data-result-resizer=""
+              >
+                <span className={styles.resultResizerGrip} aria-hidden="true" />
+              </div>
+
+              <div className={styles.resultSection} style={{ flexBasis: `${resultSizePct}%` }}>
                 <div className={styles.resultTabsBar}>
                   <button
                     type="button"
@@ -2091,9 +2376,68 @@ export function SqlStudio({
                     {t('studio.overviewTab')}
                   </button>
                   <span className={styles.statusSpacer} />
+                  {result && (
+                    <span className={styles.resultMeta}>
+                      {t('studio.statusElapsed')} {formatDuration(result.elapsedMs)}
+                    </span>
+                  )}
                   {resultExtensions.map((ext) => (
                     <ext.component key={ext.id} sessionId={sessionId} capabilities={capabilities} />
                   ))}
+                </div>
+                <div className={styles.kpiStrip} data-result-kpis="">
+                  <div className={styles.kpiCell}>
+                    <div className={styles.kpiLabel}>{t('studio.kpiRows')}</div>
+                    <div className={`${styles.kpiVal} ${result ? styles.kpiValAccent : ''}`}>
+                      {result ? result.rowCount.toLocaleString() : '—'}
+                    </div>
+                    <div className={styles.kpiSub}>
+                      {result
+                        ? result.truncated
+                          ? result.truncatedReason === 'byteLimit'
+                            ? t('studio.statusTruncatedBytes')
+                            : t('studio.statusTruncatedRows')
+                          : t('studio.kpiComplete')
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className={styles.kpiCell}>
+                    <div className={styles.kpiLabel}>{t('studio.statusElapsed')}</div>
+                    <div className={styles.kpiVal}>{result ? formatDuration(result.elapsedMs) : '—'}</div>
+                    <div className={styles.kpiSub}>{t('studio.kpiLocal')}</div>
+                  </div>
+                  <div className={styles.kpiCell}>
+                    <div className={styles.kpiLabel}>{t('studio.kpiColumns')}</div>
+                    <div className={styles.kpiVal}>{result ? result.columns.length : '—'}</div>
+                    <div className={styles.kpiSub}>
+                      {result && result.columns.length > 0
+                        ? result.columns.slice(0, 3).map((c) => c.name).join(' · ')
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className={styles.kpiCell}>
+                    <div className={styles.kpiLabel}>{t('studio.kpiStatus')}</div>
+                    <div
+                      className={`${styles.kpiVal} ${
+                        resultError
+                          ? styles.kpiValErr
+                          : running
+                            ? styles.kpiValWarn
+                            : result
+                              ? styles.kpiValAccent
+                              : ''
+                      }`}
+                    >
+                      {running
+                        ? t('studio.running')
+                        : resultError
+                          ? t('studio.kpiFailed')
+                          : result
+                            ? t('studio.kpiDone')
+                            : '—'}
+                    </div>
+                    <div className={styles.kpiSub}>{t('studio.guardChip')}</div>
+                  </div>
                 </div>
                 {result?.warnings && result.warnings.length > 0 && (
                   <div className={styles.resultWarnings}>
@@ -2224,7 +2568,7 @@ export function SqlStudio({
       {toast && (
         <div
           className={styles.toast}
-          style={toast.kind === 'error' ? { background: '#b91c1c' } : undefined}
+          style={toast.kind === 'error' ? { background: 'var(--st-toast-err-bg, #b91c1c)' } : undefined}
           role={toast.kind === 'error' ? 'alert' : 'status'}
           data-studio-toast=""
         >
@@ -2240,6 +2584,38 @@ export function SqlStudio({
           onMounted={() => {
             void refreshCatalog()
             void refreshStatus()
+          }}
+        />
+      )}
+
+      {attachDatabaseOpen && (
+        <AttachDatabaseDialog
+          sessionId={sessionId}
+          t={t}
+          onClose={() => setAttachDatabaseOpen(false)}
+          onAttached={(db) => {
+            void refreshCatalog()
+            void refreshStatus()
+            showToast(t('studio.databaseAttached').replace('{alias}', db.alias))
+          }}
+        />
+      )}
+
+      {saveDatabaseOpen && (
+        <SaveDatabaseDialog
+          sessionId={sessionId}
+          t={t}
+          onClose={() => setSaveDatabaseOpen(false)}
+          onSaved={(res) => {
+            void refreshCatalog()
+            void refreshStatus()
+            showToast(
+              t('studio.saveDatabaseDone')
+                .replace('{path}', res.path)
+                .replace('{tables}', String(res.tableCount))
+                .replace('{views}', String(res.viewCount))
+                .replace('{size}', formatBytes(res.bytes)),
+            )
           }}
         />
       )}

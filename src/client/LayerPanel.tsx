@@ -210,7 +210,7 @@ export function LayerPanel(props: {
   onAskProjectImportMode?: (fileName: string) => Promise<'merge' | 'replace' | null>
   onZoomToTile3D?: (layerId: string) => void
   onRefreshState?: () => void
-  /** 打开 SQL Studio（可带图层 id 聚焦/预选）。 / Open SQL Studio (optionally focused on a layer id). */
+  /** 打开 SQL Console（可带图层 id 聚焦/预选）。 / Open SQL Console (optionally focused on a layer id). */
   onOpenSqlStudio?: (layerId?: string) => void
 }): JSX.Element {
   /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (layer count increases). */
@@ -366,6 +366,14 @@ export function LayerPanel(props: {
   /** 右键菜单：目标图层 + 光标坐标。 / Context menu: target layer + cursor coordinates. */
   const [menu, setMenu] = useState<{ layer: LayerSummary; x: number; y: number } | null>(null)
   const [groupSubmenuOpen, setGroupSubmenuOpen] = useState(false)
+  const groupSubmenuTimerRef = useRef<number | null>(null)
+  const clearGroupSubmenuTimer = (): void => {
+    if (groupSubmenuTimerRef.current != null) {
+      window.clearTimeout(groupSubmenuTimerRef.current)
+      groupSubmenuTimerRef.current = null
+    }
+  }
+  useEffect(() => () => clearGroupSubmenuTimer(), [])
   /** 右键菜单「显示标注」子菜单是否展开。 / Whether the "Show Labels" submenu of the context menu is expanded. */
   const [labelsSubmenuOpen, setLabelsSubmenuOpen] = useState(false)
   /** 标注设置的乐观回显：点击后立即按意图显示，服务器回显一致后清除。 / Optimistic echo of label settings: show the intended state immediately after a click and clear once the server echo matches. */
@@ -1929,10 +1937,17 @@ export function LayerPanel(props: {
               <div
                 className={styles.layerMenuSubWrap}
                 onMouseEnter={() => {
+                  clearGroupSubmenuTimer()
                   setGroupSubmenuOpen(true)
                   setLabelsSubmenuOpen(false)
                 }}
-                onMouseLeave={() => setGroupSubmenuOpen(false)}
+                onMouseLeave={() => {
+                  clearGroupSubmenuTimer()
+                  groupSubmenuTimerRef.current = window.setTimeout(() => {
+                    groupSubmenuTimerRef.current = null
+                    setGroupSubmenuOpen(false)
+                  }, 180)
+                }}
               >
                 <button
                   type="button"

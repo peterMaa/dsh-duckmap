@@ -1,9 +1,9 @@
 /**
- * SQL Studio Open Core 扩展槽（v0.4 Pro 插件非侵入扩展点）。
- * SQL Studio Open Core extension slots (non-invasive extension points for v0.4 Pro plugins).
+ * SQL Console 扩展槽（插件非侵入扩展点）。
+ * SQL Console extension slots (non-invasive extension points for plugins).
  *
- * Pro 插件通过 `registerSqlStudioExtension(ext)` 注册能力声明、查询守卫（只能追加拒绝）、
- * 执行钩子、自定义 UI 占位声明与会话销毁回调；OSS 内核永远不依赖任何闭源/Pro 实现。
+ * 插件通过 `registerSqlStudioExtension(ext)` 注册能力声明、查询守卫（只能追加拒绝）、
+ * 执行钩子、自定义 UI 槽位声明与会话销毁回调；内核永远不依赖任何外部插件实现。
  */
 import type { StudioGuardContext } from './types.js'
 
@@ -62,14 +62,14 @@ export interface SqlStudioExtension {
   queryGuards?: StudioQueryGuard[]
   executeHooks?: StudioExecuteHook[]
   mountHandlers?: StudioMountHandler[]
-  /** 可选：自定义 SQL 执行实现（Pro 能力，如多表 Join / AI SQL 代理）。 */
+  /** 可选：自定义 SQL 执行实现（如多表 Join / AI SQL 代理等由插件提供的执行策略）。 */
   customExecute?: (ctx: StudioExecuteHookContext, next: () => Promise<unknown>) => Promise<unknown>
   onSessionDisposed?: (sessionId: string) => void
 }
 
 /**
- * OSS 内核声明的基准能力（与 HTTP 契约 `capabilities` 对齐）。
- * Baseline capabilities declared by the OSS core (aligned with the HTTP contract `capabilities`).
+ * 内核声明的基准能力（与 HTTP 契约 `capabilities` 对齐）。
+ * Baseline capabilities declared by the core (aligned with the HTTP contract `capabilities`).
  */
 export const BASE_STUDIO_CAPABILITIES = [
   'sql.select',

@@ -369,8 +369,8 @@ const configs: UserConfig[] = [
     outFile: 'export.js',
     id: `${PLUGIN_ID}/export`,
   }),
-  // SQL Studio 懒 chunk（含 CodeMirror 6 编辑器，完整内联，绝不进入 shell lib/client.js）
-  // SQL Studio lazy chunk (includes CodeMirror 6 editor, fully inlined, never in shell lib/client.js)
+  // SQL Console 懒 chunk（含 CodeMirror 6 编辑器，完整内联，绝不进入 shell lib/client.js）
+  // SQL Console lazy chunk (includes CodeMirror 6 editor, fully inlined, never in shell lib/client.js)
   makeClientConfig({
     name: `${PLUGIN_ID}/sqlstudio`,
     entry: { sqlstudio: 'lib/client/chunks/sqlstudio.js' },

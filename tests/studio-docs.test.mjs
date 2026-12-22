@@ -1,4 +1,4 @@
-// SQL Studio 纯文档内核（studio-docs）：schema 校验、序列化、模板、导出与安全边界。 / Studio docs kernel tests: schema validation, serialization, templates, exporters and safety boundaries.
+// SQL Console 纯文档内核（studio-docs）：schema 校验、序列化、模板、导出与安全边界。 / Studio docs kernel tests: schema validation, serialization, templates, exporters and safety boundaries.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {

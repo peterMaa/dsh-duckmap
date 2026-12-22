@@ -54,6 +54,7 @@ export const handleState: RouteHandler = (_req, res, _url, _pathname, _sessionId
   state.lastClientPollAt = Date.now()
   const datasetLayer = state.layers.find((l) => l.id === 'dataset')
   const tianditu = api.effectiveTianditu()
+  const carto = api.effectiveCarto()
   const tile3d = api.effectiveTile3D()
   const serviceCatalog = buildFullServiceCatalog(api.customServicesCache.get(), {
     tiandituVector: tianditu.vector,
@@ -71,6 +72,7 @@ export const handleState: RouteHandler = (_req, res, _url, _pathname, _sessionId
     // 天地图密钥：客户端据此填充瓦片 URL 的 {tk} 占位（设置页只回掩码，地图渲染仍需完整值）。 / Tianditu key: the client uses it to fill the {tk} placeholder in tile URLs (the settings page returns only a mask, but map rendering needs the full value).
     tiandituKey: tianditu.key,
     tiandituServices: { vector: tianditu.vector, imagery: tianditu.imagery },
+    cartoKey: carto.key,
     // 3D Tiles 密钥（Cesium Ion / Google 3D Tiles，供客户端 Tile3DLayer 鉴权）。 / 3D Tiles keys (Cesium Ion / Google 3D Tiles, used by the client's Tile3DLayer for authentication).
     tile3dKeys: {
       cesiumIonToken: tile3d.cesiumIonToken,

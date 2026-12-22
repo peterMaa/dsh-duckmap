@@ -286,6 +286,7 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
   const tipMeasureRef = useRef<HTMLSpanElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const flyoutTimerRef = useRef<number | null>(null)
+  const selectedFlyoutTimerRef = useRef<number | null>(null)
   const onSpatialDragEndRef = useRef(onSpatialDragEnd)
   onSpatialDragEndRef.current = onSpatialDragEnd
   const onModeChangeRef = useRef(onModeChange)
@@ -522,7 +523,23 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
 
   useEffect(() => () => {
     if (flyoutTimerRef.current != null) window.clearTimeout(flyoutTimerRef.current)
+    if (selectedFlyoutTimerRef.current != null) window.clearTimeout(selectedFlyoutTimerRef.current)
   }, [])
+
+  const cancelCloseSelectedFlyout = (): void => {
+    if (selectedFlyoutTimerRef.current != null) {
+      window.clearTimeout(selectedFlyoutTimerRef.current)
+      selectedFlyoutTimerRef.current = null
+    }
+  }
+
+  const scheduleCloseSelectedFlyout = (): void => {
+    cancelCloseSelectedFlyout()
+    selectedFlyoutTimerRef.current = window.setTimeout(() => {
+      selectedFlyoutTimerRef.current = null
+      setSelectedFlyoutOpen(false)
+    }, 180)
+  }
 
   const openFlyout = (): void => {
     if (!expanded) return
@@ -759,7 +776,8 @@ export function SelectionToolbar(props: SelectionToolbarProps): JSX.Element {
         {/* 所选要素（点击展开二级菜单：清空选中 / 导出要素） / Selected features (click opens submenu: Clear selection / Export features) */}
         <div
           className={styles.spatialAnchor}
-          onMouseLeave={() => setSelectedFlyoutOpen(false)}
+          onMouseEnter={cancelCloseSelectedFlyout}
+          onMouseLeave={scheduleCloseSelectedFlyout}
         >
           <button
             type="button"

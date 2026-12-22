@@ -56,7 +56,7 @@ export class DuckDbEngine {
   private conn: DuckDBConnection | null = null
   private initPromise: Promise<void> | null = null
   private readonly tables = new Map<string, TableRef>()
-  /** SQL Studio 等长生命周期引用方对内存表的 pin（防止 LRU 驱逐）。 / Pins from long-lived holders (e.g. SQL Studio) preventing LRU eviction. */
+  /** SQL Console 等长生命周期引用方对内存表的 pin（防止 LRU 驱逐）。 / Pins from long-lived holders (e.g. SQL Console) preventing LRU eviction. */
   private readonly pins = new Map<string, Set<string>>()
   private seq = 0
   private ingestSeq = 0
@@ -65,6 +65,8 @@ export class DuckDbEngine {
   private readonly spatialExtensionPath?: string
   private spatialLoaded = false
   private spatialFailedAt = 0
+  private sqliteLoaded = false
+  private sqliteFailedAt = 0
   /** Node Neo 尚未提供 Arrow IPC 导出；调用方会回退到 JS 行路径。 / Node Neo does not yet expose Arrow IPC export; callers fall back to the JS row path. */
   private arrowLoaded = false
   private arrowTried = false
@@ -92,6 +94,11 @@ export class DuckDbEngine {
   /** spatial 扩展是否已加载（in-polygon 等几何函数可用）。 / Whether the `spatial` extension is loaded (enabling geometry functions such as point-in-polygon). */
   get hasSpatial(): boolean {
     return this.spatialLoaded
+  }
+
+  /** sqlite 扩展是否已加载（SQLite 只读附加可用）。 / Whether the `sqlite` extension is loaded (enables read-only SQLite attach). */
+  get hasSqlite(): boolean {
+    return this.sqliteLoaded
   }
 
   private async init(): Promise<void> {
@@ -177,6 +184,33 @@ export class DuckDbEngine {
     }
   }
 
+  /**
+   * 惰性加载 `sqlite` 扩展（SQLite 数据库只读附加）：本地缓存优先，失败回退联网安装，5 分钟失败退避。
+   * Lazily load the `sqlite` extension (read-only SQLite attach): cached load first, install fallback, 5-minute retry window.
+   */
+  async ensureSqlite(): Promise<boolean> {
+    if (this.sqliteLoaded) return true
+    if (this.sqliteFailedAt && Date.now() - this.sqliteFailedAt < SPATIAL_RETRY_MS) return false
+    await this.init()
+    try {
+      await this.exec('LOAD sqlite')
+      this.sqliteLoaded = true
+      this.sqliteFailedAt = 0
+      return true
+    } catch { /* 本地缓存未命中，尝试联网安装 / not cached locally; try installing */ }
+    try {
+      await this.exec('INSTALL sqlite')
+      await this.exec('LOAD sqlite')
+      this.sqliteLoaded = true
+      this.sqliteFailedAt = 0
+      return true
+    } catch {
+      this.sqliteFailedAt = Date.now()
+      return false
+    }
+  }
+
+
   /** Arrow IPC 导出是否可用。Node Neo 当前尚未提供该 API。 / Whether Arrow IPC export is available. Node Neo does not yet provide this API. */
   get hasArrow(): boolean {
     return this.arrowLoaded
@@ -208,8 +242,8 @@ export class DuckDbEngine {
   }
 
   /**
-   * 为 SQL Studio 会话开启独立 `DuckDBConnection`（共享同一 `:memory:` 实例；TEMP 对象随连接隔离并自动清理）。
-   * Open an independent `DuckDBConnection` for a SQL Studio session (shares the same `:memory:` instance; TEMP objects are connection-isolated and auto-cleaned).
+   * 为 SQL Console 会话开启独立 `DuckDBConnection`（共享同一 `:memory:` 实例；TEMP 对象随连接隔离并自动清理）。
+   * Open an independent `DuckDBConnection` for a SQL Console session (shares the same `:memory:` instance; TEMP objects are connection-isolated and auto-cleaned).
    */
   async connect(): Promise<DuckDBConnection> {
     await this.init()
@@ -222,8 +256,8 @@ export class DuckDbEngine {
   }
 
   /**
-   * pin 内存表，阻止 LRU 驱逐（SQL Studio 图层引用表时使用）；owner 用于批量解绑。
-   * Pin an in-memory table to prevent LRU eviction (used when SQL Studio layer views reference it); `owner` enables bulk unpin.
+   * pin 内存表，阻止 LRU 驱逐（SQL Console 图层引用表时使用）；owner 用于批量解绑。
+   * Pin an in-memory table to prevent LRU eviction (used when SQL Console layer views reference it); `owner` enables bulk unpin.
    */
   pinTable(name: string, owner = 'sql-studio'): void {
     let owners = this.pins.get(name)
@@ -782,7 +816,7 @@ export class DuckDbEngine {
     const order = [...this.tables.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)
     for (const [name, ref] of order) {
       if (total <= this.opts.maxTotalRows) break
-      // 被 pin 的表（如 SQL Studio 正在查询的图层表）不参与 LRU 驱逐 / Pinned tables (e.g. referenced by SQL Studio) are exempt from LRU eviction
+      // 被 pin 的表（如 SQL Console 正在查询的图层表）不参与 LRU 驱逐 / Pinned tables (e.g. referenced by SQL Console) are exempt from LRU eviction
       if (this.isPinned(name)) continue
       await this.dropTable(name)
       total -= ref.rows

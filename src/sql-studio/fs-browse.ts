@@ -1,10 +1,10 @@
 /**
- * SQL Studio 工作区文件浏览与路径边界校验（workspaceOnly + realpath + 拒绝 .dsh 内部目录）。
- * Workspace file browsing and path boundary validation for SQL Studio (workspaceOnly + realpath + reject internal .dsh dirs).
+ * SQL Console 工作区文件浏览与路径边界校验（workspaceOnly + realpath + 拒绝 .dsh 内部目录）。
+ * Workspace file browsing and path boundary validation for SQL Console (workspaceOnly + realpath + reject internal .dsh dirs).
  */
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { isInternalDshDir } from '../host-workdir.js'
 import { normalizeLocalPathInput } from '../local-path.js'
 import { StudioError } from './errors.js'
@@ -21,6 +21,20 @@ export const MOUNT_EXT_KIND: Record<string, string> = {
   '.xlsx': 'xlsx',
   '.xls': 'xls',
   '.duckdb': 'duckdb',
+}
+
+/** 可附加数据库扩展名 → 数据库类型。 / Attachable database extensions -> database kind. */
+export const DATABASE_EXT_KIND: Record<string, 'duckdb' | 'sqlite'> = {
+  '.duckdb': 'duckdb',
+  '.ddb': 'duckdb',
+  '.sqlite': 'sqlite',
+  '.sqlite3': 'sqlite',
+  '.db': 'sqlite',
+}
+
+/** 按扩展名判断是否可附加数据库。 / Whether an extension is an attachable database file. */
+export function databaseKindForExt(ext: string): 'duckdb' | 'sqlite' | null {
+  return DATABASE_EXT_KIND[ext.toLowerCase()] ?? null
 }
 
 /** 可正常挂载的扩展名（不含旧版 .xls） / Mountable extensions (excluding legacy .xls). */
@@ -255,6 +269,89 @@ export async function resolveWorkspaceFile(
     realPath,
     relativePath: rel,
     size: st.size,
+    ext: extname(realPath).toLowerCase(),
+  }
+}
+
+export interface ResolvedWorkspaceOutputFile {
+  lexicalPath: string
+  realPath: string
+  relativePath: string
+  parentDir: string
+  exists: boolean
+  ext: string
+}
+
+/**
+ * 校验并解析工作区内的输出文件路径（允许文件尚不存在，用于「保存为数据库」）。
+ * 父目录必须存在且位于工作区内；禁止 .dsh / 插件临时目录 / 符号链接逃逸。
+ * Validate and resolve an output file path inside the workspace (file may not exist yet; used by "Save as database").
+ */
+export async function resolveWorkspaceOutputFile(
+  workspaceRoot: string,
+  rawPath: string,
+  opts: { forbiddenRoots?: string[] } = {},
+): Promise<ResolvedWorkspaceOutputFile> {
+  const ctx = await resolveWorkspaceContext(workspaceRoot)
+  if (typeof rawPath !== 'string') throw new StudioError('FILE_NOT_FOUND', '缺少文件路径', 400)
+  const normalizedRaw = normalizeLocalPathInput(rawPath)
+  if (!normalizedRaw) throw new StudioError('FILE_NOT_FOUND', '缺少文件路径', 400)
+  if (/[\x00-\x1f\x7f]/.test(normalizedRaw)) {
+    throw new StudioError('INVALID_PATH', '文件路径包含非法控制字符', 400)
+  }
+  let expanded = normalizedRaw
+  if (expanded.startsWith('~')) expanded = homedir() + expanded.slice(1)
+  const lexical = isAbsolute(expanded) ? resolvePath(expanded) : resolvePath(ctx.realRoot, expanded)
+  if (isInternalDshDir(lexical)) {
+    throw new StudioError('PATH_OUTSIDE_WORKSPACE', '禁止写入 .dsh 内部目录', 400)
+  }
+  if (!isPathWithin(ctx.realRoot, lexical) && !isPathWithin(ctx.root, lexical)) {
+    throw new StudioError('PATH_OUTSIDE_WORKSPACE', '文件不在当前工作区内（仅允许保存到工作区）', 400)
+  }
+  const base = basename(lexical)
+  if (!base || base === '.' || base === '..') throw new StudioError('INVALID_PATH', '文件名不合法', 400)
+  const parentLexical = resolvePath(lexical, '..')
+  if (isInternalDshDir(parentLexical)) throw new StudioError('PATH_OUTSIDE_WORKSPACE', '禁止写入 .dsh 内部目录', 400)
+  let parentDir: string
+  try {
+    parentDir = await realpath(parentLexical)
+  } catch {
+    throw new StudioError('PATH_NOT_FOUND', '目标目录不存在', 404)
+  }
+  if (!isPathWithin(ctx.realRoot, parentDir) || isInternalDshDir(parentDir)) {
+    throw new StudioError('PATH_OUTSIDE_WORKSPACE', '目标目录不在当前工作区内', 400)
+  }
+  let pst
+  try { pst = await stat(parentDir) } catch { throw new StudioError('PATH_NOT_FOUND', '目标目录不存在', 404) }
+  if (!pst.isDirectory()) throw new StudioError('PATH_NOT_FOUND', '目标父路径不是目录', 400)
+  const realPath = join(parentDir, base)
+  if (isInternalDshDir(realPath)) throw new StudioError('PATH_OUTSIDE_WORKSPACE', '禁止写入 .dsh 内部目录', 400)
+  for (const forbidden of opts.forbiddenRoots ?? []) {
+    if (!forbidden) continue
+    try {
+      const realForbidden = await realpath(forbidden)
+      if (isPathWithin(realForbidden, realPath)) {
+        throw new StudioError('PATH_OUTSIDE_WORKSPACE', '禁止写入插件内部临时目录', 400)
+      }
+    } catch (err) {
+      if (err instanceof StudioError) throw err
+    }
+  }
+  let exists = false
+  try {
+    const st = await stat(realPath)
+    if (st.isDirectory()) throw new StudioError('NOT_A_FILE', '目标路径是目录', 400)
+    exists = true
+  } catch (err) {
+    if (err instanceof StudioError) throw err
+    exists = false
+  }
+  return {
+    lexicalPath: lexical,
+    realPath,
+    relativePath: relative(ctx.realRoot, realPath).split(sep).join('/'),
+    parentDir,
+    exists,
     ext: extname(realPath).toLowerCase(),
   }
 }

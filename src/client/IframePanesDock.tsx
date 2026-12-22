@@ -102,6 +102,8 @@ export interface IframePanesDockProps {
   sessionCwd?: string
   containerWidth?: number
   containerHeight?: number
+  /** 为 true 时由外层 `.collapsedPillsStack` 统一绝对定位与纵向堆叠（不再自行 position:absolute）。 */
+  inlinePill?: boolean
   t: WebgisT
 }
 
@@ -121,6 +123,7 @@ export function IframePanesDock({
   sessionCwd,
   containerWidth = 0,
   containerHeight = 0,
+  inlinePill = false,
   t,
 }: IframePanesDockProps): JSX.Element | null {
   const snap = useIframePanes()
@@ -264,7 +267,7 @@ export function IframePanesDock({
     return (
       <button
         type="button"
-        className={`${styles.iframeCollapsedPill}${isBottom ? ` ${styles.iframeCollapsedPillBottom}` : ''}`}
+        className={`${styles.iframeCollapsedPill}${inlinePill ? ` ${styles.collapsedPillItem}` : (isBottom ? ` ${styles.iframeCollapsedPillBottom}` : '')}`}
         onClick={() => iframePanesStore.setCollapsed(false)}
         title={t('iframe.expandTip')}
       >

@@ -25,6 +25,7 @@ import type { VisionConfig, VisionAnalysisResult } from './vision-chain.js'
 import { analyzeScreenshotChain } from './vision-chain.js'
 import { AMAP_KEY_REF, type AmapConfig, type AmapStored } from './amap-config.js'
 import { TIANDITU_KEY_REF, type TiandituConfig, type TiandituStored } from './tianditu-config.js'
+import { CARTO_KEY_REF, type CartoConfig, type CartoStored } from './carto-config.js'
 import {
   CESIUM_ION_TOKEN_REF,
   GOOGLE_3DTILES_KEY_REF,
@@ -100,6 +101,7 @@ import {
   handleAmapConfigGet, handleAmapConfigPost,
   handlePostgisAction, handlePostgisConfigGet, handlePostgisConfigPost,
   handleTiandituConfigGet, handleTiandituConfigPost,
+  handleCartoConfigGet, handleCartoConfigPost,
   handleTile3DConfigGet, handleTile3DConfigPost,
   handleVisionConfigGet, handleVisionConfigPost,
 } from './routes-config.js'
@@ -122,6 +124,7 @@ import {
   handleBasemapSchemesRemove,
   handleMapServicesCustomPost,
   handleMapServicesCustomRemove,
+  handleEsriVectorStyle,
   handleMapServicesGet,
   handleMapServicesTest,
 } from './routes-map-resources.js'
@@ -154,6 +157,8 @@ export interface Config {
   amapKey?: string
   /** 天地图密钥 tk（https://console.tianditu.gov.cn 申请）；配置后底图切换器启用「天地图矢量」。 / Tianditu key tk (apply at https://console.tianditu.gov.cn); when configured, the basemap switcher enables "Tianditu vector". */
   tiandituKey?: string
+  /** CartoDB API Key；未设置 GUI 配置时的兜底。 / CartoDB API key fallback when no GUI config exists. */
+  cartoKey?: string
   /** 默认数据集：插件包内相对路径 / 绝对路径 / http(s) URL。 / Default dataset: bundle-relative path / absolute path / http(s) URL. */
   defaultDataset?: string
   /** 导入 .rgis 工程时，若工程来自其它会话，是否把「引用原会话」文本预填到输入框（默认开）。 / When importing a .rgis project from another session, whether to prefill the "reference original session" text into the input (default on). */
@@ -187,6 +192,7 @@ export const Config: z<Config> = z.object({
   baseTileUrl: z.string().default(AMAP_VEC_TILES),
   amapKey: z.string().default(''),
   tiandituKey: z.string().default(''),
+  cartoKey: z.string().default(''),
   defaultDataset: z.string().default(''),
   referenceOnImport: z.boolean().default(true),
   multiLayerThreshold: z.number().default(10),
@@ -349,7 +355,7 @@ export function apply(ctx: Context, config: Config): void {
     revokeHtmlPaneTokensForSession(session.id)
     revokeTile3dTokensForSession(session.id)
     arrowCacheClearSession(session.id)
-    // SQL Studio：释放会话连接/临时表/挂载 ATTACH 引用/临时目录 / SQL Studio: release session connection, temp objects, mount ATTACH refs and temp dir
+    // SQL Console：释放会话连接/临时表/挂载 ATTACH 引用/临时目录 / SQL Console: release session connection, temp objects, mount ATTACH refs and temp dir
     void sqlStudio.disposeSession(session.id).catch(() => { /* 清理失败不影响会话回收 / cleanup failure must not block session disposal */ })
     // 关掉该会话挂着的 SSE 长连接（session 没了，客户端该重开或走 1s 轮询） / Close the SSE long connection attached to this session (session is gone; the client should reconnect or fall back to 1s polling)
     const subs = sseClients.get(session.id)
@@ -406,6 +412,7 @@ export function apply(ctx: Context, config: Config): void {
   const servicesFile = join(homedir(), '.dsh', 'webgis-services.json')
   const mapServicesFile = join(homedir(), '.dsh', 'webgis-map-services.json')
   const basemapSchemesFile = join(homedir(), '.dsh', 'webgis-basemap-schemes.json')
+  const databasesFile = join(homedir(), '.dsh', 'webgis-studio-databases.json')
   let customServicesCache: CustomMapService[] = []
   let basemapSchemesCache: BasemapSchemesState = emptyBasemapSchemesState()
   readCustomMapServices(mapServicesFile, servicesFile).then((list) => {
@@ -469,6 +476,32 @@ export function apply(ctx: Context, config: Config): void {
   function effectiveTianditu(): TiandituConfig {
     if (!tiandituCfg) return { key: config.tiandituKey ?? '', vector: true, imagery: true }
     return { ...tiandituCfg, key: tiandituCfg.key || (config.tiandituKey ?? '') }
+  }
+
+  // CartoDB 配置：GUI 卡片读写 ~/.dsh/webgis-carto.json；密钥只存凭据存储，文件仅保留引用。 / CartoDB config: GUI card reads/writes ~/.dsh/webgis-carto.json; the key lives only in credential storage, and the file keeps just a reference.
+  const cartoFile = join(homedir(), '.dsh', 'webgis-carto.json')
+  let cartoCfg: CartoConfig | null = null
+  readFile(cartoFile, 'utf8').then(async (raw) => {
+    const parsed = JSON.parse(raw) as CartoStored & { key?: string }
+    if (!parsed || typeof parsed !== 'object') return
+    let key = ''
+    if (typeof parsed.key === 'string' && parsed.key) {
+      await ctx.credentials.set(credentialRef(CARTO_KEY_REF), parsed.key).catch(() => {})
+      key = parsed.key
+      await writeFile(cartoFile, JSON.stringify({ keyRef: CARTO_KEY_REF }), 'utf8').catch(() => {})
+    } else {
+      const resolved = await ctx.credentials.resolve(credentialRef(CARTO_KEY_REF)).catch(() => null)
+      key = resolved?.value ?? ''
+    }
+    cartoCfg = { key }
+  }).catch(() => {})
+
+  /** 生效的 CartoDB 配置：GUI 凭据优先，config.cartoKey / 环境变量 WEBGIS_CARTO_KEY 作兜底。 / Effective CartoDB config: GUI credentials first, with config.cartoKey / WEBGIS_CARTO_KEY as fallback. */
+  function effectiveCarto(): CartoConfig {
+    const envKey = process.env[CARTO_KEY_REF] ?? ''
+    const fallback = config.cartoKey || envKey || ''
+    if (!cartoCfg) return { key: fallback }
+    return { key: cartoCfg.key || fallback }
   }
 
   // 3D Tiles 密钥配置（Cesium Ion Access Token / Google Maps API Key）：仅存凭据存储，文件只留引用。 / 3D Tiles key config (Cesium Ion Access Token / Google Maps API Key): stored only in credential storage; the file keeps just a reference.
@@ -634,10 +667,11 @@ export function apply(ctx: Context, config: Config): void {
     }),
   })
 
-  // ---- SQL Studio：每会话独立 DuckDB 连接 + 目录/挂载/在线服务/结果上图管理 / SQL Studio: per-session DuckDB connection + catalog/mounts/services/result-layer manager ----
+  // ---- SQL Console：每会话独立 DuckDB 连接 + 目录/挂载/在线服务/结果上图管理 / SQL Console: per-session DuckDB connection + catalog/mounts/services/result-layer manager ----
   const sqlStudio = createSqlStudioManager({
     engine: getDuckDb(config.duckdb),
     stateFor: (sid) => stateFor(sid),
+    databasesFile,
     sessionWorkDir: (sid, hint) => resolveSessionWorkDirDetailed(ctx, sid, hint),
     ...(config.duckdb?.timeoutMs ? { queryTimeoutMs: config.duckdb.timeoutMs } : {}),
   })
@@ -656,12 +690,14 @@ export function apply(ctx: Context, config: Config): void {
     effectiveVision,
     effectiveAmap,
     effectiveTianditu,
+    effectiveCarto,
     effectiveTile3D,
     dropLayerResources: dropLayerWithTokens,
     visionCfg: { get: () => visionCfg, set: (v) => { visionCfg = v } },
     postgisCfg: { get: () => postgisCfg, set: (v) => { postgisCfg = v } },
     amapCfg: { get: () => amapCfg, set: (v) => { amapCfg = v } },
     tiandituCfg: { get: () => tiandituCfg, set: (v) => { tiandituCfg = v } },
+    cartoCfg: { get: () => cartoCfg, set: (v) => { cartoCfg = v } },
     tile3dCfg: { get: () => tile3dCfg, set: (v) => { tile3dCfg = v } },
     visionFile,
     postgisFile,
@@ -672,6 +708,7 @@ export function apply(ctx: Context, config: Config): void {
     basemapSchemesCache: { get: () => basemapSchemesCache, set: (v) => { basemapSchemesCache = v } },
     amapFile,
     tiandituFile,
+    cartoFile,
     tile3dFile,
     activateGisSessions,
     bumpActivateGis,
@@ -719,6 +756,8 @@ export function apply(ctx: Context, config: Config): void {
     route('POST', '/webgis/amap-config', handleAmapConfigPost),
     route('GET', '/webgis/tianditu-config', handleTiandituConfigGet),
     route('POST', '/webgis/tianditu-config', handleTiandituConfigPost),
+    route('GET', '/webgis/carto-config', handleCartoConfigGet),
+    route('POST', '/webgis/carto-config', handleCartoConfigPost),
     route('GET', '/webgis/tile3d-config', handleTile3DConfigGet),
     route('POST', '/webgis/tile3d-config', handleTile3DConfigPost),
     route('POST', '/webgis/tile3d/add', handleTile3DAdd),
@@ -749,6 +788,7 @@ export function apply(ctx: Context, config: Config): void {
     route('POST', '/webgis/basemap-schemes', handleBasemapSchemesPost),
     route('POST', '/webgis/basemap-schemes/activate', handleBasemapSchemesActivate),
     route('POST', '/webgis/basemap-schemes/remove', handleBasemapSchemesRemove),
+    route('GET', '/webgis/esri-vector-style', handleEsriVectorStyle),
     route('GET', '/webgis/telemetry-config', (req, res, url) => telemetry.routes.handleConfigGet(req, res, url)),
     route('POST', '/webgis/telemetry-config', (req, res) => telemetry.routes.handleConfigPost(req, res)),
     route('POST', '/webgis/telemetry/privacy-delete', (req, res) => telemetry.routes.handlePrivacyDelete(req, res)),

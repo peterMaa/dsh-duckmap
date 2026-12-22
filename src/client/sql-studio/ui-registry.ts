@@ -1,9 +1,9 @@
 /**
- * SQL Studio Open Core 前端 UI 扩展槽注册表：`window.__dshWebgisAsync.sqlStudioUi`。
- * Pro 插件 chunk 可注册 `{ id, slot, component }` 组件，由 SQL Studio 在对应槽位渲染；
- * OSS 内核不依赖任何 Pro 实现。
- * SQL Studio Open Core front-end UI extension registry. Pro plugin chunks can register
- * `{ id, slot, component }` entries rendered in matching slots; OSS never depends on Pro code.
+ * SQL Console 前端 UI 扩展槽注册表：`window.__dshWebgisAsync.sqlStudioUi`。
+ * 扩展插件 chunk 可注册 `{ id, slot, component }` 组件，由 SQL Console 在对应槽位渲染；
+ * 内核不依赖任何外部扩展实现。
+ * SQL Console front-end UI extension registry. Plugin chunks can register
+ * `{ id, slot, component }` entries rendered in matching slots; the core never depends on plugin code.
  */
 import type { ComponentType } from 'react'
 
@@ -37,9 +37,9 @@ function registry(): StudioUiRegistry {
   const reg: StudioUiRegistry = {
     _m: entries,
     register(entry) {
-      if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) throw new Error('SQL Studio UI 扩展需要非空 id')
+      if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) throw new Error('SQL Console UI 扩展需要非空 id')
       if (!entry.component || (typeof entry.component !== 'function' && typeof entry.component !== 'object')) {
-        throw new Error('SQL Studio UI 扩展需要 React 组件')
+        throw new Error('SQL Console UI 扩展需要 React 组件')
       }
       entries.set(entry.id, entry)
       return () => {

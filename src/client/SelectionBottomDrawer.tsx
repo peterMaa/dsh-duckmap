@@ -332,7 +332,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
               onClick={() => switchLayer(sl.layerId)}
             >
               <span>{sl.layerName}</span>
-              <span className={styles.bottomTabCount}>{sl.totalCount}</span>
+              {sl.totalCount > 0 && <span className={styles.bottomTabCount}>{sl.totalCount}</span>}
             </button>
           ))}
         </div>
@@ -417,7 +417,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
 
         <button
           type="button"
-          className={styles.modalClose}
+          className={styles.bottomCloseBtn}
           title={isEn ? 'Close' : '关闭'}
           aria-label={isEn ? 'Close' : '关闭'}
           onClick={onClose}
@@ -489,8 +489,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
             <div className={styles.bottomPagerActions}>
               <button
                 type="button"
-                className={styles.btnSecondary}
-                style={{ padding: '2px 8px', fontSize: 11.5 }}
+                className={styles.bottomPagerBtn}
                 disabled={curPage <= 1}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
               >
@@ -498,8 +497,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
               </button>
               <button
                 type="button"
-                className={styles.btnSecondary}
-                style={{ padding: '2px 8px', fontSize: 11.5 }}
+                className={styles.bottomPagerBtn}
                 disabled={curPage >= pages}
                 onClick={() => setPage((p) => p + 1)}
               >

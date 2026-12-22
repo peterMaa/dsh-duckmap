@@ -196,7 +196,7 @@ export function ChartFigure({ columns, rows, kind, xField, yField, height, empty
             key={`slice-${i}`}
             d={`M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`}
             fill={color}
-            stroke="#fff"
+            stroke="var(--dm-dash-chart-pie-stroke, #ffffff)"
             strokeWidth={1}
           />,
         )
@@ -205,7 +205,7 @@ export function ChartFigure({ columns, rows, kind, xField, yField, height, empty
       const ly = 44 + i * 20
       nodes.push(<rect key={`lg-rect-${i}`} x={lx} y={ly - 10} width={10} height={10} fill={color} rx={2} />)
       nodes.push(
-        <text key={`lg-text-${i}`} x={lx + 16} y={ly} fontSize={11} fill="#334155">
+        <text key={`lg-text-${i}`} x={lx + 16} y={ly} fontSize={11} fill="var(--dm-dash-chart-legend, #334155)">
           {shortLabel(d.label, 16)} ({total > 0 ? ((d.value / total) * 100).toFixed(1) : '0'}%)
         </text>,
       )
@@ -236,15 +236,15 @@ export function ChartFigure({ columns, rows, kind, xField, yField, height, empty
     // grid + y ticks
     for (const t of yTicks) {
       const y = yOf(t)
-      nodes.push(<line key={`gy-${t}`} x1={PAD_L} x2={W - PAD_R} y1={y} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />)
-      nodes.push(<text key={`ty-${t}`} x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize={10} fill="#64748b">{fmtTick(t)}</text>)
+      nodes.push(<line key={`gy-${t}`} x1={PAD_L} x2={W - PAD_R} y1={y} y2={y} stroke="var(--dm-dash-chart-grid, #e2e8f0)" strokeDasharray="3 3" />)
+      nodes.push(<text key={`ty-${t}`} x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize={10} fill="var(--dm-dash-chart-label, #64748b)">{fmtTick(t)}</text>)
     }
     if (scatter) {
       for (const t of xTicks) {
         const span = ax.max - ax.min || 1
         const x = PAD_L + ((t - ax.min) / span) * PLOT_W
-        nodes.push(<line key={`gx-${t}`} x1={x} x2={x} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="#f1f5f9" />)
-        nodes.push(<text key={`tx-${t}`} x={x} y={H - PAD_B + 14} textAnchor="middle" fontSize={10} fill="#64748b">{fmtTick(t)}</text>)
+        nodes.push(<line key={`gx-${t}`} x1={x} x2={x} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="var(--dm-dash-chart-grid-sub, #f1f5f9)" />)
+        nodes.push(<text key={`tx-${t}`} x={x} y={H - PAD_B + 14} textAnchor="middle" fontSize={10} fill="var(--dm-dash-chart-label, #64748b)">{fmtTick(t)}</text>)
       }
     } else {
       const labelStep = Math.max(1, Math.ceil(series.length / 8))
@@ -252,14 +252,14 @@ export function ChartFigure({ columns, rows, kind, xField, yField, height, empty
         if (i % labelStep !== 0) return
         const x = xOf(i, d)
         nodes.push(
-          <text key={`tx-${i}`} x={x} y={H - PAD_B + 14} textAnchor="end" fontSize={10} fill="#64748b" transform={`rotate(-25 ${x} ${H - PAD_B + 14})`}>
+          <text key={`tx-${i}`} x={x} y={H - PAD_B + 14} textAnchor="end" fontSize={10} fill="var(--dm-dash-chart-label, #64748b)" transform={`rotate(-25 ${x} ${H - PAD_B + 14})`}>
             {shortLabel(d.label)}
           </text>,
         )
       })
     }
-    nodes.push(<line key="axis-x" x1={PAD_L} x2={W - PAD_R} y1={PAD_T + PLOT_H} y2={PAD_T + PLOT_H} stroke="#cbd5e1" />)
-    nodes.push(<line key="axis-y" x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="#cbd5e1" />)
+    nodes.push(<line key="axis-x" x1={PAD_L} x2={W - PAD_R} y1={PAD_T + PLOT_H} y2={PAD_T + PLOT_H} stroke="var(--dm-dash-chart-axis, #cbd5e1)" />)
+    nodes.push(<line key="axis-y" x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="var(--dm-dash-chart-axis, #cbd5e1)" />)
     if (kind === 'bar') {
       const slot = PLOT_W / Math.max(1, series.length)
       const barW = Math.max(4, Math.min(42, slot * 0.68))
@@ -283,8 +283,8 @@ export function ChartFigure({ columns, rows, kind, xField, yField, height, empty
       })
     }
     nodes.push(
-      <text key="xlabel" x={PAD_L + PLOT_W / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="#64748b">{xName}</text>,
-      <text key="ylabel" x={12} y={PAD_T + PLOT_H / 2} textAnchor="middle" fontSize={10} fill="#64748b" transform={`rotate(-90 12 ${PAD_T + PLOT_H / 2})`}>{yName}</text>,
+      <text key="xlabel" x={PAD_L + PLOT_W / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="var(--dm-dash-chart-label, #64748b)">{xName}</text>,
+      <text key="ylabel" x={12} y={PAD_T + PLOT_H / 2} textAnchor="middle" fontSize={10} fill="var(--dm-dash-chart-label, #64748b)" transform={`rotate(-90 12 ${PAD_T + PLOT_H / 2})`}>{yName}</text>,
     )
   }
 

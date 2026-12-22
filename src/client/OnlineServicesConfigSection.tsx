@@ -12,6 +12,7 @@ import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
 interface AmapView { keyMask: string; keySet: boolean }
+interface CartoView { keyMask: string; keySet: boolean }
 interface TiandituView { keyMask: string; keySet: boolean; vector: boolean; imagery: boolean }
 interface Tile3DView {
   cesiumIonTokenMask: string
@@ -23,6 +24,7 @@ interface Tile3DView {
 interface MapServicesResponse {
   providers: {
     amap: AmapView
+    carto: CartoView
     tianditu: TiandituView
     tile3d: Tile3DView
   }
@@ -41,6 +43,19 @@ interface CustomFormState {
   crs: BaseMapCrs
   tileSize: string
 }
+
+/** 发布源英文名：下拉列表按英文首字母排序。 / Provider English names used to sort the dropdown alphabetically. */
+const PROVIDER_EN_NAMES: Record<MapServiceProvider, string> = {
+  amap: 'Amap',
+  carto: 'CartoDB',
+  custom: 'Custom',
+  esri: 'Esri',
+  openstreetmap: 'OpenStreetMap',
+  tile3d: '3D Tiles',
+  tianditu: 'Tianditu',
+}
+const PROVIDER_OPTIONS = (Object.keys(PROVIDER_EN_NAMES) as MapServiceProvider[])
+  .sort((a, b) => PROVIDER_EN_NAMES[a].localeCompare(PROVIDER_EN_NAMES[b], 'en'))
 
 const EMPTY_CUSTOM: CustomFormState = {
   name: '',
@@ -83,6 +98,11 @@ export function OnlineServicesConfigSection({
   const [amapKey, setAmapKey] = useState('')
   const [amapSaving, setAmapSaving] = useState(false)
 
+  // CartoDB 状态 / CartoDB state
+  const [cartoSaved, setCartoSaved] = useState<CartoView>({ keyMask: '', keySet: false })
+  const [cartoKey, setCartoKey] = useState('')
+  const [cartoSaving, setCartoSaving] = useState(false)
+
   // 天地图状态 / Tianditu state
   const [tdtSaved, setTdtSaved] = useState<TiandituView>({ keyMask: '', keySet: false, vector: true, imagery: true })
   const [tdtKey, setTdtKey] = useState('')
@@ -121,6 +141,9 @@ export function OnlineServicesConfigSection({
       const am = body.providers?.amap ?? { keyMask: '', keySet: false }
       setAmapSaved(am)
       setAmapKey(am.keyMask ?? '')
+      const ct = body.providers?.carto ?? { keyMask: '', keySet: false }
+      setCartoSaved(ct)
+      setCartoKey(ct.keyMask ?? '')
       const td = body.providers?.tianditu ?? { keyMask: '', keySet: false, vector: true, imagery: true }
       setTdtSaved(td)
       setTdtKey(td.keyMask ?? '')
@@ -192,6 +215,32 @@ export function OnlineServicesConfigSection({
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setAmapSaving(false)
+    }
+  }
+
+  // ---- 保存 CartoDB ---- / ---- Save CartoDB ----
+  const cartoDirty = cartoKey !== cartoSaved.keyMask
+  const saveCarto = async (clear = false): Promise<void> => {
+    setCartoSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await fetch('/webgis/carto-config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(clear ? { clear: true } : { key: cartoKey }),
+      })
+      const body = (await res.json().catch(() => ({}))) as CartoView & { message?: string }
+      if (!res.ok) throw new Error(body.message ?? `HTTP ${res.status}`)
+      const next: CartoView = { keyMask: body.keyMask ?? '', keySet: Boolean(body.keySet) }
+      setCartoSaved(next)
+      setCartoKey(next.keyMask)
+      setNotice(t('settings.saved'))
+      onCatalogChanged?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCartoSaving(false)
     }
   }
 
@@ -320,8 +369,22 @@ export function OnlineServicesConfigSection({
     }
   }
 
-  const renderBuiltinList = (prov: 'amap' | 'tianditu' | 'esri'): JSX.Element => {
-    const items = builtins.filter((s) => s.provider === prov)
+  const providerLabel = (p: MapServiceProvider): string => {
+    switch (p) {
+      case 'amap': return t('onlineSvc.provAmap')
+      case 'carto': return t('onlineSvc.provCarto')
+      case 'tianditu': return t('onlineSvc.provTianditu')
+      case 'esri': return t('onlineSvc.provEsri')
+      case 'openstreetmap': return t('onlineSvc.provOpenstreetmap')
+      case 'tile3d': return t('onlineSvc.provTile3d')
+      default: return t('onlineSvc.provCustom')
+    }
+  }
+
+  const renderBuiltinList = (prov: 'amap' | 'carto' | 'tianditu' | 'esri' | 'openstreetmap'): JSX.Element => {
+    const items = builtins
+      .filter((s) => s.provider === prov)
+      .sort((a, b) => (a.nameEn ?? a.name).localeCompare(b.nameEn ?? b.name, 'en'))
     return (
       <div className={styles.resServiceList}>
         <div className={styles.resSubLabel}>{t('onlineSvc.includedServices')}</div>
@@ -336,6 +399,7 @@ export function OnlineServicesConfigSection({
                   {svc.category === '影像' ? t('basemap.groupImagery') : t('basemap.groupVector')}
                 </span>
                 <span className={styles.settingsListRowKind}>{svc.crs}</span>
+                <span className={styles.resServiceUrl} title={svc.url}>{svc.url}</span>
               </div>
               <div className={styles.resServiceOps}>
                 {tr && (
@@ -358,6 +422,8 @@ export function OnlineServicesConfigSection({
       </div>
     )
   }
+
+  const sortedCustoms = [...customs].sort((a, b) => a.name.localeCompare(b.name, 'en'))
 
   return (
     <div className={styles.settingsSubsection}>
@@ -395,11 +461,9 @@ export function OnlineServicesConfigSection({
                 setNotice('')
               }}
             >
-              <option value="amap">{t('onlineSvc.provAmap')}</option>
-              <option value="tianditu">{t('onlineSvc.provTianditu')}</option>
-              <option value="esri">{t('onlineSvc.provEsri')}</option>
-              <option value="tile3d">{t('onlineSvc.provTile3d')}</option>
-              <option value="custom">{t('onlineSvc.provCustom')}</option>
+              {PROVIDER_OPTIONS.map((p) => (
+                <option key={p} value={p}>{providerLabel(p)}</option>
+              ))}
             </select>
           </div>
 
@@ -451,6 +515,60 @@ export function OnlineServicesConfigSection({
                   onClick={() => void saveAmap(false)}
                 >
                   {amapSaving ? t('settings.saving') : t('settings.save')}
+                </button>
+              </div>
+            </>
+          )}
+
+          {provider === 'carto' && (
+            <>
+              <p className={styles.settingsHint}>{t('onlineSvc.cartoHint')}</p>
+              {renderBuiltinList('carto')}
+              <div className={styles.settingsField}>
+                <div className={styles.settingsFieldHead}>
+                  <label className={styles.settingsFieldLabel} htmlFor="webgis-carto-key">{t('carto.keyLabel')}</label>
+                </div>
+                <input
+                  id="webgis-carto-key"
+                  className={styles.settingsFieldInput}
+                  type="text"
+                  value={cartoKey}
+                  placeholder={t('carto.keyPh')}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={loading}
+                  onChange={(e) => setCartoKey(e.target.value)}
+                />
+                <p className={styles.settingsHint}>
+                  {t(cartoSaved.keySet ? 'carto.keyHintSet' : 'carto.keyHintEmpty')}
+                </p>
+              </div>
+              <div className={styles.settingsFooter}>
+                {cartoSaved.keySet && (
+                  <button
+                    type="button"
+                    className={styles.settingsDiscard}
+                    disabled={cartoSaving || loading}
+                    onClick={() => void saveCarto(true)}
+                  >
+                    {t('carto.clearBtn')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.settingsDiscard}
+                  disabled={!cartoDirty || cartoSaving || loading}
+                  onClick={() => setCartoKey(cartoSaved.keyMask)}
+                >
+                  {t('settings.discard')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.settingsSave}
+                  disabled={!cartoDirty || cartoSaving || loading}
+                  onClick={() => void saveCarto(false)}
+                >
+                  {cartoSaving ? t('settings.saving') : t('settings.save')}
                 </button>
               </div>
             </>
@@ -540,6 +658,13 @@ export function OnlineServicesConfigSection({
             </>
           )}
 
+          {provider === 'openstreetmap' && (
+            <>
+              <p className={styles.settingsHint}>{t('onlineSvc.osmHint')}</p>
+              {renderBuiltinList('openstreetmap')}
+            </>
+          )}
+
           {provider === 'tile3d' && (
             <>
               <div className={styles.settingsField}>
@@ -607,11 +732,11 @@ export function OnlineServicesConfigSection({
           {provider === 'custom' && (
             <>
               <p className={styles.settingsHint}>{t('onlineSvc.customHint')}</p>
-              {customs.length === 0 ? (
+              {sortedCustoms.length === 0 ? (
                 <p className={styles.settingsHint}>{t('onlineSvc.customEmpty')}</p>
               ) : (
                 <div className={styles.resServiceList}>
-                  {customs.map((svc) => {
+                  {sortedCustoms.map((svc) => {
                     const tr = testResult[svc.id]
                     const busy = testingKey === svc.id
                     return (

@@ -1,6 +1,6 @@
 /**
- * SQL Studio 客户端类型（与服务端 HTTP 契约镜像）。
- * SQL Studio client types (mirrors of the server HTTP contract).
+ * SQL Console 客户端类型（与服务端 HTTP 契约镜像）。
+ * SQL Console client types (mirrors of the server HTTP contract).
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { WebgisT } from '../webgis-i18n.js'
@@ -87,6 +87,44 @@ export interface CatalogExternalItem {
   warnings?: string[]
 }
 
+export interface CatalogAttachedTable {
+  name: string
+  schema: string
+  sqlName: string
+  columns: Array<{ name: string; type: string; role?: string }>
+  spatial: boolean
+}
+
+export interface CatalogAttachedDatabase {
+  id: string
+  alias: string
+  name: string
+  kind: 'duckdb' | 'sqlite'
+  filePath: string
+  readOnly: true
+  status: 'ready' | 'error'
+  error?: string
+  tables: CatalogAttachedTable[]
+  createdAt: number
+}
+
+export interface AttachDatabaseResponse {
+  ok: boolean
+  database: CatalogAttachedDatabase
+  databases: CatalogAttachedDatabase[]
+  warnings?: string[]
+}
+
+export interface SaveDatabaseResponse {
+  ok: boolean
+  path: string
+  tableCount: number
+  viewCount: number
+  bytes: number
+  elapsedMs: number
+  warnings?: string[]
+}
+
 export interface MemoryObjectItem {
   name: string
   kind: 'table' | 'view'
@@ -113,6 +151,7 @@ export interface StudioCatalog {
   layers: CatalogLayerItem[]
   services: CatalogServiceItem[]
   external: CatalogExternalItem[]
+  databases?: CatalogAttachedDatabase[]
   memory: {
     stats: { memoryUsage?: string; memoryLimit?: string; tableCount: number; viewCount: number; internalCount: number }
     tables: MemoryObjectItem[]
@@ -258,7 +297,7 @@ export interface WmsPickPayload {
   pixel: { x: number; y: number }
 }
 
-/** MapView 注入给 SQL Studio 的桥接接口。 / Bridge interface injected by MapView into SQL Studio. */
+/** MapView 注入给 SQL Console 的桥接接口。 / Bridge interface injected by MapView into SQL Console. */
 export interface SqlStudioBridge {
   getViewport(): MapViewportSnapshot
   /** 在地图上高亮要素（WGS84 输入，内部处理 GCJ-02 转换）；可请求缩放到范围。 */
@@ -285,15 +324,18 @@ export interface SqlStudioProps {
   sessionId?: string
   t: StudioT
   mode: 'half' | 'full'
+  /** 最小化隐藏态（保留已挂载组件与标签/结果状态，不占用地图空间）。 */
+  hidden?: boolean
   bridge: SqlStudioBridge
   heightPx?: number
   onHeightChange?: (px: number) => void
   onToggleFull?: () => void
+  onMinimize?: () => void
   onClose: () => void
   initialQuery?: string
   /** 初始打开时定位/高亮的图层 sqlName（可选）。 */
   focusSqlName?: string
-  /** 外部（停靠看板「在 SQL Studio 编辑」等）请求打开工作区文档。 */
+  /** 外部（停靠看板「在 SQL Console 编辑」等）请求打开工作区文档。 */
   openDocRequest?: StudioOpenDocRequest | null
   sessionCwd?: string
 }

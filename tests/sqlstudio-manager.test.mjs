@@ -349,13 +349,13 @@ test('在线服务 itemsGeometry 与 profile relation：未加载报错、加载
   }
 })
 
-test('Open Core 扩展槽：能力声明、追加查询守卫、执行前后钩子与会话销毁回调', async () => {
+test('SQL Console 扩展槽：能力声明、追加查询守卫、执行前后钩子与会话销毁回调', async () => {
   const seen = []
   let disposedId = null
   const off = registerSqlStudioExtension({
-    id: 'test-pro-ext',
-    name: 'Pro Test',
-    capabilities: ['pro.demo'],
+    id: 'test-ext',
+    name: 'Extension Test',
+    capabilities: ['ext.demo'],
     queryGuards: [
       {
         id: 'no-secret',
@@ -374,9 +374,9 @@ test('Open Core 扩展槽：能力声明、追加查询守卫、执行前后钩�
   const mgr = makeManager()
   try {
     const cat = await mgr.catalog('ext-1')
-    assert.ok(cat.capabilities.includes('pro.demo'))
+    assert.ok(cat.capabilities.includes('ext.demo'))
     assert.ok(cat.capabilities.includes('sql.select'))
-    assert.ok(listSqlStudioExtensions().some((e) => e.id === 'test-pro-ext'))
+    assert.ok(listSqlStudioExtensions().some((e) => e.id === 'test-ext'))
     const r = await mgr.query('ext-1', { sql: 'SELECT 1 AS v' })
     assert.equal(r.rows[0][0], 1)
     assert.ok(seen.some((s) => s[0] === 'before'))
@@ -394,8 +394,8 @@ test('Open Core 扩展槽：能力声明、追加查询守卫、执行前后钩�
     await mgr.disposeAll()
     off()
   }
-  assert.equal(listSqlStudioExtensions().some((e) => e.id === 'test-pro-ext'), false)
-  assert.equal(unregisterSqlStudioExtension('test-pro-ext'), false)
+  assert.equal(listSqlStudioExtensions().some((e) => e.id === 'test-ext'), false)
+  assert.equal(unregisterSqlStudioExtension('test-ext'), false)
 })
 
 test('clientQueryId：响应回显、非法值忽略、运行中状态透传与按 clientQueryId 取消', async () => {

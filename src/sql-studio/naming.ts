@@ -1,6 +1,6 @@
 /**
- * SQL Studio 标识符命名与列元数据辅助。
- * Identifier naming and column metadata helpers for SQL Studio.
+ * SQL Console 标识符命名与列元数据辅助。
+ * Identifier naming and column metadata helpers for SQL Console.
  */
 import { detectCoordColumns } from '../duckdb/geometry.js'
 import type { ColumnMeta } from './types.js'

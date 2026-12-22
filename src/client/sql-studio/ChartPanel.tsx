@@ -186,7 +186,7 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
               key={i}
               d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
               fill={color}
-              stroke="#ffffff"
+              stroke="var(--st-chart-pie-stroke, #ffffff)"
               strokeWidth={1}
             />
           )
@@ -198,7 +198,7 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
           return (
             <g key={`legend-${i}`} transform={`translate(${W * 0.66}, ${ly})`}>
               <rect x={0} y={-9} width={11} height={11} rx={2} fill={color} />
-              <text x={16} y={0} fontSize={11} fill="#334155">
+              <text x={16} y={0} fontSize={11} fill="var(--st-chart-legend, #334155)">
                 {shortLabel(d.label, 16)} — {fmtTick(d.value)} ({pct}%)
               </text>
             </g>
@@ -219,35 +219,35 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
       <svg className={styles.chartSvg} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('studio.chartTypeScatter')}>
         {yt.map((v) => (
           <g key={`yt-${v}`}>
-            <line x1={PAD_L} x2={W - PAD_R} y1={sy(v)} y2={sy(v)} stroke="#e2e8f0" strokeWidth={1} />
-            <text x={PAD_L - 6} y={sy(v) + 3} fontSize={10} fill="#64748b" textAnchor="end">
+            <line x1={PAD_L} x2={W - PAD_R} y1={sy(v)} y2={sy(v)} stroke="var(--st-chart-grid, #e2e8f0)" strokeWidth={1} />
+            <text x={PAD_L - 6} y={sy(v) + 3} fontSize={10} fill="var(--st-chart-label, #64748b)" textAnchor="end">
               {fmtTick(v)}
             </text>
           </g>
         ))}
         {xt.map((v) => (
           <g key={`xt-${v}`}>
-            <line x1={sx(v)} x2={sx(v)} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="#f1f5f9" strokeWidth={1} />
-            <text x={sx(v)} y={H - PAD_B + 16} fontSize={10} fill="#64748b" textAnchor="middle">
+            <line x1={sx(v)} x2={sx(v)} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="var(--st-chart-grid-sub, #f1f5f9)" strokeWidth={1} />
+            <text x={sx(v)} y={H - PAD_B + 16} fontSize={10} fill="var(--st-chart-label, #64748b)" textAnchor="middle">
               {fmtTick(v)}
             </text>
           </g>
         ))}
-        <line x1={PAD_L} x2={W - PAD_R} y1={PAD_T + PLOT_H} y2={PAD_T + PLOT_H} stroke="#94a3b8" strokeWidth={1} />
-        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="#94a3b8" strokeWidth={1} />
+        <line x1={PAD_L} x2={W - PAD_R} y1={PAD_T + PLOT_H} y2={PAD_T + PLOT_H} stroke="var(--st-chart-axis, #94a3b8)" strokeWidth={1} />
+        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + PLOT_H} stroke="var(--st-chart-axis, #94a3b8)" strokeWidth={1} />
         {series.map((d, i) => (
-          <circle key={i} cx={sx(d.x ?? 0)} cy={sy(d.value)} r={3} fill="#2563eb" fillOpacity={0.7}>
+          <circle key={i} cx={sx(d.x ?? 0)} cy={sy(d.value)} r={3} fill="var(--st-chart-primary, #2563eb)" fillOpacity={0.75}>
             <title>{`(${d.x ?? 0}, ${d.value})`}</title>
           </circle>
         ))}
-        <text x={W / 2} y={H - 6} fontSize={10} fill="#64748b" textAnchor="middle">
+        <text x={W / 2} y={H - 6} fontSize={10} fill="var(--st-chart-label, #64748b)" textAnchor="middle">
           {columns[xIdx]?.name}
         </text>
         <text
           x={12}
           y={H / 2}
           fontSize={10}
-          fill="#64748b"
+          fill="var(--st-chart-label, #64748b)"
           textAnchor="middle"
           transform={`rotate(-90 12 ${H / 2})`}
         >
@@ -273,8 +273,8 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
       <svg className={styles.chartSvg} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartType === 'bar' ? t('studio.chartTypeBar') : t('studio.chartTypeLine')}>
         {yt.map((v) => (
           <g key={`yt-${v}`}>
-            <line x1={PAD_L} x2={W - PAD_R} y1={sy(v)} y2={sy(v)} stroke="#e2e8f0" strokeWidth={1} />
-            <text x={PAD_L - 6} y={sy(v) + 3} fontSize={10} fill="#64748b" textAnchor="end">
+            <line x1={PAD_L} x2={W - PAD_R} y1={sy(v)} y2={sy(v)} stroke="var(--st-chart-grid, #e2e8f0)" strokeWidth={1} />
+            <text x={PAD_L - 6} y={sy(v) + 3} fontSize={10} fill="var(--st-chart-label, #64748b)" textAnchor="end">
               {fmtTick(v)}
             </text>
           </g>
@@ -285,22 +285,22 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
             const y = Math.min(sy(d.value), zeroY)
             const h = Math.max(1, Math.abs(zeroY - sy(d.value)))
             return (
-              <rect key={i} x={x} y={y} width={barW} height={h} fill="#2563eb" fillOpacity={0.85} rx={2}>
+              <rect key={i} x={x} y={y} width={barW} height={h} fill="var(--st-chart-primary, #2563eb)" fillOpacity={0.85} rx={2}>
                 <title>{`${d.label}: ${fmtTick(d.value)}`}</title>
               </rect>
             )
           })
         ) : (
           <g>
-            <path d={pathD} fill="none" stroke="#2563eb" strokeWidth={2} />
+            <path d={pathD} fill="none" stroke="var(--st-chart-primary, #2563eb)" strokeWidth={2} />
             {points.map((p, i) => (
-              <circle key={i} cx={p.x} cy={p.y} r={3} fill="#ffffff" stroke="#2563eb" strokeWidth={1.6}>
+              <circle key={i} cx={p.x} cy={p.y} r={3} fill="var(--st-chart-dot-fill, #ffffff)" stroke="var(--st-chart-primary, #2563eb)" strokeWidth={1.6}>
                 <title>{`${series[i]!.label}: ${fmtTick(series[i]!.value)}`}</title>
               </circle>
             ))}
           </g>
         )}
-        <line x1={PAD_L} x2={W - PAD_R} y1={zeroY} y2={zeroY} stroke="#94a3b8" strokeWidth={1} />
+        <line x1={PAD_L} x2={W - PAD_R} y1={zeroY} y2={zeroY} stroke="var(--st-chart-axis, #94a3b8)" strokeWidth={1} />
         {series.map((d, i) =>
           i % labelEvery === 0 ? (
             <text
@@ -308,21 +308,21 @@ export function ChartPanel({ columns, rows, t }: ChartPanelProps): JSX.Element {
               x={PAD_L + stepX * i + stepX / 2}
               y={PAD_T + PLOT_H + 15}
               fontSize={10}
-              fill="#64748b"
+              fill="var(--st-chart-label, #64748b)"
               textAnchor="middle"
             >
               {shortLabel(d.label, 8)}
             </text>
           ) : null,
         )}
-        <text x={W / 2} y={H - 5} fontSize={10} fill="#64748b" textAnchor="middle">
+        <text x={W / 2} y={H - 5} fontSize={10} fill="var(--st-chart-label, #64748b)" textAnchor="middle">
           {columns[xIdx]?.name}
         </text>
         <text
           x={12}
           y={H / 2}
           fontSize={10}
-          fill="#64748b"
+          fill="var(--st-chart-label, #64748b)"
           textAnchor="middle"
           transform={`rotate(-90 12 ${H / 2})`}
         >

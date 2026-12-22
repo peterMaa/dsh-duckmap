@@ -414,6 +414,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
         labelUrl?: unknown
         crs?: unknown
         tileSize?: unknown
+        attribution?: unknown
       }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
       if (!id) return void jsonError(res, 400, '缺少底图标识 id')
@@ -440,6 +441,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
         ...(cleanLabelUrl ? { labelUrl: cleanLabelUrl } : {}),
         ...(crs ? { crs } : {}),
         ...(tileSize !== undefined ? { tileSize } : {}),
+        ...(typeof data.attribution === 'string' && data.attribution.trim() ? { attribution: data.attribution.trim().slice(0, 500) } : {}),
         source: 'client',
       }
       state.basemap = next

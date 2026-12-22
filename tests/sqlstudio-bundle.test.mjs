@@ -61,11 +61,11 @@ test('CodeMirror 6 全量内联在懒 chunk assets/sqlstudio.js，且仅此一�
     )
   }
   assert.ok(chunk.includes('cm-editor'), '应包含 CodeMirror 编辑器 DOM 类名')
-  assert.ok(chunk.includes('sql-studio'), '应包含 SQL Studio 样式/组件标记')
-  assert.ok(chunk.includes('SQL Studio'), '应包含 SQL Studio UI 文案')
+  assert.ok(chunk.includes('sql-studio'), '应包含 SQL Console 样式/组件标记')
+  assert.ok(chunk.includes('SQL Console'), '应包含 SQL Console UI 文案')
 
   // 只允许平台共享外部依赖 react/react-dom / platform shared externals only
-  assert.deepEqual(runtimeRequires(chunk), ['react', 'react/jsx-runtime'])
+  assert.deepEqual(runtimeRequires(chunk), ['react', 'react-dom', 'react/jsx-runtime'])
   assert.ok(!chunk.includes('@deepseek-ai/'), 'sqlstudio 懒 chunk 不得值依赖 @deepseek-ai/*（purity gate）')
 
   // chunk 入口协议 / chunk entry protocol

@@ -141,14 +141,7 @@ export function WorkspacePanel({
     return () => { for (const u of unsubs) u() }
   }, [refresh])
 
-  useEffect(() => {
-    if (!newOpen) return
-    const onDown = (e: MouseEvent): void => {
-      if (newWrapRef.current && !newWrapRef.current.contains(e.target as Node)) setNewOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [newOpen])
+  // NewDocMenu 内部已通过 Portal + anchorRef 统一处理外部点击与 Escape 关闭
 
   const { rootFiles, dirs } = useMemo(() => {
     const root: FilesMeta[] = []
@@ -235,11 +228,11 @@ export function WorkspacePanel({
           {newOpen && (
             <NewDocMenu
               t={t}
+              anchorRef={newWrapRef}
               onClose={() => setNewOpen(false)}
               onNewQuery={onNewQuery}
               onNewNotebook={onNewNotebook}
               onNewDashboard={onNewDashboard}
-              style={{ left: 0, top: '100%' }}
             />
           )}
         </div>

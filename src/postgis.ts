@@ -396,10 +396,10 @@ export function validateSql(sql: unknown): string {
   if (s.includes('--')) throw new Error('SQL 里不允许使用注释（--）')
   if (/\/\*/.test(s)) throw new Error('SQL 里不允许使用注释（/* */）')
   if (!/^\s*(select|with|explain)\b/i.test(s)) throw new Error('只允许只读查询（SELECT / WITH / EXPLAIN）')
-  // 禁止访问 SQL Studio 挂载的外部数据库别名（ext_<hash>） / Forbid access to SQL Studio's hidden external database aliases (ext_<hash>)
+  // 禁止访问 SQL Console 挂载的外部数据库别名（ext_<hash>） / Forbid access to SQL Console's hidden external database aliases (ext_<hash>)
   const unquoted = s.replace(/'(?:[^']|'')*'/g, "''")
   if (/(?:^|[^A-Za-z0-9_])"?ext_[A-Za-z0-9_]*"?\s*\./i.test(unquoted)) {
-    throw new Error('禁止访问隐藏的外部数据库对象（ext_*）；请在 SQL Studio 中查询已挂载的表格/视图')
+    throw new Error('禁止访问隐藏的外部数据库对象（ext_*）；请在 SQL Console 中查询已挂载的表格/视图')
   }
   return s
 }

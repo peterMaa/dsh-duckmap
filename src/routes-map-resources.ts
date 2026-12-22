@@ -13,9 +13,11 @@
 import { json, jsonError, readBody } from './http-utils.js'
 import { amapView } from './amap-config.js'
 import { tiandituView } from './tianditu-config.js'
+import { cartoView } from './carto-config.js'
 import { tile3dView } from './tile3d-config.js'
 import {
   BUILTIN_MAP_SERVICES,
+  ESRI_VECTOR_STYLE,
   buildFullServiceCatalog,
   removeCustomMapService,
   sampleTileUrlForTest,
@@ -56,6 +58,7 @@ export const handleMapServicesGet: RouteHandler = async (_req, res, _url, _pathn
     providers: {
       amap: amapView(api.effectiveAmap()),
       tianditu: tiandituView(tdt),
+      carto: cartoView(api.effectiveCarto()),
       tile3d: tile3dView(api.effectiveTile3D()),
     },
     builtinServices: BUILTIN_MAP_SERVICES,
@@ -124,10 +127,14 @@ export const handleMapServicesTest: RouteHandler = (req, res, _url, _pathname, _
       const kind: CustomServiceKind =
         kindRaw === 'wms' || kindRaw === 'wmts' || kindRaw === 'style' ? kindRaw : 'xyz'
       const tdtKey = api.effectiveTianditu().key
+      const cartoKey = api.effectiveCarto().key
       if (url.includes('{tk}') && !tdtKey) {
         return void json(res, { ok: false, message: '需先配置天地图密钥（tk）才能测试该服务' })
       }
-      const targetUrl = sampleTileUrlForTest(url, kind, tdtKey)
+      if (url.includes('{cartoKey}') && !cartoKey) {
+        return void json(res, { ok: false, message: '需先配置 CartoDB API Key 才能测试该服务' })
+      }
+      const targetUrl = sampleTileUrlForTest(url, kind, tdtKey, cartoKey)
       const ac = new AbortController()
       const timer = setTimeout(() => ac.abort(), 6500)
       try {
@@ -165,6 +172,124 @@ export const handleMapServicesTest: RouteHandler = (req, res, _url, _pathname, _
       json(res, { ok: false, message: msg })
     }
   })()
+}
+
+
+let esriVectorStyleCache: { at: number; data: unknown } | null = null
+const ESRI_VECTOR_STYLE_TTL_MS = 5 * 60 * 1000
+
+function resolveStyleUrl(u: string, baseUrl: string): string {
+  try {
+    return new URL(u, baseUrl).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}')
+  } catch {
+    return u
+  }
+}
+
+function resolveRelativeStyleUrls(style: Record<string, unknown>, baseUrl: string): Record<string, unknown> {
+  const resolve = (u: unknown): unknown => {
+    if (typeof u !== 'string' || !u) return u
+    if (/^(https?:|data:|blob:|mapbox:)/i.test(u)) return u
+    return resolveStyleUrl(u, baseUrl)
+  }
+  const out: Record<string, unknown> = { ...style }
+  if (typeof out.glyphs === 'string') out.glyphs = resolve(out.glyphs)
+  if (typeof out.sprite === 'string') out.sprite = resolve(out.sprite)
+  else if (Array.isArray(out.sprite)) {
+    out.sprite = out.sprite.map((item) => (
+      item && typeof item === 'object'
+        ? { ...(item as Record<string, unknown>), url: resolve((item as Record<string, unknown>).url) }
+        : item
+    ))
+  }
+  if (out.sources && typeof out.sources === 'object') {
+    const sources: Record<string, unknown> = {}
+    for (const [id, val] of Object.entries(out.sources as Record<string, unknown>)) {
+      if (val && typeof val === 'object') {
+        const src: Record<string, unknown> = { ...(val as Record<string, unknown>) }
+        if (typeof src.url === 'string') src.url = resolve(src.url)
+        if (Array.isArray(src.tiles)) src.tiles = src.tiles.map(resolve)
+        sources[id] = src
+      } else {
+        sources[id] = val
+      }
+    }
+    out.sources = sources
+  }
+  return out
+}
+
+/** 把 Esri TileJSON 内联进 source（ArcGIS TileJSON 缺 tilejson/minzoom/vector_layers，相对 tiles 无法直接给 MapLibre 用）。 / Inline Esri TileJSON into the source (ArcGIS TileJSON lacks standard fields and relative tile paths). */
+async function inlineEsriTileJson(style: Record<string, unknown>): Promise<void> {
+  const sources = style.sources as Record<string, unknown> | undefined
+  const src = sources?.esri
+  if (!src || typeof src !== 'object' || typeof (src as Record<string, unknown>).url !== 'string') return
+  const target = src as Record<string, unknown>
+  const tilejsonUrl = target.url as string
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 12000)
+  try {
+    const resp = await fetch(tilejsonUrl, { method: 'GET', signal: ac.signal, headers: { 'user-agent': 'DuckMap/0.3' } })
+    if (!resp.ok) return
+    const meta = await resp.json() as Record<string, unknown>
+    const tiles = Array.isArray(meta.tiles)
+      ? meta.tiles.filter((t): t is string => typeof t === 'string').map((t) => resolveStyleUrl(t, tilejsonUrl))
+      : []
+    if (tiles.length === 0) return
+    delete target.url
+    target.tiles = tiles
+    target.minzoom = 0
+    target.maxzoom = typeof meta.maxzoom === 'number' ? meta.maxzoom : 22
+    if (typeof meta.copyrightText === 'string' && !target.attribution) target.attribution = meta.copyrightText
+  } catch {
+    // 保留 url 兜底 / keep source url as fallback
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 代理并改写 Esri 公开矢量样式，解决其 style JSON 中相对路径与 TileJSON 无法被 MapLibre 直接解析的问题。 / Proxy & rewrite the Esri public vector style so relative assets and TileJSON resolve in MapLibre. */
+export const handleEsriVectorStyle: RouteHandler = async (_req, res, _url, _pathname, _sessionId, _state, _api) => {
+  try {
+    if (!esriVectorStyleCache || Date.now() - esriVectorStyleCache.at > ESRI_VECTOR_STYLE_TTL_MS) {
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), 12000)
+      try {
+        const resp = await fetch(ESRI_VECTOR_STYLE, {
+          method: 'GET',
+          signal: ac.signal,
+          headers: { 'user-agent': 'DuckMap/0.3' },
+        })
+        if (!resp.ok) return void jsonError(res, 502, `Esri 矢量样式加载失败（HTTP ${resp.status}）`)
+        const parsed = await resp.json() as Record<string, unknown>
+        if (!parsed || typeof parsed !== 'object') return void jsonError(res, 502, 'Esri 矢量样式格式无效')
+        // 丢弃 visibility:none 的隐藏图层（约 579 层），降低 916 层样式在 MapLibre 中的解析/渲染负担。 / Drop hidden (visibility:none) layers (~579) to cut parse/render cost of the 916-layer style.
+        if (Array.isArray(parsed.layers)) {
+          parsed.layers = parsed.layers.filter((layer) => {
+            if (!layer || typeof layer !== 'object') return false
+            const layout = (layer as Record<string, unknown>).layout
+            return !(layout && typeof layout === 'object' && (layout as Record<string, unknown>).visibility === 'none')
+          })
+        }
+        const rewritten = resolveRelativeStyleUrls(parsed, ESRI_VECTOR_STYLE)
+        await inlineEsriTileJson(rewritten)
+        esriVectorStyleCache = { at: Date.now(), data: rewritten }
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    if (res.headersSent || res.writableEnded) return
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'public, max-age=300',
+    })
+    res.end(JSON.stringify(esriVectorStyleCache.data))
+  } catch (err) {
+    const msg = err instanceof Error && err.name === 'AbortError'
+      ? '连接 Esri 样式服务超时'
+      : (err instanceof Error ? err.message : 'Esri 矢量样式加载失败')
+    jsonError(res, 502, msg)
+  }
 }
 
 export const handleBasemapSchemesGet: RouteHandler = async (_req, res, _url, _pathname, _sessionId, _state, api) => {

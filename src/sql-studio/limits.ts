@@ -1,6 +1,6 @@
 /**
- * SQL Studio 常量与限制（host 侧；与客户端约定共享的部分以纯数字/字符串导出）。
- * SQL Studio limits & constants (host side; shared contract values exported as plain numbers/strings).
+ * SQL Console 常量与限制（host 侧；与客户端约定共享的部分以纯数字/字符串导出）。
+ * SQL Console limits & constants (host side; shared contract values exported as plain numbers/strings).
  */
 
 /** 单查询默认超时（ms）。 / Default per-query timeout (ms). */
@@ -19,6 +19,10 @@ export const STUDIO_MAX_SQL_BYTES = 200_000
 export const STUDIO_MAX_SYNC_LAYER_FEATURES = 100_000
 /** 外部文件挂载数量上限。 / Max external mounts per session. */
 export const STUDIO_MAX_MOUNTS = 30
+
+/** 附加只读数据库数量上限 / 每个数据库展示表数量上限。 / Max attached read-only databases and listed tables per database. */
+export const STUDIO_MAX_ATTACHED_DATABASES = 10
+export const STUDIO_MAX_ATTACHED_TABLES = 200
 /** Excel 文件大小 / 行数上限。 / Excel file size & row caps. */
 export const STUDIO_MAX_XLSX_BYTES = 64 * 1024 * 1024
 export const STUDIO_MAX_XLSX_ROWS = 500_000
@@ -69,4 +73,4 @@ export const STUDIO_MAX_FILE_WRITE_BODY_BYTES = 8 * 1024 * 1024
 export const STUDIO_MAX_FILES_STAT = 200
 export const STUDIO_FILES_DISCOVERY_DEPTH = 4
 export const STUDIO_FILES_LIST_LIMIT = 2_000
-/** SQL Studio HTTP 路由错误码 → HTTP 状态映射在 routes-sqlstudio.ts。 / Error code -> HTTP status mapping lives in routes-sqlstudio.ts. */
+/** SQL Console HTTP 路由错误码 → HTTP 状态映射在 routes-sqlstudio.ts。 / Error code -> HTTP status mapping lives in routes-sqlstudio.ts. */

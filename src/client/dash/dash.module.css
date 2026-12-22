@@ -1,9 +1,119 @@
+/* ============ DuckMap 看板 / Markdown 双套主题色板（默认深色 / html[data-duckmap-theme="light"] 浅色） ============ */
+
+:global(:root) {
+  --dm-dash-color-scheme: dark;
+  --dm-dash-surface: #1b202c;
+  --dm-dash-surface-subtle: #161b25;
+  --dm-dash-surface-subtle-96: rgba(22, 27, 37, 0.96);
+  --dm-dash-surface-muted: #232938;
+  --dm-dash-tint-07: rgba(255, 255, 255, 0.07);
+  --dm-dash-pre-bg: #0d1118;
+  --dm-dash-pre-text: #e2e8f0;
+  --dm-dash-stripe-bg: repeating-linear-gradient(135deg, #1a202c, #1a202c 8px, #212838 8px, #212838 16px);
+
+  --dm-dash-border-subtle: rgba(255, 255, 255, 0.07);
+  --dm-dash-border: rgba(255, 255, 255, 0.10);
+  --dm-dash-border-med: rgba(255, 255, 255, 0.14);
+  --dm-dash-quote-border: #475569;
+
+  --dm-dash-text-strong: #f8fafc;
+  --dm-dash-text-primary: #e2e8f0;
+  --dm-dash-text-secondary: #cbd5e1;
+  --dm-dash-text-body: #a8b6ca;
+  --dm-dash-text-muted: #8b9bb4;
+  --dm-dash-text-dim: #64748b;
+  --dm-dash-text-on-accent: #ffffff;
+
+  --dm-dash-accent: #0a84ff;
+  --dm-dash-accent-text: #60a5fa;
+  --dm-dash-accent-link: #60a5fa;
+  --dm-dash-accent-soft: rgba(10, 132, 255, 0.16);
+  --dm-dash-accent-bg-10: rgba(10, 132, 255, 0.16);
+  --dm-dash-accent-border-15: rgba(96, 165, 250, 0.22);
+  --dm-dash-accent-border-30: rgba(96, 165, 250, 0.35);
+  --dm-dash-accent-border-40: rgba(96, 165, 250, 0.45);
+  --dm-dash-accent-border-55: rgba(96, 165, 250, 0.62);
+  --dm-dash-focus-ring: 0 0 0 2px rgba(10, 132, 255, 0.28);
+
+  --dm-dash-danger-bg: rgba(239, 68, 68, 0.15);
+  --dm-dash-danger-bg-hover: rgba(239, 68, 68, 0.24);
+  --dm-dash-danger-border: rgba(248, 113, 113, 0.34);
+  --dm-dash-danger-text: #fecaca;
+  --dm-dash-danger-text-bright: #f87171;
+
+  --dm-dash-warn-bg: rgba(245, 158, 11, 0.15);
+  --dm-dash-warn-bg-strong: rgba(245, 158, 11, 0.22);
+  --dm-dash-warn-border: rgba(251, 191, 36, 0.32);
+  --dm-dash-warn-text: #fcd34d;
+
+  --dm-dash-chart-grid: rgba(255, 255, 255, 0.10);
+  --dm-dash-chart-grid-sub: rgba(255, 255, 255, 0.06);
+  --dm-dash-chart-axis: rgba(255, 255, 255, 0.28);
+  --dm-dash-chart-label: #94a3b8;
+  --dm-dash-chart-legend: #cbd5e1;
+  --dm-dash-chart-pie-stroke: #1b202c;
+}
+
+:global(:root[data-duckmap-theme="light"]) {
+  --dm-dash-color-scheme: light;
+  --dm-dash-surface: #ffffff;
+  --dm-dash-surface-subtle: #f8fafc;
+  --dm-dash-surface-subtle-96: rgba(248, 250, 252, 0.96);
+  --dm-dash-surface-muted: #f1f5f9;
+  --dm-dash-tint-07: rgba(15, 23, 42, 0.07);
+  --dm-dash-pre-bg: #0f172a;
+  --dm-dash-pre-text: #e2e8f0;
+  --dm-dash-stripe-bg: repeating-linear-gradient(135deg, #f8fafc, #f8fafc 8px, #f1f5f9 8px, #f1f5f9 16px);
+
+  --dm-dash-border-subtle: rgba(15, 23, 42, 0.07);
+  --dm-dash-border: rgba(15, 23, 42, 0.10);
+  --dm-dash-border-med: rgba(15, 23, 42, 0.14);
+  --dm-dash-quote-border: #cbd5e1;
+
+  --dm-dash-text-strong: #0f172a;
+  --dm-dash-text-primary: #1e293b;
+  --dm-dash-text-secondary: #334155;
+  --dm-dash-text-body: #475569;
+  --dm-dash-text-muted: #64748b;
+  --dm-dash-text-dim: #94a3b8;
+  --dm-dash-text-on-accent: #ffffff;
+
+  --dm-dash-accent: #2563eb;
+  --dm-dash-accent-text: #1d4ed8;
+  --dm-dash-accent-link: #2563eb;
+  --dm-dash-accent-soft: #eff6ff;
+  --dm-dash-accent-bg-10: rgba(37, 99, 235, 0.1);
+  --dm-dash-accent-border-15: rgba(37, 99, 235, 0.15);
+  --dm-dash-accent-border-30: rgba(37, 99, 235, 0.3);
+  --dm-dash-accent-border-40: rgba(37, 99, 235, 0.4);
+  --dm-dash-accent-border-55: rgba(37, 99, 235, 0.55);
+  --dm-dash-focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.1);
+
+  --dm-dash-danger-bg: #fef2f2;
+  --dm-dash-danger-bg-hover: #fee2e2;
+  --dm-dash-danger-border: rgba(220, 38, 38, 0.22);
+  --dm-dash-danger-text: #991b1b;
+  --dm-dash-danger-text-bright: #b91c1c;
+
+  --dm-dash-warn-bg: #fffbeb;
+  --dm-dash-warn-bg-strong: #fef3c7;
+  --dm-dash-warn-border: rgba(217, 119, 6, 0.22);
+  --dm-dash-warn-text: #92400e;
+
+  --dm-dash-chart-grid: #e2e8f0;
+  --dm-dash-chart-grid-sub: #f1f5f9;
+  --dm-dash-chart-axis: #cbd5e1;
+  --dm-dash-chart-label: #64748b;
+  --dm-dash-chart-legend: #334155;
+  --dm-dash-chart-pie-stroke: #ffffff;
+}
+
 /* 看板停靠面板 / 卡片网格 / Markdown 共享样式（dash chunk 不含编辑器相关选择器）。 */
 
 .miniBtn {
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  background: #ffffff;
-  color: #334155;
+  border: 1px solid var(--dm-dash-border-med);
+  background: var(--dm-dash-surface);
+  color: var(--dm-dash-text-secondary);
   border-radius: 5px;
   padding: 1px 5px;
   font-size: 10.5px;
@@ -12,9 +122,9 @@
 }
 
 .miniBtn:hover {
-  background: #eff6ff;
-  border-color: rgba(37, 99, 235, 0.4);
-  color: #1d4ed8;
+  background: var(--dm-dash-accent-soft);
+  border-color: var(--dm-dash-accent-border-40);
+  color: var(--dm-dash-accent-text);
 }
 
 .miniBtn:disabled {
@@ -30,7 +140,7 @@
 .mdView {
   font-size: 12.5px;
   line-height: 1.6;
-  color: #1f2937;
+  color: var(--dm-dash-text-primary);
   word-break: break-word;
 }
 
@@ -55,12 +165,12 @@
   margin: 8px 0 4px;
   font-weight: 700;
   line-height: 1.35;
-  color: #0f172a;
+  color: var(--dm-dash-text-strong);
 }
 
 .mdH1 {
   font-size: 18px;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  border-bottom: 1px solid var(--dm-dash-border);
   padding-bottom: 3px;
 }
 
@@ -68,12 +178,12 @@
 .mdH3 { font-size: 13.5px; }
 .mdH4 { font-size: 12.5px; }
 .mdH5,
-.mdH6 { font-size: 12px; color: #475569; }
+.mdH6 { font-size: 12px; color: var(--dm-dash-text-body); }
 
 .mdCode {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  background: rgba(15, 23, 42, 0.07);
+  background: var(--dm-dash-tint-07);
   padding: 0 3px;
   border-radius: 3px;
 }
@@ -81,8 +191,8 @@
 .mdPre {
   margin: 0 0 6px;
   padding: 8px 10px;
-  background: #0f172a;
-  color: #e2e8f0;
+  background: var(--dm-dash-pre-bg);
+  color: var(--dm-dash-pre-text);
   border-radius: 6px;
   overflow: auto;
   font-size: 11.5px;
@@ -99,8 +209,8 @@
 .mdQuote {
   margin: 0 0 6px;
   padding: 2px 0 2px 10px;
-  border-left: 3px solid #cbd5e1;
-  color: #475569;
+  border-left: 3px solid var(--dm-dash-quote-border);
+  color: var(--dm-dash-text-body);
 }
 
 .mdList {
@@ -124,19 +234,19 @@
 
 .mdTable th,
 .mdTable td {
-  border: 1px solid rgba(15, 23, 42, 0.14);
+  border: 1px solid var(--dm-dash-border-med);
   padding: 3px 7px;
   text-align: left;
   vertical-align: top;
 }
 
 .mdTable th {
-  background: #f1f5f9;
+  background: var(--dm-dash-surface-muted);
   font-weight: 600;
 }
 
 .mdLink {
-  color: #2563eb;
+  color: var(--dm-dash-accent-link);
   text-decoration: underline;
   word-break: break-all;
 }
@@ -152,15 +262,15 @@
   display: inline-block;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #fffbeb;
-  color: #92400e;
+  background: var(--dm-dash-warn-bg);
+  color: var(--dm-dash-warn-text);
   font-size: 11px;
-  border: 1px solid rgba(217, 119, 6, 0.22);
+  border: 1px solid var(--dm-dash-warn-border);
 }
 
 .mdHr {
   border: none;
-  border-top: 1px solid rgba(15, 23, 42, 0.14);
+  border-top: 1px solid var(--dm-dash-border-med);
   margin: 8px 0;
 }
 
@@ -175,9 +285,9 @@
 .chartEmpty {
   padding: 20px 8px;
   text-align: center;
-  color: #94a3b8;
+  color: var(--dm-dash-text-dim);
   font-size: 11.5px;
-  background: #f8fafc;
+  background: var(--dm-dash-surface-subtle);
   border-radius: 6px;
 }
 
@@ -194,8 +304,8 @@
 .dashGridCompact { gap: 6px; padding: 6px; }
 
 .dashCard {
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: var(--dm-dash-surface);
+  border: 1px solid var(--dm-dash-border);
   border-radius: 8px;
   padding: 9px 10px;
   display: flex;
@@ -207,8 +317,8 @@
 }
 
 .dashCardSelected {
-  border-color: rgba(37, 99, 235, 0.55);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+  border-color: var(--dm-dash-accent-border-55);
+  box-shadow: var(--dm-dash-focus-ring);
 }
 
 .dashCardCompact { padding: 7px 8px; gap: 4px; }
@@ -219,8 +329,8 @@
 }
 
 .dashVariantCallout {
-  background: #eff6ff;
-  border-color: rgba(37, 99, 235, 0.3);
+  background: var(--dm-dash-accent-soft);
+  border-color: var(--dm-dash-accent-border-30);
   border-style: solid;
 }
 
@@ -244,7 +354,7 @@
   margin: 0;
   font-size: 12px;
   font-weight: 700;
-  color: #334155;
+  color: var(--dm-dash-text-secondary);
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -264,16 +374,16 @@
   display: inline-block;
   padding: 1px 5px;
   border-radius: 999px;
-  background: rgba(37, 99, 235, 0.1);
-  color: #1d4ed8;
+  background: var(--dm-dash-accent-bg-10);
+  color: var(--dm-dash-accent-text);
   font-size: 9.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .dashBadgeSnapshot {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--dm-dash-warn-bg-strong);
+  color: var(--dm-dash-warn-text);
 }
 
 .dashCardActions {
@@ -287,7 +397,7 @@
 .dashCardBtn {
   border: none;
   background: transparent;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
   border-radius: 4px;
   padding: 2px 4px;
   font-size: 11.5px;
@@ -296,13 +406,13 @@
 }
 
 .dashCardBtn:hover {
-  background: rgba(15, 23, 42, 0.07);
-  color: #1d4ed8;
+  background: var(--dm-dash-tint-07);
+  color: var(--dm-dash-accent-text);
 }
 
 .dashCardBtnDanger:hover {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--dm-dash-danger-bg-hover);
+  color: var(--dm-dash-danger-text-bright);
 }
 
 .dashKpiBody {
@@ -317,7 +427,7 @@
   font-size: 26px;
   font-weight: 700;
   line-height: 1.15;
-  color: #0f172a;
+  color: var(--dm-dash-text-strong);
   overflow-wrap: anywhere;
 }
 
@@ -325,7 +435,7 @@
 
 .dashKpiSub {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -342,7 +452,7 @@
 
 .dashTableWrap {
   overflow: auto;
-  border: 1px solid rgba(15, 23, 42, 0.08);
+  border: 1px solid var(--dm-dash-border-subtle);
   border-radius: 6px;
   max-width: 100%;
 }
@@ -355,7 +465,7 @@
 
 .dashTable th,
 .dashTable td {
-  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+  border-bottom: 1px solid var(--dm-dash-border-subtle);
   padding: 3px 6px;
   text-align: left;
   white-space: nowrap;
@@ -365,19 +475,19 @@
 }
 
 .dashTable th {
-  background: #f8fafc;
+  background: var(--dm-dash-surface-subtle);
   font-weight: 600;
-  color: #475569;
+  color: var(--dm-dash-text-body);
   position: sticky;
   top: 0;
   z-index: 1;
 }
 
 .dashTableRowClickable { cursor: pointer; }
-.dashTableRowClickable:hover { background: #eff6ff; }
+.dashTableRowClickable:hover { background: var(--dm-dash-accent-soft); }
 
 .dashTableCellNull {
-  color: #94a3b8;
+  color: var(--dm-dash-text-dim);
   font-style: italic;
 }
 
@@ -386,7 +496,7 @@
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
 }
 
 .dashPager {
@@ -403,9 +513,9 @@
   flex-wrap: wrap;
   padding: 6px 8px;
   border-radius: 6px;
-  background: #fef2f2;
-  border: 1px solid rgba(220, 38, 38, 0.22);
-  color: #991b1b;
+  background: var(--dm-dash-danger-bg);
+  border: 1px solid var(--dm-dash-danger-border);
+  color: var(--dm-dash-danger-text);
   font-size: 11.5px;
   line-height: 1.45;
   word-break: break-word;
@@ -414,15 +524,15 @@
 .dashUnrefreshed {
   padding: 14px 8px;
   text-align: center;
-  color: #94a3b8;
+  color: var(--dm-dash-text-dim);
   font-size: 11.5px;
-  background: repeating-linear-gradient(135deg, #f8fafc, #f8fafc 8px, #f1f5f9 8px, #f1f5f9 16px);
+  background: var(--dm-dash-stripe-bg);
   border-radius: 6px;
 }
 
 .dashCardFootNote {
   font-size: 10px;
-  color: #92400e;
+  color: var(--dm-dash-warn-text);
   text-align: right;
 }
 
@@ -438,7 +548,7 @@
 .dashEmpty {
   padding: 30px 16px;
   text-align: center;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -446,11 +556,13 @@
 /* 停靠面板看板容器 */
 .dashPaneRoot {
   display: flex;
+  color-scheme: var(--dm-dash-color-scheme);
+  color: var(--dm-dash-text-primary);
   flex-direction: column;
   width: 100%;
   min-height: 0;
   overflow: hidden;
-  background: #f8fafc;
+  background: var(--dm-dash-surface-subtle);
 }
 
 .dashPaneToolbar {
@@ -459,15 +571,15 @@
   gap: 5px;
   flex-wrap: wrap;
   padding: 4px 8px;
-  background: rgba(248, 250, 252, 0.96);
-  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  background: var(--dm-dash-surface-subtle-96);
+  border-bottom: 1px solid var(--dm-dash-border);
   flex: 0 0 auto;
 }
 
 .dashPaneTitle {
   font-size: 12px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--dm-dash-text-primary);
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -476,14 +588,14 @@
 
 .dashPaneUpdated {
   font-size: 10.5px;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
   white-space: nowrap;
 }
 
 .dashPaneBtn {
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  background: #ffffff;
-  color: #334155;
+  border: 1px solid var(--dm-dash-border-med);
+  background: var(--dm-dash-surface);
+  color: var(--dm-dash-text-secondary);
   border-radius: 6px;
   padding: 2px 7px;
   font-size: 11px;
@@ -492,9 +604,9 @@
 }
 
 .dashPaneBtn:hover {
-  background: #eff6ff;
-  border-color: rgba(37, 99, 235, 0.4);
-  color: #1d4ed8;
+  background: var(--dm-dash-accent-soft);
+  border-color: var(--dm-dash-accent-border-40);
+  color: var(--dm-dash-accent-text);
 }
 
 .dashPaneBtn:disabled {
@@ -503,9 +615,9 @@
 }
 
 .dashPaneBtnActive {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #ffffff;
+  background: var(--dm-dash-accent);
+  border-color: var(--dm-dash-accent-link);
+  color: var(--dm-dash-text-on-accent);
 }
 
 .dashPaneBody {
@@ -521,7 +633,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  background: #f8fafc;
+  background: var(--dm-dash-surface-subtle);
   overflow: hidden;
 }
 
@@ -529,9 +641,9 @@
   margin: 6px 8px 0;
   padding: 5px 8px;
   border-radius: 6px;
-  background: #fffbeb;
-  border: 1px solid rgba(217, 119, 6, 0.22);
-  color: #92400e;
+  background: var(--dm-dash-warn-bg);
+  border: 1px solid var(--dm-dash-warn-border);
+  color: var(--dm-dash-warn-text);
   font-size: 11.5px;
   line-height: 1.45;
 }
@@ -539,9 +651,9 @@
 .dashPaneNotice {
   padding: 4px 10px;
   font-size: 11px;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border-top: 1px solid rgba(37, 99, 235, 0.15);
+  color: var(--dm-dash-accent-text);
+  background: var(--dm-dash-accent-soft);
+  border-top: 1px solid var(--dm-dash-accent-border-15);
   flex: 0 0 auto;
 }
 
@@ -549,8 +661,8 @@
   max-width: 520px;
   margin: 24px auto;
   padding: 16px;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: var(--dm-dash-surface);
+  border: 1px solid var(--dm-dash-border);
   border-radius: 10px;
   display: flex;
   flex-direction: column;
@@ -562,12 +674,12 @@
 .dashStateTitle {
   font-size: 13px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--dm-dash-text-primary);
 }
 
 .dashStateDesc {
   font-size: 12px;
-  color: #64748b;
+  color: var(--dm-dash-text-muted);
   line-height: 1.5;
   word-break: break-word;
 }
@@ -584,7 +696,7 @@
   padding-left: 18px;
   text-align: left;
   font-size: 11.5px;
-  color: #991b1b;
+  color: var(--dm-dash-danger-text);
   line-height: 1.5;
   max-height: 180px;
   overflow: auto;

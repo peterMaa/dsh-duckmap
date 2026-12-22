@@ -1,6 +1,6 @@
 /**
- * SQL Studio 统一业务错误（携带 HTTP 状态与错误码）。
- * Unified SQL Studio business error carrying an HTTP status and an error code.
+ * SQL Console 统一业务错误（携带 HTTP 状态与错误码）。
+ * Unified SQL Console business error carrying an HTTP status and an error code.
  */
 export class StudioError extends Error {
   readonly code: string

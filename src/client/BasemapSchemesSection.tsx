@@ -248,11 +248,26 @@ export function BasemapSchemesSection({
 
   const providerLabel = (p: CatalogMapService['provider']): string => (
     p === 'amap' ? t('onlineSvc.provAmap')
-      : p === 'tianditu' ? t('onlineSvc.provTianditu')
-        : p === 'esri' ? t('onlineSvc.provEsri')
-          : p === 'openfreemap' ? 'OSM'
-            : t('onlineSvc.provCustom')
+      : p === 'carto' ? t('onlineSvc.provCarto')
+        : p === 'tianditu' ? t('onlineSvc.provTianditu')
+          : p === 'esri' ? t('onlineSvc.provEsri')
+            : p === 'openstreetmap' ? t('onlineSvc.provOpenstreetmap')
+              : p === 'openfreemap' ? 'OSM'
+                : t('onlineSvc.provCustom')
   )
+
+  /** 服务目录按发布源英文名 + 服务英文名排序。 / Catalog sorted by provider English name, then service English name. */
+  const catalogSorted = useMemo(() => {
+    const providerEn: Record<string, string> = {
+      amap: 'Amap', carto: 'CartoDB', custom: 'Custom', esri: 'Esri',
+      openfreemap: 'OpenFreeMap', openstreetmap: 'OpenStreetMap', tianditu: 'Tianditu',
+    }
+    return [...catalog].sort((a, b) => {
+      const p = (providerEn[a.provider] ?? a.provider).localeCompare(providerEn[b.provider] ?? b.provider, 'en')
+      if (p !== 0) return p
+      return (a.nameEn ?? a.name).localeCompare(b.nameEn ?? b.name, 'en')
+    })
+  }, [catalog])
 
   return (
     <div className={styles.settingsSubsection}>
@@ -382,10 +397,10 @@ export function BasemapSchemesSection({
             <div className={styles.schemeCol}>
               <div className={styles.schemeColHead}>
                 <span>{t('scheme.availableTitle')}</span>
-                <span className={styles.schemeColCount}>{catalog.length}</span>
+                <span className={styles.schemeColCount}>{catalogSorted.length}</span>
               </div>
               <div className={styles.schemeList}>
-                {catalog.map((svc) => {
+                {catalogSorted.map((svc) => {
                   const inScheme = draftIds.includes(svc.id)
                   const full = draftIds.length >= MAX_SCHEME_SERVICES
                   const disabled = isReadonly || inScheme || full

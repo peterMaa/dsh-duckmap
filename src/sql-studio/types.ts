@@ -1,6 +1,6 @@
 /**
- * SQL Studio 服务端内部类型与 HTTP 契约镜像。
- * SQL Studio host-side internal types and HTTP contract mirrors.
+ * SQL Console 服务端内部类型与 HTTP 契约镜像。
+ * SQL Console host-side internal types and HTTP contract mirrors.
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { ResolvedWorkDir } from '../host-workdir.js'
@@ -147,6 +147,51 @@ export interface CatalogExternalItem {
   warnings?: string[]
 }
 
+export interface CatalogAttachedTable {
+  name: string
+  schema: string
+  sqlName: string
+  columns: ColumnMeta[]
+  spatial: boolean
+}
+
+export interface CatalogAttachedDatabase {
+  id: string
+  alias: string
+  name: string
+  kind: 'duckdb' | 'sqlite'
+  filePath: string
+  readOnly: true
+  status: 'ready' | 'error'
+  error?: string
+  tables: CatalogAttachedTable[]
+  createdAt: number
+  persisted?: boolean
+}
+
+export interface StudioAttachedDatabaseEntry {
+  id: string
+  alias: string
+  name: string
+  kind: 'duckdb' | 'sqlite'
+  filePath: string
+  realPath: string
+  readOnly: true
+  status: 'ready' | 'error'
+  error?: string
+  tables: CatalogAttachedTable[]
+  createdAt: number
+}
+
+export interface StudioSaveDatabaseResult {
+  path: string
+  tableCount: number
+  viewCount: number
+  bytes: number
+  elapsedMs: number
+  warnings?: string[]
+}
+
 export interface MemoryObjectItem {
   name: string
   kind: 'table' | 'view'
@@ -173,6 +218,7 @@ export interface StudioCatalog {
   layers: CatalogLayerItem[]
   services: CatalogServiceItem[]
   external: CatalogExternalItem[]
+  databases?: CatalogAttachedDatabase[]
   memory: {
     stats: { memoryUsage?: string; memoryLimit?: string; tableCount: number; viewCount: number; internalCount: number }
     tables: MemoryObjectItem[]
@@ -286,6 +332,8 @@ export interface StudioSession {
   tmpDir: string
   layerViews: Map<string, StudioLayerView>
   mounts: Map<string, StudioMountEntry>
+  databases: Map<string, StudioAttachedDatabaseEntry>
+  databasesRestoredFor?: string
   services: Map<string, SqlOnlineService>
   serviceSeq: number
   mountSeq: number
@@ -368,6 +416,8 @@ export interface SqlStudioHostDeps {
   now?: () => number
   /** 临时目录根（默认 os.tmpdir()/dsh-duckmap-duckdb/sql-studio）。 / Temp directory root. */
   tmpRoot?: string
+  /** 附加数据库持久化文件；缺省时不持久化。 / Persisted attached-database registry file; persistence disabled when omitted. */
+  databasesFile?: string
   /** 查询超时。 / Query timeout. */
   queryTimeoutMs?: number
   /** 结果字节预算。 / Result byte budget. */
@@ -379,6 +429,8 @@ export interface SqlStudioHostDeps {
 export interface StudioGuardContext {
   /** 本会话允许引用的关系名（sqlName，大小写不敏感）。 / Allowed relation names for this session (case-insensitive). */
   allowedRelations: Iterable<string>
+  /** 已附加只读数据库白名单：catalog(小写) → schema(小写) → 表名(小写) 列表。 / Attached read-only database whitelist. */
+  allowedDatabases?: Record<string, Record<string, string[]>>
   /** 允许读取的文件根目录（realpath 后用于子树包含判断）。 / Allowed file roots (realpath'd subtree containment). */
   allowedPathRoots?: string[]
   /** 允许精确读取的文件绝对路径（realpath 后精确匹配）。 / Allowed exact file paths (realpath'd exact match). */

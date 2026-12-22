@@ -1,5 +1,5 @@
 /**
- * SQL Studio 文档工作文件服务（.sql / .nb / .dash）：
+ * SQL Console 文档工作文件服务（.sql / .nb / .dash）：
  * - 严格工作区边界（workspaceOnly + realpath + 逐段 lstat 拒绝符号链接逃逸 + 拒绝隐藏段/.dsh/node_modules）
  * - 扩展名白名单、按类型大小上限、schema 校验
  * - O_EXCL 临时文件 + rename 原子写、进程内按路径互斥锁、expectedMtimeMs/expectedHash 乐观锁

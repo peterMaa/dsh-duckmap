@@ -171,7 +171,7 @@ export function OverviewPanel({
                     <div className={styles.overviewBarTrack}>
                       <div
                         className={styles.overviewBarFill}
-                        style={{ width: `${nullPct}%`, background: nullPct > 50 ? '#dc2626' : nullPct > 0 ? '#f59e0b' : '#e2e8f0' }}
+                        style={{ width: `${nullPct}%`, background: nullPct > 50 ? '#dc2626' : nullPct > 0 ? '#f59e0b' : 'var(--st-border-strong, #e2e8f0)' }}
                       />
                     </div>
                     <span>{r.nullPct === null ? '—' : `${nullPct.toFixed(1)}%`}</span>

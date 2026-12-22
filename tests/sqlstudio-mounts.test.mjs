@@ -409,7 +409,7 @@ test('DuckDB 只读 ATTACH：共享别名 ext_<hash> 引用计数、移除/销�
   }
 })
 
-test('ext_* 隐藏别名隔离：SQL Studio 守卫与 postgis.validateSql 均拒绝访问', async () => {
+test('ext_* 隐藏别名隔离：SQL Console 守卫与 postgis.validateSql 均拒绝访问', async () => {
   const mgr = makeManager()
   try {
     await mgr.mountsAdd('ext-guard', { path: 'cities.duckdb' })

@@ -1,6 +1,6 @@
 /**
- * SQL Studio HTTP 客户端：统一附加 session 参数、解析错误码与消息。
- * SQL Studio HTTP client: attaches session parameter and normalizes error codes/messages.
+ * SQL Console HTTP 客户端：统一附加 session 参数、解析错误码与消息。
+ * SQL Console HTTP client: attaches session parameter and normalizes error codes/messages.
  */
 import { sessionUrl } from '../sessionUrl.js'
 import type {
@@ -135,6 +135,15 @@ export const studioApi = {
     request<{ ok: boolean }>(sessionId, '/mounts/remove', { method: 'POST', body: { mountId } }),
   mountsRefresh: (sessionId: string | undefined, mountId: string) =>
     request<{ ok: boolean; mount: CatalogExternalItem }>(sessionId, '/mounts/refresh', { method: 'POST', body: { mountId } }),
+
+  databasesAttach: (sessionId: string | undefined, body: { path: string; cwdHint?: string }) =>
+    request<import('./types.js').AttachDatabaseResponse>(sessionId, '/databases/attach', { method: 'POST', body }),
+  databasesDetach: (sessionId: string | undefined, alias: string) =>
+    request<{ ok: boolean; databases: import('./types.js').CatalogAttachedDatabase[] }>(sessionId, '/databases/detach', { method: 'POST', body: { alias } }),
+  databasesRefresh: (sessionId: string | undefined, alias: string) =>
+    request<import('./types.js').AttachDatabaseResponse>(sessionId, '/databases/refresh', { method: 'POST', body: { alias } }),
+  saveDatabase: (sessionId: string | undefined, body: { path: string; overwrite?: boolean; cwdHint?: string }) =>
+    request<import('./types.js').SaveDatabaseResponse>(sessionId, '/databases/save', { method: 'POST', body }),
   servicesProbe: (sessionId: string | undefined, body: { url: string; kind?: string; version?: string }) =>
     request<ProbeResponse>(sessionId, '/services/probe', { method: 'POST', body }),
   servicesAdd: (

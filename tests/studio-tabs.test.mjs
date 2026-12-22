@@ -1,4 +1,4 @@
-// SQL Studio 多类型标签模型（tabs.ts）与会话标签缓存（session-store）：纯 reducer、脏标记、保存/冲突/重载与源码修复。 / Studio tabs reducer & session store tests.
+// SQL Console 多类型标签模型（tabs.ts）与会话标签缓存（session-store）：纯 reducer、脏标记、保存/冲突/重载与源码修复。 / Studio tabs reducer & session store tests.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {

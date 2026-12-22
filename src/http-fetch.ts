@@ -1,6 +1,6 @@
 /**
- * SSRF 防护的数据抓取层：供 `webgis_load_dataset` 与 SQL Studio 在线服务（WFS / OGC API Features / ArcGIS / WMS）使用。
- * SSRF-protected data fetching layer used by `webgis_load_dataset` and SQL Studio online services (WFS / OGC API Features / ArcGIS / WMS).
+ * SSRF 防护的数据抓取层：供 `webgis_load_dataset` 与 SQL Console 在线服务（WFS / OGC API Features / ArcGIS / WMS）使用。
+ * SSRF-protected data fetching layer used by `webgis_load_dataset` and SQL Console online services (WFS / OGC API Features / ArcGIS / WMS).
  *
  * 修复「任意 http(s) 地址可被读取」的 SSRF 面：
  * - 解析主机名并对**每个**解析出的 IP 做内网/回环/链路本地/保留地址黑名单，命中任一即拒绝；
@@ -16,7 +16,7 @@ import { isIP } from 'node:net'
 /** 重定向最大跳数（0 = 不跟随）。 / Maximum redirect hops (0 = do not follow redirects). */
 export const MAX_REDIRECTS = 3
 
-/** 带错误码的抓取异常（SQL Studio 路由据此映射 HTTP 状态 / 错误码）。 / Coded fetch error (mapped to HTTP status/codes by SQL Studio routes). */
+/** 带错误码的抓取异常（SQL Console 路由据此映射 HTTP 状态 / 错误码）。 / Coded fetch error (mapped to HTTP status/codes by SQL Console routes). */
 export class FetchDataError extends Error {
   readonly code: string
   readonly status?: number

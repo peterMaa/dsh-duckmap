@@ -16,7 +16,7 @@ import { postJsonReportingFailure } from './post-json.js'
 import { showFileEntryToast } from './file-entry.js'
 import { prefillComposerDraft } from './composer-prefill.js'
 import { parseViewportInput } from './viewport-input.js'
-import { AMAP_VEC_TILES, BASE_MAPS, baseMapAction, isGcj02Basemap, needsTiandituKey, type BaseMapCrs, type BaseMapDef } from '../basemaps.js'
+import { AMAP_VEC_TILES, BASE_MAPS, baseMapAction, isGcj02Basemap, needsCartoKey, needsTiandituKey, type BaseMapCrs, type BaseMapDef } from '../basemaps.js'
 import { gcj02ToWgs84, transformGeoJsonCoords, wgs84ToGcj02 } from '../crs-gcj02.js'
 import type { OverlayService } from '../webgis-services.js'
 import { BasemapSwitcher } from './BasemapSwitcher.js'
@@ -72,6 +72,8 @@ interface StateResponse {
   tiandituKey: string
   /** 设置页启用的天地图服务；决定切换器显示哪些条目。 / Tianditu services enabled on the settings page; determines which switcher entries are shown. */
   tiandituServices?: { vector: boolean; imagery: boolean }
+  /** CartoDB API Key（插件配置下发）；空串 = 未配置，切换器锁定 CartoDB 条目。 / CartoDB API key (from config); empty string = not configured, so CartoDB entries stay locked. */
+  cartoKey?: string
   /** 3D Tiles 密钥（Cesium Ion / Google 3D Tiles）。 */
   tile3dKeys?: Tile3DKeys
   /** 地图分屏 HTML iframe 窗格列表与单调版本号。 / Iframe pane list for map split view plus a monotonic version counter. */
@@ -102,6 +104,7 @@ interface StateResponse {
     labelUrl?: string
     crs?: BaseMapCrs
     tileSize?: number
+    attribution?: string
     source: 'client' | 'project'
   } | null
   /** 图层注册表摘要（无 geojson）：rev 变化时按 id 拉全量渲染。 / Layer registry summary (without geojson): refetch full render data by id when rev changes. */
@@ -253,22 +256,23 @@ export function MapView({
   const [bottomOpenSeq, setBottomOpenSeq] = useState(0)
   const [exportFeaturesOpen, setExportFeaturesOpen] = useState(false)
   const [ExportFeaturesDialogComp, setExportFeaturesDialogComp] = useState<ComponentType<ExportFeaturesDialogProps> | null>(null)
-  /** SQL Studio 工作台：closed / half（地图下方半屏） / full（覆盖整个地图视图）。 / SQL Studio workbench mode. */
-  const [sqlStudioMode, setSqlStudioMode] = useState<'closed' | 'half' | 'full'>('closed')
+  /** SQL Console 工作台：closed / half（地图下方半屏） / full（覆盖整个地图视图） / minimized（收起为悬浮胶囊，保活不销毁）。 / SQL Console workbench mode. */
+  const [sqlStudioMode, setSqlStudioMode] = useState<'closed' | 'half' | 'full' | 'minimized'>('closed')
+  const sqlStudioLastModeRef = useRef<'half' | 'full'>('half')
   /** sqlstudio 懒 chunk 加载完成的工作台组件（打开时才拉取编辑器等代码）。 / Workbench component loaded from the sqlstudio lazy chunk on demand. */
   const [SqlStudioComp, setSqlStudioComp] = useState<ComponentType<SqlStudioProps> | null>(null)
   const [sqlStudioHeight, setSqlStudioHeight] = useState(360)
   const [sqlStudioInitialQuery, setSqlStudioInitialQuery] = useState<string | undefined>(undefined)
   const [sqlStudioFocus, setSqlStudioFocus] = useState<string | undefined>(undefined)
-  /** 外部（停靠面板「在 SQL Studio 编辑」等）请求 Studio 打开的文档与递增序号。 */
+  /** 外部（停靠面板「在 SQL Console 编辑」等）请求 Studio 打开的文档与递增序号。 */
   const [openDocRequest, setOpenDocRequest] = useState<StudioOpenDocRequest | null>(null)
   const openDocSeqRef = useRef(0)
   /** 高亮来源登记（多来源按 source 记录/清除；底图切换重建后恢复最后显示的要素）。 */
   const highlightBySourceRef = useRef<Map<string, FeatureCollection>>(new Map())
   const highlightSourceRef = useRef<string>('sql-studio')
-  /** WMS 点查拾取回调（激活时地图点击优先交给 SQL Studio）。 / WMS point-query pick callback (takes precedence over other map click handling while active). */
+  /** WMS 点查拾取回调（激活时地图点击优先交给 SQL Console）。 / WMS point-query pick callback (takes precedence over other map click handling while active). */
   const wmsPickRef = useRef<((payload: WmsPickPayload) => void) | null>(null)
-  /** 最近一次 SQL Studio 高亮（WGS84，底图样式重建后重挂）。 / Latest SQL Studio highlight (WGS84; re-applied after style rebuild). */
+  /** 最近一次 SQL Console 高亮（WGS84，底图样式重建后重挂）。 / Latest SQL Console highlight (WGS84; re-applied after style rebuild). */
   const sqlHighlightRef = useRef<FeatureCollection | null>(null)
   /** 立即触发一次 /webgis/state 轮询的钩子（导出新图层后秒级回显）。 / Hook to trigger a /webgis/state poll immediately (so newly exported layers appear within a second). */
   const pollNowRef = useRef<(() => Promise<void>) | null>(null)
@@ -552,7 +556,7 @@ export function MapView({
       try { fitToGeoJSON(m, displayed) } catch { /* 忽略 */ }
     }
   }
-  /** 注入 SQL Studio 的地图桥接：视口、高亮、WMS 点查拾取、状态刷新（GCJ-02 转换在此处理）。 / Bridge injected into SQL Studio (viewport, highlight, WMS pick, state refresh; GCJ-02 transforms live here). */
+  /** 注入 SQL Console 的地图桥接：视口、高亮、WMS 点查拾取、状态刷新（GCJ-02 转换在此处理）。 / Bridge injected into SQL Console (viewport, highlight, WMS pick, state refresh; GCJ-02 transforms live here). */
   const [sqlStudioBridge] = useState<SqlStudioBridge>(() => ({
     getViewport: () => {
       const m = mapRef.current
@@ -594,7 +598,11 @@ export function MapView({
     if (!keepDocRequest) setOpenDocRequest(null)
     setSqlStudioInitialQuery(opts?.sql)
     setSqlStudioFocus(opts?.focusSqlName)
-    setSqlStudioMode((prev) => (prev === 'closed' ? 'half' : prev))
+    setSqlStudioMode((prev) => {
+      if (prev === 'closed') return 'half'
+      if (prev === 'minimized') return sqlStudioLastModeRef.current
+      return prev
+    })
     if (!SqlStudioComp) {
       void ensure('sqlstudio')
         .then((m) => {
@@ -610,6 +618,15 @@ export function MapView({
   }
   const openSqlStudioRef = useRef<((opts?: { sql?: string; focusSqlName?: string }, keepDocRequest?: boolean) => void) | null>(null)
   openSqlStudioRef.current = openSqlStudio
+  const minimizeSqlStudio = (): void => {
+    setSqlStudioMode((prev) => {
+      if (prev === 'half' || prev === 'full') sqlStudioLastModeRef.current = prev
+      return prev === 'closed' ? 'closed' : 'minimized'
+    })
+  }
+  const restoreSqlStudio = (): void => {
+    setSqlStudioMode(sqlStudioLastModeRef.current)
+  }
   const closeSqlStudio = (): void => {
     setSqlStudioMode('closed')
     setOpenDocRequest(null)
@@ -715,7 +732,10 @@ export function MapView({
   const stBaseTileUrlRef = useRef('')
   /** 天地图密钥（/webgis/state 下发）：底图切换填 {tk}、切换器决定天地图条目可用性。 / Tianditu key (pushed by /webgis/state): fills {tk} for basemap switching and determines Tianditu entry availability. */
   const stTiandituKeyRef = useRef('')
+  /** CartoDB API Key（/webgis/state 下发）：底图切换填 {cartoKey}、切换器决定 CartoDB 条目可用性。 / CartoDB API key (pushed by /webgis/state): fills {cartoKey} and gates CartoDB entries. */
+  const stCartoKeyRef = useRef('')
   const [tiandituKey, setTiandituKey] = useState('')
+  const [cartoKey, setCartoKey] = useState('')
   /** 设置页启用的天地图服务；与密钥一起从 state 同步。 / Tianditu services enabled on the settings page, synced from state together with the key. */
   const [tiandituServices, setTiandituServices] = useState<{ vector: boolean; imagery: boolean }>({ vector: true, imagery: true })
   /** 最新叠加服务清单（/webgis/services 轮询回填）。 / Latest overlay service list (filled by /webgis/services polling). */
@@ -919,7 +939,7 @@ export function MapView({
     //   空点击   → 落图钉标记关注点 + 记录 pick（供 AI 引用坐标） / empty click -> drop a pin marking the point of interest + record pick (for AI to reference the coordinate)
     // 截图红点 = 关注位置（点击处或图框中心），始终合成在截图里（与 DOM 图钉无关）。 / Screenshot red dot = focus location (click point or map-frame center), always composited into the screenshot (independent of DOM pins).
     map.on('click', (e) => {
-      // SQL Studio WMS 点查激活：本次点击只作为拾取点，不弹属性/不落图钉。 / SQL Studio WMS pick active: consume click as pick only.
+      // SQL Console WMS 点查激活：本次点击只作为拾取点，不弹属性/不落图钉。 / SQL Console WMS pick active: consume click as pick only.
       const wmsPick = wmsPickRef.current
       if (wmsPick) {
         wmsPickRef.current = null
@@ -1592,6 +1612,7 @@ export function MapView({
           ...(def.labelUrl ? { labelUrl: def.labelUrl } : {}),
           ...(def.crs ? { crs: def.crs } : {}),
           ...(def.tileSize ? { tileSize: def.tileSize } : {}),
+          ...(def.attribution ? { attribution: def.attribution } : {}),
         }),
       }).catch(() => {})
     }
@@ -1601,7 +1622,7 @@ export function MapView({
         const [ncLng, ncLat] = nextGcj ? wgs84ToGcj02(c.lng, c.lat) : gcj02ToWgs84(c.lng, c.lat)
         map.jumpTo({ center: [ncLng, ncLat] })
       }
-      await applyBaseMap(map, def, [stBaseTileUrlRef.current || AMAP_VEC_TILES], stTiandituKeyRef.current)
+      await applyBaseMap(map, def, [stBaseTileUrlRef.current || AMAP_VEC_TILES], stTiandituKeyRef.current, stCartoKeyRef.current)
       if (prevGcj !== nextGcj) {
         const dsFc = dataCache.current.dataset
         const dataSrc = map.getSource('data') as GeoJSONSource | undefined
@@ -1628,6 +1649,7 @@ export function MapView({
   const resolveProjectBasemapDef = (
     bm: NonNullable<StateResponse['basemap']>,
     tdtKey: string,
+    cartoKeyValue = '',
   ): BaseMapDef => {
     const builtin = BASE_MAPS.find((d) => d.id === bm.id)
     let target: BaseMapDef
@@ -1644,6 +1666,7 @@ export function MapView({
         ...(bm.labelUrl ? { labelUrl: bm.labelUrl } : {}),
         crs,
         tileSize: bm.tileSize ?? 256,
+        ...(bm.attribution ? { attribution: bm.attribution } : {}),
       }
     } else {
       target = BASE_MAPS[0]!
@@ -1654,6 +1677,16 @@ export function MapView({
         tRef.current('meta.lang') === 'en'
           ? 'Project basemap requires a Tianditu key; fell back to default basemap'
           : '工程底图为天地图，但未配置天地图密钥，已自动降级为默认底图',
+        5500,
+      )
+      return BASE_MAPS[0]!
+    }
+    if (needsCartoKey(target) && !cartoKeyValue) {
+      showFileEntryToast(
+        'fail',
+        tRef.current('meta.lang') === 'en'
+          ? 'Project basemap requires a CartoDB API Key; fell back to default basemap'
+          : '工程底图为 CartoDB，但未配置 CartoDB API Key，已自动降级为默认底图',
         5500,
       )
       return BASE_MAPS[0]!
@@ -2254,6 +2287,7 @@ export function MapView({
         stBaseTileUrlRef.current = st.baseTileUrl
         setHostBaseTileUrl((prev) => (prev === st.baseTileUrl ? prev : st.baseTileUrl))
         stTiandituKeyRef.current = st.tiandituKey ?? ''
+        stCartoKeyRef.current = st.cartoKey ?? ''
         // 状态没变 → 整轮跳过（图层同步/导航/捕获全由状态驱动，相同就没有可做的工作）。 / State unchanged -> skip the whole round (layer sync/navigation/capture are state-driven, so there is nothing to do).
         // 长时间挂机时每 1s 轮询只做一次 JSON 序列化比较，不再触发 syncLayers/重渲染/重复请求处理， / During long idle periods, each 1s poll does only one JSON serialization comparison, without syncLayers/rerender/repeated request handling,
         // 内存与 CPU 几乎零开销；SSE `sync` 消息只在状态真变化时才推，那时 fp 才会变。 / so memory and CPU cost is near zero; SSE `sync` messages are pushed only on real state changes, when the fingerprint changes.
@@ -2263,6 +2297,7 @@ export function MapView({
         const fp = JSON.stringify({
           b: st.baseTileUrl,
           tk: st.tiandituKey,
+          ck: st.cartoKey ?? '',
           ts: services,
           t3k: t3Keys,
           hp: st.htmlPanesSeq ?? 0,
@@ -2284,6 +2319,7 @@ export function MapView({
         }
         // 密钥 / 服务选择变更（插件配置改动）→ 切换器可用性重渲染。 / Key / service selection changed (plugin config edit) -> rerender switcher availability.
         setTiandituKey((prev) => (prev === stTiandituKeyRef.current ? prev : stTiandituKeyRef.current))
+        setCartoKey((prev) => (prev === stCartoKeyRef.current ? prev : stCartoKeyRef.current))
         setTiandituServices((prev) => (
           prev.vector === services.vector && prev.imagery === services.imagery ? prev : services
         ))
@@ -2297,7 +2333,9 @@ export function MapView({
           setSchemeInfo({ id: st.basemapScheme.id, maps: sMaps })
           const hasProjectBm = Boolean(st.basemap && st.basemap.source === 'project' && st.basemap.seq > lastProjectBasemapSeqRef.current)
           if (!hasProjectBm) {
-            const firstUsable = sMaps.find((m) => !needsTiandituKey(m) || Boolean(stTiandituKeyRef.current)) ?? sMaps[0]!
+            const firstUsable = sMaps.find((m) =>
+              (!needsTiandituKey(m) || Boolean(stTiandituKeyRef.current))
+              && (!needsCartoKey(m) || Boolean(stCartoKeyRef.current))) ?? sMaps[0]!
             if (firstUsable && firstUsable.id !== baseMapRef.current.id) {
               await applyBasemapDefRef.current(firstUsable, { syncToServer: false, compensateCamera: true })
             }
@@ -2307,7 +2345,7 @@ export function MapView({
         // 避免图层与镜头先按旧坐标系落位导致偏差。 / Avoid layers and camera landing in the old CRS first, which would cause an offset.
         if (st.basemap && st.basemap.source === 'project' && st.basemap.seq > lastProjectBasemapSeqRef.current) {
           lastProjectBasemapSeqRef.current = st.basemap.seq
-          const targetDef = resolveProjectBasemapDef(st.basemap, stTiandituKeyRef.current)
+          const targetDef = resolveProjectBasemapDef(st.basemap, stTiandituKeyRef.current, stCartoKeyRef.current)
           await applyBasemapDefRef.current(targetDef, { syncToServer: false, compensateCamera: false })
         }
         // 仅默认底图才跟随 host 的 baseTileUrl 换瓦片；用户选了别的底图（Esri 影像/矢量样式）不被顶掉。 / Only the default basemap follows host's baseTileUrl for tiles; a user-selected basemap (Esri imagery/vector style) is not overridden.
@@ -2520,6 +2558,7 @@ export function MapView({
           baseMap={baseMap}
           baseTileUrl={hostBaseTileUrl}
           tiandituKey={tiandituKey}
+          cartoKey={cartoKey}
           initialView={compareState.initialView}
           t={t}
           onEditSelection={() => setCompareModalOpen(true)}
@@ -2537,6 +2576,7 @@ export function MapView({
           maps={schemeInfo.maps}
           schemeId={schemeInfo.id}
           tiandituKey={tiandituKey}
+          cartoKey={cartoKey}
           tiandituServices={tiandituServices}
           defaultCustom={hostBaseTileUrl !== '' && !/autonavi\.com|amap\.com/i.test(hostBaseTileUrl)}
           onSwitch={async (def) => {
@@ -2693,6 +2733,16 @@ export function MapView({
           </span>
         </div>
       ))}
+      {!compareState && baseMap.attribution && (
+        <div
+          className={styles.mapAttribution}
+          style={bottomDrawerOpen ? { bottom: 248, transition: 'bottom 0.16s ease' } : { transition: 'bottom 0.16s ease' }}
+          data-map-attribution=""
+          title={baseMap.attribution}
+        >
+          {baseMap.attribution}
+        </div>
+      )}
       <LayerPanel
         layers={layers}
         layerGroups={layerGroups}
@@ -2828,8 +2878,34 @@ export function MapView({
           }}
         />
       )}
-      {!hasIframeDock && hasIframePanel && (
-        <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />
+      {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel)) && (
+        <div
+          className={`${styles.collapsedPillsStack}${
+            !hasIframeDock && hasIframePanel && iframeSnap.dock === 'bottom'
+              ? ` ${styles.collapsedPillsStackBottom}`
+              : ''
+          }`}
+        >
+          {sqlStudioMode === 'minimized' && (
+            <button
+              type="button"
+              className={`${styles.iframeCollapsedPill} ${styles.collapsedPillItem}`}
+              onClick={restoreSqlStudio}
+              title={t('studio.expandTip')}
+              data-studio-restore-pill=""
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+                <path d="M4 5.5v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5" />
+                <path d="M4 12v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V12" />
+              </svg>
+              <span>{t('studio.title')}</span>
+            </button>
+          )}
+          {!hasIframeDock && hasIframePanel && (
+            <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} inlinePill />
+          )}
+        </div>
       )}
       </div>
       {sqlStudioMode !== 'closed' && (
@@ -2837,7 +2913,8 @@ export function MapView({
           <SqlStudioComp
             sessionId={sessionId}
             t={t}
-            mode={sqlStudioMode}
+            mode={sqlStudioMode === 'full' ? 'full' : sqlStudioMode === 'half' ? 'half' : sqlStudioLastModeRef.current}
+            hidden={sqlStudioMode === 'minimized'}
             bridge={sqlStudioBridge}
             heightPx={sqlStudioHeight}
             onHeightChange={(px) => {
@@ -2845,21 +2922,26 @@ export function MapView({
               const max = Math.max(220, total - 150)
               setSqlStudioHeight(Math.max(200, Math.min(px, max)))
             }}
-            onToggleFull={() => setSqlStudioMode((m) => (m === 'full' ? 'half' : 'full'))}
+            onToggleFull={() => setSqlStudioMode((m) => {
+              const next = m === 'full' ? 'half' : 'full'
+              sqlStudioLastModeRef.current = next
+              return next
+            })}
+            onMinimize={minimizeSqlStudio}
             onClose={closeSqlStudio}
             initialQuery={sqlStudioInitialQuery}
             focusSqlName={sqlStudioFocus}
             openDocRequest={openDocRequest}
             sessionCwd={sessionCwd}
           />
-        ) : (
+        ) : sqlStudioMode !== 'minimized' ? (
           <div
             className={styles.sqlStudioLoading ?? ''}
             style={sqlStudioMode === 'full' ? undefined : { height: sqlStudioHeight }}
           >
             {t('studio.loading')}
           </div>
-        )
+        ) : null
       )}
       {hasIframeDock && (
         <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />

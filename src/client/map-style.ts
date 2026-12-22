@@ -13,12 +13,16 @@
  * MapLibre uses smart-diff (_diffStyle) for an existing style by default; diffing a small custom raster style into a large heterogeneous vector style such as Carto/OpenFreeMap builds the vector sources but **does not repaint layers** (tiles fetch and parse fine yet nothing shows except the gray background; reproduction page group B "new map" works because diff:false equals a full _updateStyle rebuild on the same path).
  * Vector styles are set by **URL string** (not a fetched style object): identical to "new map", letting MapLibre fetch internally and avoiding DSH page CSP restrictions on cross-origin fetch; glyphs are not overridden — vector basemaps ship their own Carto/OpenFreeMap font endpoints (demotiles fonts lack Noto Sans Regular used by data-layer cluster labels, so overriding would risk missing glyphs).
  */
-export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTiles: string[], tiandituKey = ''): Promise<void> {
+export function resolveRuntimeStyleUrl(url: string): string {
+  return url === ESRI_VECTOR_STYLE ? '/webgis/esri-vector-style' : url
+}
+
+export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTiles: string[], tiandituKey = '', cartoKey = ''): Promise<void> {
   const url = def.kind === 'raster' && !def.url ? (defaultTiles[0] ?? '') : def.url
   const filled: BaseMapDef = {
     ...def,
-    url: fillTiandituKey(url, tiandituKey),
-    ...(def.labelUrl ? { labelUrl: fillTiandituKey(def.labelUrl, tiandituKey) } : {}),
+    url: fillBasemapKeys(url, tiandituKey, cartoKey),
+    ...(def.labelUrl ? { labelUrl: fillBasemapKeys(def.labelUrl, tiandituKey, cartoKey) } : {}),
   }
   const action = baseMapAction(filled, map.getSource('base') != null, map.getSource('base-label') != null)
   if (action.kind === 'setTiles') {
@@ -30,7 +34,7 @@ export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTil
     map.setStyle(baseStyle([action.url], action.labelUrl ? [action.labelUrl] : undefined), { diff: false })
     return
   }
-  map.setStyle(action.url, { diff: false })
+  map.setStyle(resolveRuntimeStyleUrl(action.url), { diff: false })
 }
 
 /**
@@ -41,7 +45,8 @@ export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTil
  * Split out of MapView.tsx.
  */
 import type { LayerSpecification, Map as MapLibreMap, RasterTileSource, StyleSpecification } from 'maplibre-gl'
-import { baseMapAction, fillTiandituKey, type BaseMapDef } from '../basemaps.js'
+import { baseMapAction, fillBasemapKeys, type BaseMapDef } from '../basemaps.js'
+import { ESRI_VECTOR_STYLE } from '../map-services-catalog.js'
 import type { OverlayService } from '../webgis-services.js'
 
 export const EMPTY_COLLECTION = { type: 'FeatureCollection' as const, features: [] as never[] }

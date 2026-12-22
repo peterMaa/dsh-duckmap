@@ -1,9 +1,9 @@
 /**
  * CodeMirror 6 SQL 语言配置：语法高亮、括号匹配、多行/撤销、自动补全（Catalog 表/列 + DuckDB ST_*）。
- * 仅在 SQL Studio 懒 chunk 内引用，绝不被 shell 静态导入。
+ * 仅在 SQL Console 懒 chunk 内引用，绝不被 shell 静态导入。
  *
  * CodeMirror 6 SQL setup: syntax highlight, bracket matching, multiline/undo, autocompletion
- * (Catalog tables/columns + DuckDB ST_* functions). Imported only by the lazy SQL Studio chunk.
+ * (Catalog tables/columns + DuckDB ST_* functions). Imported only by the lazy SQL Console chunk.
  */
 import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import {
@@ -74,36 +74,36 @@ export const SQL_KEYWORDS: string[] = [
 ]
 
 const highlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: '#1d4ed8', fontWeight: '600' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#047857' },
-  { tag: [tags.number, tags.bool, tags.null], color: '#b45309' },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: '#6b7280', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: '#7c3aed' },
-  { tag: [tags.operator, tags.punctuation], color: '#374151' },
-  { tag: tags.variableName, color: '#111827' },
-  { tag: [tags.quote, tags.special(tags.variableName)], color: '#0f766e' },
-  { tag: [tags.propertyName, tags.attributeName], color: '#0369a1' },
-  { tag: [tags.heading, tags.strong], color: '#111827', fontWeight: '700' },
-  { tag: tags.emphasis, color: '#111827', fontStyle: 'italic' },
-  { tag: tags.link, color: '#2563eb', textDecoration: 'underline' },
-  { tag: [tags.monospace, tags.url], color: '#047857' },
-  { tag: tags.invalid, color: '#b91c1c', textDecoration: 'underline wavy' },
+  { tag: tags.keyword, color: 'var(--st-cm-keyword, #1d4ed8)', fontWeight: '600' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--st-cm-string, #047857)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--st-cm-number, #b45309)' },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--st-cm-comment, #6b7280)', fontStyle: 'italic' },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--st-cm-type, #7c3aed)' },
+  { tag: [tags.operator, tags.punctuation], color: 'var(--st-cm-operator, #374151)' },
+  { tag: tags.variableName, color: 'var(--st-cm-var, #111827)' },
+  { tag: [tags.quote, tags.special(tags.variableName)], color: 'var(--st-cm-quote, #0f766e)' },
+  { tag: [tags.propertyName, tags.attributeName], color: 'var(--st-cm-prop, #0369a1)' },
+  { tag: [tags.heading, tags.strong], color: 'var(--st-cm-heading, #111827)', fontWeight: '700' },
+  { tag: tags.emphasis, color: 'var(--st-cm-heading, #111827)', fontStyle: 'italic' },
+  { tag: tags.link, color: 'var(--st-cm-link, #2563eb)', textDecoration: 'underline' },
+  { tag: [tags.monospace, tags.url], color: 'var(--st-cm-string, #047857)' },
+  { tag: tags.invalid, color: 'var(--st-cm-invalid, #b91c1c)', textDecoration: 'underline wavy' },
 ])
 
 const studioTheme = EditorView.theme({
   '&': { backgroundColor: 'transparent', color: 'inherit', height: '100%', fontSize: '12.5px' },
   '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', overflow: 'auto', lineHeight: '1.55' },
-  '.cm-content': { padding: '8px 0', caretColor: '#2563eb' },
-  '.cm-gutters': { backgroundColor: 'transparent', color: '#9ca3af', border: 'none', paddingRight: '4px' },
-  '.cm-activeLine': { backgroundColor: 'rgba(37, 99, 235, 0.06)' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#2563eb' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'rgba(37, 99, 235, 0.22) !important' },
-  '.cm-matchingBracket': { backgroundColor: 'rgba(37, 99, 235, 0.22)', outline: '1px solid rgba(37, 99, 235, 0.45)' },
-  '.cm-tooltip': { border: '1px solid rgba(15,23,42,0.14)', borderRadius: '8px', boxShadow: '0 8px 24px rgba(15,23,42,0.16)', backgroundColor: '#ffffff', color: '#111827' },
-  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: '#2563eb', color: '#ffffff' },
+  '.cm-content': { padding: '8px 0', caretColor: 'var(--st-cm-caret, #2563eb)' },
+  '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--st-cm-gutter, #9ca3af)', border: 'none', paddingRight: '4px' },
+  '.cm-activeLine': { backgroundColor: 'var(--st-cm-active-line, rgba(37, 99, 235, 0.06))' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--st-cm-gutter-active, #2563eb)' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'var(--st-cm-selection, rgba(37, 99, 235, 0.22)) !important' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--st-cm-bracket-bg, rgba(37, 99, 235, 0.22))', outline: '1px solid var(--st-cm-bracket-outline, rgba(37, 99, 235, 0.45))' },
+  '.cm-tooltip': { border: '1px solid var(--st-cm-tooltip-border, rgba(15,23,42,0.14))', borderRadius: '8px', boxShadow: 'var(--st-cm-tooltip-shadow, 0 8px 24px rgba(15,23,42,0.16))', backgroundColor: 'var(--st-cm-tooltip-bg, #ffffff)', color: 'var(--st-cm-tooltip-text, #111827)' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--st-cm-tooltip-sel-bg, #2563eb)', color: 'var(--st-cm-tooltip-sel-text, #ffffff)' },
   '.cm-tooltip-autocomplete ul li': { padding: '2px 8px', fontFamily: 'ui-monospace, Menlo, monospace' },
-  '.cm-studio-diag-error': { textDecoration: 'underline wavy #dc2626', textUnderlineOffset: '2px' },
-  '.cm-studio-diag-warning': { textDecoration: 'underline wavy #d97706', textUnderlineOffset: '2px' },
+  '.cm-studio-diag-error': { textDecoration: 'underline wavy var(--st-cm-diag-error, #dc2626)', textUnderlineOffset: '2px' },
+  '.cm-studio-diag-warning': { textDecoration: 'underline wavy var(--st-cm-diag-warning, #d97706)', textUnderlineOffset: '2px' },
 })
 
 /** 编辑器诊断区间（绝对字符偏移）。 */

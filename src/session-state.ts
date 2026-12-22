@@ -161,6 +161,8 @@ export interface SessionBasemapSpec {
   labelUrl?: string
   crs?: BaseMapCrs
   tileSize?: number
+  /** 底图版权标记（MapView 右下角展示）。 / Basemap attribution (shown at bottom-right of MapView). */
+  attribution?: string
   /** 写入来源：'client' = 用户切换底图同步；'project' = 打开 .rgis 工程下发恢复指令。 / Origin of update: 'client' = synced from user UI switch; 'project' = restoration command from .rgis import. */
   source: 'client' | 'project'
 }

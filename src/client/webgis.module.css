@@ -203,7 +203,7 @@
   flex-direction: column;
 }
 
-/* SQL Studio 半屏打开时：地图在上、工作台在下（纵向布局） / SQL Studio half-screen: map on top, workbench below */
+/* SQL Console 半屏打开时：地图在上、工作台在下（纵向布局） / SQL Console half-screen: map on top, workbench below */
 .mapViewStudioHalf {
   flex-direction: column;
 }
@@ -3925,6 +3925,33 @@
   bottom: 48px;
 }
 
+/* 右侧/右下角最小化胶囊统一纵向堆叠容器（SQL Console 在上，看板/网页在下） */
+.collapsedPillsStack {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.collapsedPillsStackBottom {
+  top: auto;
+  right: 14px;
+  bottom: 48px;
+}
+
+.collapsedPillItem {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  pointer-events: auto;
+}
+
 /* ============ V-0.2.3: TripsLayer 轨迹播放控制条 / V-0.2.3: TripsLayer track playback bar ============ */
 
 .tripsBar {
@@ -4563,6 +4590,17 @@
   box-shadow: var(--dm-specular), var(--dm-shadow);
   backdrop-filter: var(--dm-vibrancy);
   z-index: 60;
+}
+
+/* 不可见透明命中桥接层：消除右键菜单项与右侧子菜单之间 4px 悬空缝隙，避免鼠标经过空隙时瞬间关闭子菜单 */
+.layerSubmenu::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -6px;
+  width: 6px;
+  background: transparent;
 }
 
 /* 图层右键菜单「显示标注」的设置子菜单：比普通子菜单宽，放得下字段下拉和大小切换 / Layer context menu "Show labels" settings submenu: wider than a normal submenu to fit the field dropdown and size toggle */
@@ -5359,7 +5397,8 @@
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 25;
+  /* 高于对比分隔线（30），确保菜单不被拉动框/分隔线压住。 / Above the compare divider (30) so the menu is never covered by the drag handle/divider. */
+  z-index: 35;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5803,4 +5842,45 @@
   .compareList {
     max-height: 180px;
   }
+}
+
+/* ============ MapView / CompareView 右下角底图版权标记（透明字样） ============ */
+.mapAttribution {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 14;
+  max-width: min(46%, 560px);
+  padding: 0 2px;
+  font-family: var(--dm-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: 10px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72), 0 0 3px rgba(0, 0, 0, 0.5);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.15s ease;
+}
+
+@media (max-width: 640px) {
+  .mapAttribution {
+    display: none;
+  }
+}
+
+/* 内置在线地图服务 URL（如 OpenStreetMap 三种矢量底图 URL） */
+.resServiceUrl {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

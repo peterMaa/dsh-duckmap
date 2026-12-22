@@ -1,6 +1,6 @@
 /**
- * SQL Studio Catalog：会话矢量图层登记/同步/物化 + 内存数据库只读目录 + 三 Tab 汇总。
- * SQL Studio Catalog: session vector layer registration/sync/materialization + read-only memory database listing + 3-tab aggregation.
+ * SQL Console Catalog：会话矢量图层登记/同步/物化 + 内存数据库只读目录 + 三 Tab 汇总。
+ * SQL Console Catalog: session vector layer registration/sync/materialization + read-only memory database listing + 3-tab aggregation.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -352,7 +352,7 @@ async function doSyncLayerView(
   // GeoJSON 懒物化
   const fcCount = typeof layer.featureCount === 'number' ? layer.featureCount : (layer.geojson?.features?.length ?? 0)
   if (fcCount > STUDIO_MAX_SYNC_LAYER_FEATURES) {
-    const msg = `图层过大（${fcCount} 要素 > ${STUDIO_MAX_SYNC_LAYER_FEATURES}），无法在 SQL Studio 中物化`
+    const msg = `图层过大（${fcCount} 要素 > ${STUDIO_MAX_SYNC_LAYER_FEATURES}），无法在 SQL Console 中物化`
     layerLayerStatusError(view, msg)
     throw new StudioError('LAYER_TOO_LARGE', msg, 400)
   }
@@ -650,6 +650,20 @@ export async function buildCatalog(
     title: u.title,
     ...(u.requiredCapability ? { requiredCapability: u.requiredCapability } : {}),
   }))
+  const databases = [...session.databases.values()]
+    .sort((a, b) => a.createdAt - b.createdAt || a.alias.localeCompare(b.alias))
+    .map((entry) => ({
+      id: entry.id,
+      alias: entry.alias,
+      name: entry.name,
+      kind: entry.kind,
+      filePath: entry.filePath,
+      readOnly: true as const,
+      status: entry.status,
+      ...(entry.error ? { error: entry.error } : {}),
+      tables: entry.tables,
+      createdAt: entry.createdAt,
+    }))
   return {
     apiVersion: 1,
     sessionId: session.id,
@@ -658,6 +672,7 @@ export async function buildCatalog(
     layers,
     services,
     external,
+    databases,
     memory: {
       stats: memorySnap.stats,
       tables: memorySnap.tables,

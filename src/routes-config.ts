@@ -11,6 +11,7 @@ import { json, jsonError, readBody } from './http-utils.js'
 import { configKey, DEFAULT_CLUSTER, type PostgisClusterConfig, type PostgisConfig } from './postgis.js'
 import { AMAP_KEY_REF, amapView, type AmapConfig } from './amap-config.js'
 import { TIANDITU_KEY_REF, tiandituView, type TiandituConfig } from './tianditu-config.js'
+import { CARTO_KEY_REF, cartoView, type CartoConfig } from './carto-config.js'
 import {
   CESIUM_ION_TOKEN_REF,
   GOOGLE_3DTILES_KEY_REF,
@@ -138,6 +139,45 @@ export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname
         api.ctx.logger.warn('[webgis] 天地图配置持久化失败: %s', err instanceof Error ? err.message : String(err))
       })
       json(res, { ok: true, ...tiandituView(next) })
+    } catch (err) {
+      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+    }
+  })()
+}
+
+export const handleCartoConfigGet: RouteHandler = (_req, res, _url, _pathname, _sessionId, _state, api) => {
+  json(res, cartoView(api.effectiveCarto()))
+}
+
+export const handleCartoConfigPost: RouteHandler = (req, res, _url, _pathname, _sessionId, _state, api) => {
+  // 保存或清除 CartoDB API Key；密钥存入凭据存储，磁盘仅保留引用。 / Save or clear CartoDB API key; store secret in credential storage and keep only reference on disk.
+  return void (async () => {
+    try {
+      const raw = await readBody(req, 16 * 1024)
+      const data = JSON.parse(raw) as Record<string, unknown>
+      if (data.clear === true) {
+        await api.ctx.credentials.set(credentialRef(CARTO_KEY_REF), '').catch(() => {})
+        const cleared: CartoConfig = { key: '' }
+        api.cartoCfg.set(cleared)
+        await writeFile(api.cartoFile, JSON.stringify({ keyRef: CARTO_KEY_REF }), 'utf8').catch(() => {})
+        return void json(res, { ok: true, ...cartoView(cleared) })
+      }
+      const keyInput = typeof data.key === 'string' ? data.key.trim() : ''
+      if (keyInput.length > 500) return jsonError(res, 400, '密钥过长')
+      const current = api.effectiveCarto()
+      let key = current.key
+      if (keyInput && !keyInput.includes('****') && keyInput !== cartoView(current).keyMask) {
+        await api.ctx.credentials.set(credentialRef(CARTO_KEY_REF), keyInput).catch((err: unknown) => {
+          api.ctx.logger.warn('[webgis] CartoDB 密钥写入凭据存储失败: %s', err instanceof Error ? err.message : String(err))
+        })
+        key = keyInput
+      }
+      const next: CartoConfig = { key }
+      api.cartoCfg.set(next)
+      await writeFile(api.cartoFile, JSON.stringify({ keyRef: CARTO_KEY_REF }), 'utf8').catch((err: unknown) => {
+        api.ctx.logger.warn('[webgis] CartoDB 配置持久化失败: %s', err instanceof Error ? err.message : String(err))
+      })
+      json(res, { ok: true, ...cartoView(next) })
     } catch (err) {
       jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
     }

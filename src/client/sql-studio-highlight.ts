@@ -1,8 +1,8 @@
 /**
- * SQL Studio 地图高亮：独立 `sql-studio-highlight` 源 + 面/光晕/线/点四层（橙色系，区别于蓝系选择高亮）。
+ * SQL Console 地图高亮：独立 `sql-studio-highlight` 源 + 面/光晕/线/点四层（橙色系，区别于蓝系选择高亮）。
  * 样式重建后由 MapView 兜底重挂，且被所有拾取入口过滤（不参与属性拾取）。
  *
- * SQL Studio map highlight: dedicated `sql-studio-highlight` source plus four layers (orange family,
+ * SQL Console map highlight: dedicated `sql-studio-highlight` source plus four layers (orange family,
  * distinct from the blue selection highlight). Re-mounted on style rebuild and excluded from picking.
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
@@ -98,7 +98,7 @@ function pushGeoms(geom: unknown, out: Feature[]): void {
   if (g.coordinates != null) out.push({ type: 'Feature', properties: {}, geometry: geom as Geometry })
 }
 
-/** 设置 SQL Studio 高亮（null/空集合清空）；图层自动置顶。 */
+/** 设置 SQL Console 高亮（null/空集合清空）；图层自动置顶。 */
 export function setSqlStudioHighlight(map: MapLibreMap, fc: FeatureCollection | null | undefined): void {
   const features: Feature[] = []
   if (fc && Array.isArray(fc.features)) {
@@ -117,7 +117,7 @@ export function setSqlStudioHighlight(map: MapLibreMap, fc: FeatureCollection | 
   bringSqlStudioHighlightToTop(map)
 }
 
-/** 清除 SQL Studio 高亮（保留图层复用）。 */
+/** 清除 SQL Console 高亮（保留图层复用）。 */
 export function clearSqlStudioHighlight(map: MapLibreMap): void {
   const src = map.getSource(SQL_HL_SRC) as GeoJSONSource | undefined
   if (src) src.setData({ type: 'FeatureCollection', features: [] } as never)
