@@ -21,7 +21,7 @@ export const TELEMETRY_SCHEMA_VERSION = 1 as const
 export const TELEMETRY_CONSENT_VERSION = '2.0' as const
 export const TELEMETRY_NOTICE_VERSION = '1.0' as const
 export const TELEMETRY_PUBLIC_CLIENT_TAG = 'dsh-duckmap-telemetry-v1' as const
-export const DEFAULT_TELEMETRY_ENDPOINT = 'http://8.148.191.7:8081'
+export const DEFAULT_TELEMETRY_ENDPOINT = 'https://telemetry.duckmap.app'
 
 export type ConsentStatus = 'unset' | 'granted' | 'declined'
 export type TelemetryEventSource = 'host' | 'client'
@@ -274,7 +274,7 @@ export interface TelemetryConfigView {
 export interface TelemetryPluginConfig {
   /** 在 cordis.patch.yml 中强制禁用遥测。 / Force-disable telemetry in cordis.patch.yml. */
   disabled?: boolean
-  /** 自定义采集端点（默认 http://8.148.191.7:8081，后期切 HTTPS 域名零代码改动）。 / Custom collection endpoint (defaults to http://8.148.191.7:8081; moving to an HTTPS domain later needs no code change). */
+  /** 自定义采集端点（默认 https://telemetry.duckmap.app，仍可用 DUCKMAP_TELEMETRY_ENDPOINT 环境变量或本配置项 endpoint 覆盖）。 / Custom collection endpoint (defaults to https://telemetry.duckmap.app; still overridable via the DUCKMAP_TELEMETRY_ENDPOINT environment variable or the endpoint plugin config). */
   endpoint?: string
 }
 

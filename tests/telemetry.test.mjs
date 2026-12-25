@@ -175,7 +175,7 @@ test('2. 环境变量与静态配置硬锁（DO_NOT_TRACK / DUCKMAP_TELEMETRY_DI
   assert.equal(isTelemetryLockedByEnv(true, {}), true)
   assert.equal(isTelemetryLockedByEnv(false, {}), false)
 
-  assert.equal(resolveTelemetryEndpoint(undefined, {}), 'http://8.148.191.7:8081')
+  assert.equal(resolveTelemetryEndpoint(undefined, {}), 'https://telemetry.duckmap.app')
   assert.equal(
     resolveTelemetryEndpoint('https://metrics.example.com/', {}),
     'https://metrics.example.com',
@@ -394,7 +394,7 @@ test('6. gzip 压缩与压缩前 UTF-8 JSON X-Telemetry-Digest 摘要一致性 +
 
     assert.equal(requests.length, 1)
     const req1 = requests[0]
-    assert.equal(req1.url, 'http://8.148.191.7:8081/v1/telemetry/events')
+    assert.equal(req1.url, 'https://telemetry.duckmap.app/v1/telemetry/events')
     assert.equal(req1.headers['content-encoding'], 'gzip')
     assert.match(req1.headers['x-telemetry-client'], /^dsh-duckmap\//)
 
@@ -558,7 +558,7 @@ test('8. 显式反馈在遥测关闭时独立提交（不开启自动统计）& 
     assert.equal(fbRes.ok, true)
     assert.equal(engine.isEnabled(), false, '提交显式反馈绝不可暗中开启自动遥测')
     assert.equal(engine.getConfigView().consentStatus, 'declined')
-    assert.equal(calls[0].url, 'http://8.148.191.7:8081/v1/telemetry/feedback')
+    assert.equal(calls[0].url, 'https://telemetry.duckmap.app/v1/telemetry/feedback')
     assert.equal(calls[0].body.category, 'gis_accuracy')
 
     // 开启遥测上报一次同步 deletion_token_hash，然后申请云端删除 / Enable telemetry and flush once to sync deletion_token_hash, then request cloud deletion
