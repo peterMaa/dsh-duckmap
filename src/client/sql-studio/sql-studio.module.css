@@ -3838,9 +3838,9 @@
 }
 
 /* ============================================================
-   Analytics - Pro 标准模块风格（SQL Console chrome）
-   Module chrome aligned with Analytics - Pro: 40px header,
-   underline tabs, guardrail strip, KPI strip, Pro tokens.
+   SQL Console 标准模块风格（SQL Console chrome）
+   Module chrome: 40px header, underline tabs, guardrail strip,
+   KPI strip, and shared design tokens.
    ============================================================ */
 
 .studioRoot {
@@ -4454,7 +4454,7 @@
   font-size: 11.5px;
 }
 
-/* Result table (Pro table language) */
+/* Result table (standard data-table styling) */
 .gridScroll {
   background: var(--st-bg);
 }

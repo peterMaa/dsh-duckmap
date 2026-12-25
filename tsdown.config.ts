@@ -314,6 +314,11 @@ function makeClientConfig(o: ChunkOpts): UserConfig {
     noExternal: (id: string) => (CLIENT_EXTERNALS.includes(id) ? undefined : true),
     plugins: [makeNodeShimPlugin(), makePurityPlugin(), makeCssInlinePlugin()],
     outputOptions: {
+      // 固定单文件产物：serveAsset 仅服务 12 个固定文件名，DSH loader 也只接受 client.*.js 相对 chunk；
+      // 关闭 rolldown 代码分割，避免动态 import 生成白名单之外的哈希 .cjs 子 chunk（运行时 404）。
+      // Single fixed-file output: serveAsset only serves its 12 fixed filenames and the DSH loader only accepts
+      // `client.*.js` relative chunks; disable rolldown code splitting so dynamic imports never emit hashed `.cjs` chunks.
+      codeSplitting: false,
       entryFileNames: o.outFile,
       banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(o.id)}, factory: (require) => {`,
       footer: 'return module.exports; } });',

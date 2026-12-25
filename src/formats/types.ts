@@ -41,7 +41,7 @@ export interface GeoParquetInfoSummary {
   crsKind: 'declared' | 'default' | 'none' | 'unknown'
   crsRaw?: unknown
   crsWarning?: string
-  /** 保留 geo 元数据中的 bbox 供 v0.4 视口裁剪衔接。 / Preserved geo bbox for v0.4 viewport pruning. */
+  /** 保留 geo 元数据中的 bbox 供视口裁剪使用。 / Preserved geo bbox for viewport pruning. */
   bbox?: [number, number, number, number]
   /** 保留 geo 元数据中的 covering（bbox 列信息）。 / Preserved covering metadata. */
   covering?: { bbox?: { xmin?: string[]; ymin?: string[]; xmax?: string[]; ymax?: string[] }; [k: string]: unknown }

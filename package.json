@@ -2,6 +2,7 @@
   "name": "dsh-duckmap",
   "version": "0.3.2",
   "description": "DuckMap — DeepSeek Harness (DSH) DuckDB + WebGIS plugin: Expand spatial understanding, analysis and mapping based on conversational context.",
+  "icon": "./icon.png",
   "keywords": [
     "dsh",
     "duckdb",
@@ -20,7 +21,7 @@
   "bugs": {
     "url": "https://github.com/peterMaa/dsh-duckmap/issues"
   },
-  "author": "Jason <myshow@outlook.com>",
+  "author": "DuckMap <contact@duckmap.app>",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -34,14 +35,17 @@
       "default": "./lib/client.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.png",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "assets",
     "skills",
+    "icon.png",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.zh-CN.md"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

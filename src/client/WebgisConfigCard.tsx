@@ -106,8 +106,8 @@ export function WebgisConfigCard({ t }: PropsLocale<'webgis'>) {
           <VisionConfigSection t={t} />
           <TelemetryConfigSection t={t} />
           <div className={styles.settingsAbout}>
-            <span>{t('settings.author', { name: 'Jason 亚军' })}</span>
-            <a href="mailto:myshow@outlook.com">{t('settings.feedback', { email: 'myshow@outlook.com' })}</a>
+            <span>{t('settings.author', { name: 'DuckMap' })}</span>
+            <a href="mailto:contact@duckmap.app">{t('settings.feedback', { email: 'contact@duckmap.app' })}</a>
           </div>
         </div>
       )}

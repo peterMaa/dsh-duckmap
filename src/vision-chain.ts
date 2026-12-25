@@ -48,7 +48,7 @@ export interface HttpVisionProvider {
   name: string
   baseURL: string
   model: string
-  /** DSH 凭据引用 / 环境变量名；空 = 免 Key 直连（如内置 OVH 免费端点）。 / DSH credential reference or env-var name; empty = keyless direct call. */
+  /** DSH 凭据引用 / 环境变量名；空 = 免 Key 直连。 / DSH credential reference or env-var name; empty = keyless direct call. */
   apiKeyEnv?: string
   maxTokens?: number
 }
@@ -183,8 +183,7 @@ export async function callOpenAICompatible(
     choices?: Array<{ message?: { content?: unknown; reasoning?: unknown } }>
   }
   const message = data.choices?.[0]?.message
-  // 多段内容（content 为数组）时拼接 text 段；推理模型只回 reasoning（免费 OVH 的 / join the text parts when content is an array; when a reasoning model returns only reasoning (common with
-  // Qwen3.5/3.6 常见）时退而取推理文本——总比判失败、烧掉整条链的兜底次数强。 / Qwen3.5/3.6 on a free OVH endpoint), fall back to the reasoning text — better than failing and burning a fallback slot of the chain.
+  // 多段内容（content 为数组）时拼接 text 段；推理模型只回 reasoning（Qwen3.5/3.6 常见）时退而取推理文本——总比判失败、烧掉整条链的兜底次数强。 / join the text parts when content is an array; when a reasoning model returns only reasoning (common with Qwen3.5/3.6), fall back to the reasoning text — better than failing and burning a fallback slot of the chain.
   const content = message?.content
   let finalText = ''
   if (typeof content === 'string') {
