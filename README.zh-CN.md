@@ -59,7 +59,7 @@ npm run build
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.3.2` |
+| 插件版本 | `0.3.3` |
 | DSH 宿主版本 | `0.3.0` 系列——基于 `0.3.0-rc.1` 构建与验证 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` |
 | DSH 运行形态 | Web 模式（依赖 `webServer` 服务） |
@@ -80,7 +80,7 @@ npm 包名、插件行 id、前端模块标识与界面显示名称 **DuckMap** 
 
 ### 支持哪些格式与 DSH / Node 版本？
 - **文件格式**：CSV/TSV、Excel（`.xlsx`/`.xls`）、GeoJSON/GeoJSONL、Shapefile（`.shp`/`.zip`）、FlatGeobuf、GeoPackage（`.gpkg`）、GPX、KML/KMZ、TopoJSON、GeoParquet、Trips JSON、DuckDB 文件、本地 MBTiles/PMTiles 瓦片、`.rgis`/`.rgisx`/`.rgispkg` 工程、HTML/图片/MP4 面板，以及 3D Tileset（`tileset.json`）。
-- **版本要求**：插件 `0.3.2`；DSH `0.3.0` 系列（基于 `0.3.0-rc.1` 构建与验证）；Node.js `^24.22.3 || >=26.13.1`。
+- **版本要求**：插件 `0.3.3`；DSH `0.3.0` 系列（基于 `0.3.0-rc.1` 构建与验证）；Node.js `^24.22.3 || >=26.13.1`。
 
 ## 配置说明
 
@@ -102,6 +102,12 @@ npm 包名、插件行 id、前端模块标识与界面显示名称 **DuckMap** 
 所有敏感凭据（`amapKey`、`tiandituKey`、3D Tiles 密钥、数据库密码）均加密存储于 DSH 凭据存储，界面仅做脱敏掩码回显。
 
 ## 更新日志
+
+### 0.3.3
+
+- **SQL Console 数据库连接**——支持附加本地 DuckDB/SQLite 数据库，并将查询结果保存为数据库文件；SQLite 扩展按需加载；只读 SQL 守卫覆盖已附加数据库。
+- **底图与界面优化**——新增 Esri/CartoDB 矢量底图与 Carto Key 配置；重构属性表与 SQL Console 样式，统一中文文案。
+- **打包与产物稳定性**——npm 包增加 `icon.png` 与 `README.zh-CN.md`；`assets/deck.js` 与 `assets/tile3d.js` 改为单文件打包，不再生成哈希 `.cjs` 子块。
 
 ### 0.3.2
 

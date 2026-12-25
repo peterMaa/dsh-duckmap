@@ -1,6 +1,6 @@
 {
   "name": "dsh-duckmap",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "DuckMap — DeepSeek Harness (DSH) DuckDB + WebGIS plugin: Expand spatial understanding, analysis and mapping based on conversational context.",
   "icon": "./icon.png",
   "keywords": [

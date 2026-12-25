@@ -59,7 +59,7 @@ Then register the plugin in DeepSeek Harness: open **Plugins → Add plugin** an
 
 | Item | Requirement |
 | --- | --- |
-| Plugin version | `0.3.2` |
+| Plugin version | `0.3.3` |
 | DSH | `0.3.0` line — built and verified against `0.3.0-rc.1` |
 | Node.js | `^24.22.3 \|\| >=26.13.1` |
 | DSH surface | Web profile (`webServer` service) |
@@ -80,7 +80,7 @@ Yes. Since `0.3.1`, minimal anonymous metrics (such as tool-call success rates) 
 
 ### Which formats and DSH / Node versions are supported?
 - **Files**: CSV/TSV, Excel (`.xlsx`/`.xls`), GeoJSON/GeoJSONL, Shapefile (`.shp`/`.zip`), FlatGeobuf, GeoPackage (`.gpkg`), GPX, KML/KMZ, TopoJSON, GeoParquet, Trips JSON, DuckDB files, local MBTiles/PMTiles tiles, `.rgis`/`.rgisx`/`.rgispkg` projects, HTML/image/MP4 panes, and 3D Tilesets (`tileset.json`).
-- **Versions**: plugin `0.3.2`; DSH `0.3.0` line (built and verified against `0.3.0-rc.1`); Node.js `^24.22.3 || >=26.13.1`.
+- **Versions**: plugin `0.3.3`; DSH `0.3.0` line (built and verified against `0.3.0-rc.1`); Node.js `^24.22.3 || >=26.13.1`.
 
 ## Configuration
 
@@ -102,6 +102,12 @@ Open **Settings → Plugins → DuckMap** (or configure `dsh-duckmap` in `cordis
 Sensitive credentials (`amapKey`, `tiandituKey`, 3D Tiles tokens, database passwords) are stored encrypted in DSH's credential store and masked in the UI.
 
 ## Changelog
+
+### 0.3.3
+
+- **SQL Console database connections** — attach local DuckDB/SQLite databases and save query results as database files; SQLite extension loads on demand; read-only SQL guard covers attached databases.
+- **Basemaps & UI refinements** — add Esri/CartoDB vector basemaps with Carto key configuration; refresh attribute-table and SQL Console styling and unify Chinese copy.
+- **Packaging & bundle reliability** — include `icon.png` and `README.zh-CN.md` in the npm package; build `assets/deck.js` and `assets/tile3d.js` as single-file bundles with no hashed `.cjs` sub-chunks.
 
 ### 0.3.2
 
